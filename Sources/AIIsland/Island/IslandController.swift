@@ -76,6 +76,7 @@ final class IslandController {
         closeTask?.cancel()
         shrinkTask?.cancel()
         if model.isExpanded, !model.presented { // reopened while a fade/slide/zoom close was running
+            withAnimation(.easeOut(duration: 0.15)) { model.wingsVisible = false }
             withAnimation(settings.openAnimation.openAnimation(speedFactor)) { model.presented = true }
             installOutsideClickMonitor()
             if focusComposer { focus() }
@@ -146,6 +147,7 @@ final class IslandController {
     private func runOpenAnimation(_ style: IslandAnimation) {
         let k = speedFactor
         model.transitionStyle = style
+        withAnimation(.easeOut(duration: 0.2 * k)) { model.wingsVisible = false }
         switch style {
         case .island, .elastic:
             withoutAnimation { model.presented = true }
@@ -170,8 +172,10 @@ final class IslandController {
         case .island, .elastic:
             withAnimation(.easeIn(duration: 0.09 * k)) { model.contentVisible = false }
             withAnimation(style.closeAnimation(k).delay(0.03 * k)) { model.isExpanded = false }
+            // Wings come back once the shape has mostly returned to the notch.
+            withAnimation(.easeOut(duration: 0.22 * k).delay(0.16 * k)) { model.wingsVisible = true }
         case .instant:
-            withoutAnimation { model.isExpanded = false; model.contentVisible = false }
+            withoutAnimation { model.isExpanded = false; model.contentVisible = false; model.wingsVisible = true }
         case .fade, .slide, .zoom:
             withAnimation(style.closeAnimation(k)) { model.presented = false }
             let duration = style.closeDuration(k)
@@ -182,6 +186,7 @@ final class IslandController {
                     self.model.contentVisible = false
                     self.model.presented = true // the collapsed notch is visible again
                 }
+                withAnimation(.easeOut(duration: 0.2 * k)) { self.model.wingsVisible = true }
             }
         }
     }

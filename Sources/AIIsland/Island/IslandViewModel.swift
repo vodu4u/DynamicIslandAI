@@ -10,6 +10,8 @@ final class IslandViewModel {
     var contentVisible = false
     /// For presentation styles (fade/slide/zoom): the whole panel is shown or hidden as one piece.
     var presented = true
+    /// The collapsed notch's icon + status ("wings"): faded on their own timing, not snapped.
+    var wingsVisible = true
     var transitionStyle: IslandAnimation = .island
     var isPinned = false
     var expandedSize = CGSize(width: 800, height: 600)

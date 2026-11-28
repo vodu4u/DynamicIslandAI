@@ -1,20 +1,37 @@
 #!/bin/zsh
-# Builds AIIsland.app (release, arm64) with an ad-hoc signature. Works with Command Line Tools only.
+# Builds "build/AI Island.app". Works with the Command Line Tools only (no Xcode).
+#
+#   ./scripts/build-app.sh                 # this Mac's architecture, signed with a local identity if present
+#   UNIVERSAL=1 ./scripts/build-app.sh     # Apple Silicon + Intel in one binary
+#   SIGN=adhoc ./scripts/build-app.sh      # ad-hoc signature (used for public releases)
+#   VERSION=1.2.0 ./scripts/build-app.sh   # version shown in Finder / About
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-CONFIG="${1:-release}"
-swift build -c "$CONFIG" --arch arm64
-BIN="$(swift build -c "$CONFIG" --arch arm64 --show-bin-path)/AIIsland"
-
+VERSION="${VERSION:-$(cat VERSION 2>/dev/null || echo 0.0.0)}"
+BUILD_NUMBER="${BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 APP="build/AI Island.app"
+
+if [[ "${UNIVERSAL:-0}" == "1" ]]; then
+    # SwiftPM's multi-arch build needs Xcode's build system, so build each slice and merge them.
+    for arch in arm64 x86_64; do swift build -c release --arch "$arch"; done
+    BIN="$(mktemp -d)/AIIsland"
+    lipo -create \
+        "$(swift build -c release --arch arm64 --show-bin-path)/AIIsland" \
+        "$(swift build -c release --arch x86_64 --show-bin-path)/AIIsland" \
+        -output "$BIN"
+else
+    swift build -c release
+    BIN="$(swift build -c release --show-bin-path)/AIIsland"
+fi
+
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/AIIsland"
 [[ -f Resources/AppIcon.icns ]] || swift scripts/make-icon.swift
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -25,22 +42,22 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleExecutable</key><string>AIIsland</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+    <key>CFBundleVersion</key><string>${BUILD_NUMBER}</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSHumanReadableCopyright</key><string>MIT License</string>
 </dict>
 </plist>
 PLIST
 
-# A stable local identity keeps the same code identity across rebuilds, so macOS doesn't
-# re-ask for keychain access (e.g. WebKit's WebCrypto key) after every build.
-IDENTITY="$(security find-identity -p codesigning 2>/dev/null | awk '/"AI Island Local"/ {print $2; exit}')"
-if [[ -n "$IDENTITY" ]]; then
-    codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
-else
-    codesign --force --sign - --timestamp=none "$APP"
+# Local builds: a stable local identity ("AI Island Local") if one exists; releases: ad-hoc.
+IDENTITY=""
+if [[ "${SIGN:-local}" != "adhoc" ]]; then
+    IDENTITY="$(security find-identity -p codesigning 2>/dev/null | awk '/"AI Island Local"/ {print $2; exit}')"
 fi
-echo "Built: $APP"
+codesign --force --sign "${IDENTITY:--}" --timestamp=none "$APP"
+echo "Built: $APP ($VERSION, $(lipo -archs "$APP/Contents/MacOS/AIIsland"))"

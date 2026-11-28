@@ -1,43 +1,81 @@
-# AI Island
+<p align="center">
+  <img src="Resources/AppIcon-1024.png" width="168" alt="AI Island icon">
+</p>
 
-A Dynamic Island for the MacBook notch that hosts Claude Code, ChatGPT and Codex on top of
-full-screen apps like Roblox Studio — without switching apps, Spaces or keyboard focus.
+<h1 align="center">AI Island</h1>
 
-- Hover the notch or press ⌃⌥I to open; Esc, click outside or move away to close.
-- One click on an icon in the top bar switches between Claude Code (claude.ai/code), ChatGPT and Codex.
-- Claude Desktop chats with **Remote Control** on are the same live chat in the island:
-  write in Desktop, continue from the notch, see the answer back in Desktop.
-- The collapsed notch shows when Claude Desktop chats are working and when they finish.
-- Resizable from its edges, pinnable, optional Liquid Glass (macOS 26).
+<p align="center">
+  <b>Claude Code, ChatGPT and Codex in your MacBook's notch.</b><br>
+  Hover the notch, type, move on — over full-screen apps, without switching apps or losing focus.
+</p>
 
-No telemetry and no backend: the island hosts the services' official web apps and reads
-Claude Desktop's local session registry read-only.
+<p align="center">
+  <a href="https://github.com/vodu4u/DynamicIslandAI/releases/latest/download/AI-Island-macOS.zip"><b>⬇ Download AI Island for macOS</b></a>
+  &nbsp;·&nbsp; macOS 15+ &nbsp;·&nbsp; Apple Silicon &amp; Intel &nbsp;·&nbsp; free &amp; open source
+</p>
 
-## Build
+---
 
-Requires macOS 15+ and the Command Line Tools (Xcode isn't needed).
+## Why
+
+You're deep in Roblox Studio (or Xcode, Figma, a game engine…) in full screen and want to ask Claude
+something. Switching to another app breaks the flow, kicks you to another Space and steals keyboard focus.
+AI Island puts your AI right under the notch instead: it opens on hover, never activates over your app,
+and when it closes your keystrokes go straight back to where you were.
+
+## Features
+
+- **Lives in the notch** — blends into it when idle; opens on hover or with <kbd>⌃</kbd><kbd>⌥</kbd><kbd>I</kbd>,
+  closes with <kbd>Esc</kbd>, a click outside or when the cursor leaves.
+- **One click between AIs** — Claude Code, ChatGPT and Codex as their official web apps; each stays signed
+  in and keeps its page while you switch.
+- **Same chat as Claude Desktop** — chats with Remote Control on are the very same live chat: write in Claude
+  Desktop, continue from the notch, see the answer back in Desktop.
+- **Status in the notch** — a spinner while a Claude Desktop chat is working, a check mark when it's done.
+- **Over full-screen apps** — no Space switch, no focus theft; focus returns to your app when it closes.
+- **Make it yours** — resize from the edges, pin it open, pick the open/close animation (Island, Elastic, Fade,
+  Slide, Zoom, Instant), Liquid Glass on macOS 26.
+- **Light** — about 30 MB and ~0% CPU while collapsed; idle pages are released.
+- **Private** — no telemetry, no servers of its own, no Accessibility or Full Disk Access.
+
+## Install
+
+1. [Download `AI-Island-macOS.zip`](https://github.com/vodu4u/DynamicIslandAI/releases/latest/download/AI-Island-macOS.zip),
+   unzip it and move **AI Island** to **Applications**.
+2. Open it. The app isn't notarized by Apple, so the first launch is blocked:
+   open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. Or in Terminal:
+   ```bash
+   xattr -dr com.apple.quarantine "/Applications/AI Island.app"
+   ```
+3. Hover the notch and sign in to the services you use. For claude.ai, sign in with the **e-mailed code**
+   (Google sign-in isn't available in embedded web views).
+
+### Use it with Claude Desktop
+
+Turn on **Remote Control** for a chat in Claude Desktop (the switch in the chat's toolbar), or enable
+*Settings → Claude Code → Connect new sessions to Remote Control*. Those chats then appear in Claude Code
+inside the island as the same live session.
+
+## Build from source
+
+Requires macOS 15+ and the Command Line Tools — Xcode isn't needed.
 
 ```bash
-./scripts/build-app.sh
+git clone https://github.com/vodu4u/DynamicIslandAI.git
+cd DynamicIslandAI
+./scripts/build-app.sh            # → build/AI Island.app
 open "build/AI Island.app"
 ```
 
-The build is signed with a local code-signing identity named "AI Island Local" when one exists in your
-keychain, ad-hoc otherwise. Without an Apple Developer Team ID, macOS asks once after each rebuild for
-access to WebKit's keychain key — not on normal launches. `scripts/make-icon.swift` regenerates the app icon.
-
-To show your Claude Desktop chats in the island, turn on Remote Control for them in Claude Desktop
-(or enable "Connect new sessions to Remote Control" in its settings), then sign in to claude.ai inside
-the island — use the e-mailed code; Google sign-in isn't available in embedded web views.
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it works and why.
+`UNIVERSAL=1 ./scripts/build-app.sh` builds Apple Silicon + Intel; `./scripts/release.sh` packages a release.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it works.
 
 ## Disclaimer
 
-AI Island is an independent project. It is not affiliated with, endorsed by or sponsored by
-Anthropic or OpenAI. Claude, Claude Code, ChatGPT and Codex are trademarks of their respective
-owners; AI Island only displays their official web apps, which you sign in to yourself. Service
-icons are read at runtime from the apps installed on your Mac and are not included in this repository.
+AI Island is an independent project and is not affiliated with, endorsed by or sponsored by Anthropic or
+OpenAI. Claude, Claude Code, ChatGPT and Codex are trademarks of their respective owners. AI Island only
+displays their official web apps, which you sign in to yourself; service icons are read from the apps
+installed on your Mac and are not included in this repository.
 
 ## License
 

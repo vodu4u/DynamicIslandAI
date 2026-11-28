@@ -31,7 +31,8 @@ struct IslandRootView: View {
                                        height: model.geometry.notchHeight, compact: settings.compactIndicator)
                     .padding(.horizontal, topEar)
                     .frame(width: model.collapsedWidth)
-                    .opacity(expanded ? 0 : 1)
+                    .opacity(model.wingsVisible ? 1 : 0)
+                    .scaleEffect(model.wingsVisible ? 1 : 0.8)
                     .allowsHitTesting(false)
             }
             .frame(width: size.width, height: size.height, alignment: .top)
@@ -91,7 +92,11 @@ struct CollapsedIndicatorView: View {
         case .none: EmptyView()
         case .running:
             HStack(spacing: 3) {
-                ProgressView().controlSize(.mini).tint(.white)
+                // Pure SwiftUI (an AppKit spinner ignores SwiftUI opacity/scale animations).
+                Image(systemName: "progress.indicator")
+                    .font(.system(size: compact ? 10 : 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .symbolEffect(.variableColor.iterative.dimInactiveLayers, options: .repeating)
                 if indicator.activeCount > 1, !compact {
                     Text("\(indicator.activeCount)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
                 }
