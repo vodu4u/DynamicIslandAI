@@ -1,0 +1,36 @@
+import AppKit
+import Observation
+
+/// Presentation state of the island.
+@Observable
+final class IslandViewModel {
+    var geometry = NotchGeometry.current()
+    var isExpanded = false
+    /// Content fades in slightly after the shape starts growing, and out before it shrinks.
+    var contentVisible = false
+    /// For presentation styles (fade/slide/zoom): the whole panel is shown or hidden as one piece.
+    var presented = true
+    var transitionStyle: IslandAnimation = .island
+    var isPinned = false
+    var expandedSize = CGSize(width: 800, height: 600)
+    var collapsedWidth: CGFloat = 190
+
+    // Interaction guards that keep the panel open.
+    var isHovering = false
+    var isDragging = false
+    var isMenuOpen = false
+    var isDialogOpen = false
+    var isResizing = false
+    /// The hosted page has keyboard focus / was typed into recently (don't auto-close mid-sentence).
+    var composerFocused = false
+    @ObservationIgnored var lastKeystroke = Date.distantPast
+
+    // Actions wired by IslandController.
+    @ObservationIgnored var collapse: () -> Void = {}
+    @ObservationIgnored var openSettings: () -> Void = {}
+    @ObservationIgnored var makeKey: () -> Void = {}
+
+    static let shadowMargin: CGFloat = 24
+
+    var isTypingRecently: Bool { composerFocused && Date().timeIntervalSince(lastKeystroke) < 2 }
+}

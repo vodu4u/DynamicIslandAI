@@ -1,0 +1,37 @@
+# AI Island — architecture
+
+## Idea
+
+The MacBook notch becomes a panel that hosts the **official web apps** of AI services — Claude Code
+(claude.ai/code), ChatGPT and Codex — over any app, including full-screen Roblox Studio, without
+switching apps, Spaces or keyboard focus.
+
+Claude Desktop chats are shared live through Claude Desktop's own **Remote Control**: a chat with
+Remote Control on is the same live session on claude.ai/code, so a prompt written in the island shows
+up in Claude Desktop immediately, and vice versa. "Connect new sessions to Remote Control" in Claude
+Desktop turns it on for every new chat; existing chats use the switch in the chat's toolbar.
+
+## Components (`Sources/AIIsland`)
+
+| Folder | What it does |
+|---|---|
+| `App` | Entry point, menu bar item, settings window wiring. Accessory app (no Dock icon). |
+| `Island` | Non-activating `NSPanel` at the notch: hover/hotkey/Esc/pin, mask-reveal animation, wings, edge resize, focus handed back on close. |
+| `Web` | One persistent `WKWebView` per service (sign-ins persist), icon switcher, focus into the page's message box, hidden while collapsed, idle pages released after 10 min. |
+| `Desktop` | Reads Claude Code's session registry (`~/.claude/sessions/*.json`, read-only) for the notch indicator: working / done. Event-driven (DispatchSource on folder, files and pids). |
+| `Settings` | UserDefaults-backed preferences applied live. |
+
+## Decisions
+
+- **Why an app at all:** a non-activating panel over full-screen apps, opened from the notch, that never
+  takes focus from Roblox Studio — no built-in macOS feature (Safari web apps, the ChatGPT launcher)
+  provides that.
+- **Live sync = Remote Control.** Rejected: driving the Claude Code CLI from the island (separate
+  sessions), hand-off by archiving chats in Desktop, Claude Desktop's internal peer socket (it carries
+  agent-to-agent messages, not user prompts).
+- **Sign-in inside the island:** use the e-mailed code, not the link (it opens another browser);
+  Google blocks embedded sign-in.
+- **Code signing:** local self-signed "AI Island Local" identity. Without an Apple Team ID macOS ties
+  WebKit's keychain key to the build hash, so it asks once after each rebuild (never on normal launches).
+- **Privacy:** no telemetry, no backend; network traffic is only the hosted services themselves.
+- **Idle cost (collapsed):** ~0% CPU for the page, ~0.4% for the app while a Desktop chat is working.

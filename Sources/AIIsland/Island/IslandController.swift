@@ -1,0 +1,429 @@
+import AppKit
+import SwiftUI
+
+/// Owns the panel and all open/close behaviour. Desktop chat state reaches it only as `IslandIndicator`.
+final class IslandController {
+    let model = IslandViewModel()
+    private let activity: DesktopActivity
+    private let settings: AppSettings
+    private let panel = IslandPanel()
+    private let container = IslandContainerView()
+    private var hotKey: HotKey?
+    private var openTask: Task<Void, Never>?
+    private var closeTask: Task<Void, Never>?
+    private var shrinkTask: Task<Void, Never>?
+    private var outsideClickMonitor: Any?
+    private var observers: [NSObjectProtocol] = []
+    private var hostingView: NSView?
+    private var pendingExpand: UUID?
+    private let resizeHandles: [ResizeHandleView] = [.left, .right, .bottom, .bottomLeft, .bottomRight].map { ResizeHandleView(edge: $0) }
+    var onOpenSettings: (() -> Void)?
+
+    init(activity: DesktopActivity, settings: AppSettings) {
+        self.activity = activity
+        self.settings = settings
+    }
+
+    func start() {
+        let root = IslandRootView(model: model, activity: activity, settings: settings)
+        let hosting = NSHostingView(rootView: root)
+        hostingView = hosting
+        hosting.sizingOptions = [] // the controller, not SwiftUI, decides the window size
+        hosting.translatesAutoresizingMaskIntoConstraints = true
+        hosting.autoresizingMask = [.width, .height]
+        container.addSubview(hosting)
+        for handle in resizeHandles {
+            handle.currentSize = { [weak self] in self?.model.expandedSize ?? .zero }
+            handle.onResize = { [weak self] w, h in self?.resize(width: w, height: h) }
+            handle.onResizeStateChanged = { [weak self] active in
+                guard let self else { return }
+                self.model.isResizing = active
+                if !active, !self.model.isHovering { self.scheduleAutoCollapse() }
+            }
+            container.addSubview(handle) // above the SwiftUI content
+        }
+        hosting.frame = container.bounds
+        panel.contentView = container
+
+        container.onHoverChanged = { [weak self] inside in self?.hoverChanged(inside) }
+        container.onDragStateChanged = { [weak self] dragging in self?.dragChanged(dragging) }
+        panel.onEscape = { [weak self] in self?.collapse() }
+
+        model.collapse = { [weak self] in self?.collapse() }
+        model.openSettings = { [weak self] in self?.collapse(); self?.onOpenSettings?() }
+        model.makeKey = { [weak self] in self?.panel.makeKey() }
+
+        hotKey = HotKey { [weak self] in self?.toggle() }
+        applySettings()
+        settings.addListener { [weak self] in self?.applySettings() }
+        trackIndicator()
+        observeSystem()
+
+        layoutPanel()
+        panel.orderFrontRegardless()
+    }
+
+    // MARK: - Public actions
+
+    func toggle() {
+        model.isExpanded ? collapse() : expand(focusComposer: true)
+    }
+
+    func togglePin() { model.isPinned.toggle() }
+
+    func expand(focusComposer: Bool) {
+        openTask?.cancel()
+        closeTask?.cancel()
+        shrinkTask?.cancel()
+        if model.isExpanded, !model.presented { // reopened while a fade/slide/zoom close was running
+            withAnimation(settings.openAnimation.openAnimation(speedFactor)) { model.presented = true }
+            installOutsideClickMonitor()
+            if focusComposer { focus() }
+            return
+        }
+        guard !model.isExpanded else {
+            if focusComposer { focus() }
+            return
+        }
+        model.geometry = NotchGeometry.current()
+        updateExpandedSize()
+        let target = expandedFrame()
+        if panel.frame != target {
+            // Grow the window first and lay the still-collapsed shape out under the notch with no
+            // animation; otherwise SwiftUI animates it from the small window's old origin (the left).
+            setFrame(target)
+            hostingView?.layoutSubtreeIfNeeded()
+            hostingView?.displayIfNeeded()
+        }
+        let token = UUID()
+        pendingExpand = token
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.pendingExpand == token else { return }
+            self.pendingExpand = nil
+            self.runOpenAnimation(self.settings.openAnimation)
+            self.setFrame(self.panel.frame) // enable resize zones now that it's expanded
+        }
+        model.isHovering = panel.frame.contains(NSEvent.mouseLocation)
+        if focusComposer { focus() }
+        activity.markSeen()
+        installOutsideClickMonitor()
+    }
+
+    func collapse() {
+        openTask?.cancel()
+        closeTask?.cancel()
+        if pendingExpand != nil { // opened and closed within the same frame
+            pendingExpand = nil
+            layoutPanel()
+            return
+        }
+        guard model.isExpanded else { return }
+        model.isPinned = false
+        removeOutsideClickMonitor()
+        let style = settings.closeAnimation
+        let duration = style.closeDuration(speedFactor)
+        runCloseAnimation(style)
+        setFrame(panel.frame) // hide resize zones right away
+        shrinkTask = Task { [weak self] in
+            if duration > 0 { try? await Task.sleep(for: .seconds(duration + 0.03)) } // after the style's own cleanup
+            guard let self, !Task.isCancelled, !self.model.isExpanded else { return }
+            self.returnFocus()
+            self.layoutPanel()
+            self.model.isHovering = self.panel.frame.contains(NSEvent.mouseLocation)
+        }
+    }
+
+    // MARK: - Animation styles
+
+    private var speedFactor: Double { 1 / max(settings.animationSpeed, 0.1) }
+
+    private func withoutAnimation(_ body: () -> Void) {
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t, body)
+    }
+
+    private func runOpenAnimation(_ style: IslandAnimation) {
+        let k = speedFactor
+        model.transitionStyle = style
+        switch style {
+        case .island, .elastic:
+            withoutAnimation { model.presented = true }
+            withAnimation(style.openAnimation(k)) { model.isExpanded = true }
+            withAnimation(.easeOut(duration: 0.18 * k).delay(0.05 * k)) { model.contentVisible = true }
+        case .instant:
+            withoutAnimation { model.presented = true; model.isExpanded = true; model.contentVisible = true }
+        case .fade, .slide, .zoom:
+            // Full panel appears at once (hidden), then its presentation animates as one piece.
+            withoutAnimation { model.presented = false; model.isExpanded = true; model.contentVisible = true }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.model.isExpanded else { return }
+                withAnimation(style.openAnimation(k)) { self.model.presented = true }
+            }
+        }
+    }
+
+    private func runCloseAnimation(_ style: IslandAnimation) {
+        let k = speedFactor
+        model.transitionStyle = style
+        switch style {
+        case .island, .elastic:
+            withAnimation(.easeIn(duration: 0.09 * k)) { model.contentVisible = false }
+            withAnimation(style.closeAnimation(k).delay(0.03 * k)) { model.isExpanded = false }
+        case .instant:
+            withoutAnimation { model.isExpanded = false; model.contentVisible = false }
+        case .fade, .slide, .zoom:
+            withAnimation(style.closeAnimation(k)) { model.presented = false }
+            let duration = style.closeDuration(k)
+            DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
+                guard let self, !self.model.presented else { return } // reopened meanwhile
+                self.withoutAnimation {
+                    self.model.isExpanded = false
+                    self.model.contentVisible = false
+                    self.model.presented = true // the collapsed notch is visible again
+                }
+            }
+        }
+    }
+
+    /// Settings → Preview: open, then close, with the chosen styles.
+    func previewAnimations() {
+        model.isPinned = false
+        expand(focusComposer: false)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            self?.collapse()
+        }
+    }
+
+    // MARK: - Hover / close guards
+
+    private func hoverChanged(_ inside: Bool) {
+        model.isHovering = inside
+        if inside {
+            closeTask?.cancel()
+            guard !model.isExpanded, settings.openOnHover else { return }
+            openTask?.cancel()
+            let delay = settings.activationDelayMs
+            if delay <= 0 {
+                expand(focusComposer: false)
+            } else {
+                openTask = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(Int(delay)))
+                    guard let self, !Task.isCancelled, self.model.isHovering else { return }
+                    self.expand(focusComposer: false)
+                }
+            }
+        } else {
+            openTask?.cancel()
+            if model.isExpanded { scheduleAutoCollapse() }
+        }
+    }
+
+    private func scheduleAutoCollapse(after ms: Double? = nil) {
+        closeTask?.cancel()
+        let delay = ms ?? settings.closingDelayMs
+        closeTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(max(delay, 0))))
+            guard let self, !Task.isCancelled else { return }
+            self.autoCollapseIfAllowed()
+        }
+    }
+
+    private func autoCollapseIfAllowed() {
+        guard model.isExpanded, !model.isHovering, !model.isPinned, !model.isDragging,
+              !model.isMenuOpen, !model.isDialogOpen, !model.isResizing else { return }
+        if model.isTypingRecently {
+            scheduleAutoCollapse(after: 700) // re-check once the user pauses typing
+            return
+        }
+        collapse()
+    }
+
+    private func dragChanged(_ dragging: Bool) {
+        model.isDragging = dragging
+        if dragging {
+            expand(focusComposer: false)
+        } else if !model.isHovering, model.isExpanded {
+            scheduleAutoCollapse()
+        }
+    }
+
+    private func installOutsideClickMonitor() {
+        removeOutsideClickMonitor()
+        // Global monitors only see clicks in *other* apps; mouse monitoring needs no Accessibility.
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.model.isPinned, !self.model.isDialogOpen else { return }
+                self.collapse()
+            }
+        }
+    }
+
+    private func removeOutsideClickMonitor() {
+        if let m = outsideClickMonitor { NSEvent.removeMonitor(m) }
+        outsideClickMonitor = nil
+    }
+
+    // MARK: - Focus
+
+    private func focus() {
+        panel.makeKey()
+        // Put the cursor straight into the service's own message box.
+        let web = RemoteWebViewPool.shared.webView(for: settings.selectedWebApp.url, model: model)
+        web.isHidden = false // it's hidden while collapsed; a hidden view can't take focus
+        panel.makeFirstResponder(web)
+        web.focusMessageInput()
+    }
+
+    /// Our app never activates, so ordering the key panel out hands key status straight back
+    /// to the active app's window (Roblox Studio).
+    private func returnFocus() {
+        // Safety net: if anything (e.g. a web page) activated AI Island, give activation back to the
+        // previous app (Roblox Studio) — unless the user opened our Settings window on purpose.
+        let settingsOpen = NSApp.windows.contains { $0 !== panel && $0.isVisible && $0.styleMask.contains(.titled) }
+        if NSApp.isActive, !settingsOpen { NSApp.deactivate() }
+        guard panel.isKeyWindow else { return }
+        panel.orderOut(nil)
+        panel.orderFrontRegardless()
+    }
+
+    // MARK: - Layout
+
+    private func updateExpandedSize() {
+        let g = model.geometry
+        let w = min(max(settings.panelWidth, 520), g.screenFrame.width - 40)
+        let h = min(max(settings.panelHeight, 360), g.screenFrame.height - 40)
+        model.expandedSize = CGSize(width: w, height: h)
+    }
+
+    private func targetCollapsedWidth() -> CGFloat {
+        let wing: CGFloat = settings.compactIndicator ? 24 : 36
+        let hasIndicator = activity.indicator.kind != .none
+        return model.geometry.notchWidth + (hasIndicator ? wing * 2 : 0)
+    }
+
+    private func updateCollapsedWidth() {
+        model.collapsedWidth = targetCollapsedWidth()
+    }
+
+    private var wingTask: Task<Void, Never>?
+
+    /// Wings (provider icon + status) grow out of the notch and shrink back smoothly. Like opening:
+    /// widen the window first with the shape unchanged, then animate the shape on the next frame.
+    private func animateWings() {
+        let target = targetCollapsedWidth()
+        let current = model.collapsedWidth
+        guard target != current else { return }
+        let k = 1 / max(settings.animationSpeed, 0.1)
+        let windowIsCollapsed = !model.isExpanded && panel.frame.height <= model.geometry.notchHeight + 1
+        wingTask?.cancel()
+        if model.isExpanded || !windowIsCollapsed {
+            model.collapsedWidth = target // hidden behind the open panel; no animation needed
+            return
+        }
+        if target > current {
+            setFrame(collapsedFrame(width: target))
+            hostingView?.layoutSubtreeIfNeeded()
+            hostingView?.displayIfNeeded()
+            DispatchQueue.main.async { [weak self] in
+                withAnimation(.spring(response: 0.38 * k, dampingFraction: 0.78)) { self?.model.collapsedWidth = target }
+            }
+        } else {
+            withAnimation(.spring(response: 0.3 * k, dampingFraction: 1)) { model.collapsedWidth = target }
+            wingTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(0.34 * k))
+                guard let self, !Task.isCancelled, !self.model.isExpanded, self.model.collapsedWidth == target else { return }
+                self.setFrame(self.collapsedFrame(width: target))
+            }
+        }
+    }
+
+    private func expandedFrame() -> CGRect {
+        let g = model.geometry
+        let m = IslandViewModel.shadowMargin
+        let w = model.expandedSize.width + m * 2
+        let h = model.expandedSize.height + m
+        return CGRect(x: g.centerX - w / 2, y: g.top - h, width: w, height: h)
+    }
+
+    private func collapsedFrame(width: CGFloat? = nil) -> CGRect {
+        let g = model.geometry
+        let w = width ?? model.collapsedWidth
+        return CGRect(x: g.centerX - w / 2, y: g.top - g.notchHeight, width: w, height: g.notchHeight)
+    }
+
+    private func layoutPanel() {
+        updateCollapsedWidth()
+        updateExpandedSize()
+        setFrame(model.isExpanded ? expandedFrame() : collapsedFrame())
+    }
+
+    private func setFrame(_ frame: CGRect) {
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
+        // Resize zones hug the visible shape; only while expanded.
+        let m = IslandViewModel.shadowMargin
+        let shape = CGRect(x: m, y: m, width: model.expandedSize.width, height: model.expandedSize.height)
+        container.layoutResizeHandles(resizeHandles, shape: shape, cornerRadius: settings.cornerRadius,
+                                      enabled: model.isExpanded && frame.height > model.geometry.notchHeight + 1)
+    }
+
+    /// Live resize from the edge/corner zones (limits keep it usable and on screen).
+    private func resize(width: CGFloat, height: CGFloat) {
+        let g = model.geometry
+        settings.panelWidth = min(max(width, 520), g.screenFrame.width - 40).rounded()
+        settings.panelHeight = min(max(height, 360), g.screenFrame.height - 40).rounded()
+    }
+
+    // MARK: - Settings & system events
+
+    private func applySettings() {
+        var behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        if settings.showInFullscreen { behavior.insert(.fullScreenAuxiliary) }
+        panel.collectionBehavior = behavior
+        panel.sharingType = settings.showInScreenshots ? .readOnly : .none
+        hotKey?.register(settings.hotKey)
+        let wasExpanded = model.isExpanded
+        layoutPanel()
+        if wasExpanded { model.isHovering = panel.frame.contains(NSEvent.mouseLocation) || model.isHovering }
+    }
+
+    /// Re-layout when the indicator changes (wings appear/disappear) — event-driven, no polling.
+    private func trackIndicator() {
+        withObservationTracking {
+            _ = activity.indicator
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.animateWings()
+                self.trackIndicator()
+            }
+        }
+    }
+
+    private func observeSystem() {
+        let nc = NotificationCenter.default
+        let relayout: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.model.geometry = NotchGeometry.current()
+                self.layoutPanel()
+                self.panel.orderFrontRegardless()
+            }
+        }
+        observers.append(nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main, using: relayout))
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: relayout))
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.panel.orderFrontRegardless() }
+        })
+        observers.append(nc.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.model.isMenuOpen = true }
+        })
+        observers.append(nc.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.model.isMenuOpen = false
+                if self.model.isExpanded, !self.model.isHovering { self.scheduleAutoCollapse() }
+            }
+        })
+    }
+}
