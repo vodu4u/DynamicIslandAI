@@ -78,6 +78,13 @@ private struct GeneralSettings: View {
                 if let loginError { Text(loginError).font(.caption).foregroundStyle(.red) }
                 Toggle("Show menu bar icon", isOn: $settings.showMenuBarIcon)
             }
+            Section {
+                HStack {
+                    Spacer()
+                    Button("Relaunch") { AppLifecycle.relaunch() }
+                    Button("Quit AI Island", role: .destructive) { NSApp.terminate(nil) }
+                }
+            }
         }
         .formStyle(.grouped)
     }
@@ -132,9 +139,34 @@ private struct AppearanceSettings: View {
 private struct PrivacySettings: View {
     @State private var confirmSignOut = false
     @State private var done = false
+    @State private var importService: SessionImport.Service = .chatGPT
+    @State private var cookieHeader = ""
+    @State private var importResult: String?
 
     var body: some View {
         Form {
+            Section("Import session from your browser") {
+                Text("For services whose sign-in can't run inside the island (passkeys, Google): sign in in your browser, open DevTools → Network → any request to the site → Request Headers, copy the value of “cookie”, and paste it here. It works like a normal sign-in and is stored only in AI Island's web storage. Never share this text — it gives access to your account.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Picker("Service", selection: $importService) {
+                    ForEach(SessionImport.Service.allCases) { Text($0.title).tag($0) }
+                }
+                SecureField("Paste the cookie header", text: $cookieHeader)
+                HStack {
+                    if let importResult { Text(importResult).font(.caption).foregroundStyle(.secondary) }
+                    Spacer()
+                    Button("Import") {
+                        let header = cookieHeader
+                        cookieHeader = "" // don't keep it around
+                        Task {
+                            let n = await SessionImport.importSession(header, for: importService)
+                            importResult = n > 0 ? "Imported \(n) cookies — the page reloaded." : "Nothing to import — check the copied text."
+                        }
+                    }
+                    .disabled(cookieHeader.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
             Section("Sign-ins") {
                 Text("AI Island hosts the official web apps (claude.ai, chatgpt.com). Their sign-ins and site data live in AI Island's own web storage, separate from your browsers.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -198,4 +230,16 @@ struct HotKeyRecorder: View {
 
 extension Notification.Name {
     static let previewIslandAnimation = Notification.Name("AIIslandPreviewAnimation")
+}
+
+enum AppLifecycle {
+    /// Starts a fresh copy of the app right after this one quits.
+    static func relaunch() {
+        let path = Bundle.main.bundlePath
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "sleep 0.6; /usr/bin/open \"$0\"", path] // path passed as an argument, not interpolated
+        try? p.run()
+        NSApp.terminate(nil)
+    }
 }

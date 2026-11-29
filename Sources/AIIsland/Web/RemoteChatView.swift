@@ -49,11 +49,17 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
         if let existing = views[url] { return existing }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default() // persistent: sign in to claude.ai once
+        // An element going full screen inside an accessory app can leave the Dock hidden
+        // (WebKit issue on macOS 27, FB24577577); the island never needs it.
+        config.preferences.isElementFullscreenEnabled = false
         let web = RemoteWebView(frame: .zero, configuration: config)
         web.model = model
         web.navigationDelegate = self
         web.uiDelegate = self
-        web.setValue(false, forKey: "drawsBackground") // dark island shows through while loading
+        // Public-API only: keep the page invisible until its first frame is committed, so there's
+        // no white flash while it loads (instead of the private `drawsBackground` key).
+        web.alphaValue = 0
+        web.underPageBackgroundColor = .black
         web.allowsBackForwardNavigationGestures = false
         web.load(URLRequest(url: url))
         views[url] = web
@@ -61,6 +67,19 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     /// Keep claude.ai (and its sign-in providers) inside the island; open other links in the user's browser.
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if webView.alphaValue < 1 { webView.animator().alphaValue = 1 }
+    }
+
+    // Show the page (and WebKit's error) even if loading fails, e.g. while offline.
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        webView.alphaValue = 1
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        webView.alphaValue = 1
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url, let host = url.host?.lowercased() else { return decisionHandler(.allow) }
@@ -87,6 +106,11 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func reload(_ url: URL) { views[url]?.load(URLRequest(url: url)) }
+
+    /// Reloads every open page of a service (after its session was imported).
+    func reloadAll(host: String) {
+        for (url, web) in views where url.host?.hasSuffix(host) == true { web.load(URLRequest(url: url)) }
+    }
 
     private var lastUsed: [URL: Date] = [:]
     private var purgeTask: Task<Void, Never>?

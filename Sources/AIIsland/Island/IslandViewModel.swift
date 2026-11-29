@@ -12,6 +12,11 @@ final class IslandViewModel {
     var presented = true
     /// The collapsed notch's icon + status ("wings"): faded on their own timing, not snapped.
     var wingsVisible = true
+    /// What the wings show. Keeps the last non-empty indicator so it can fade out before the wings
+    /// retract (instead of being removed instantly).
+    var shownIndicator = IslandIndicator()
+    /// Fades the wing content in after the wings grow and out before they retract.
+    var wingContentVisible = false
     var transitionStyle: IslandAnimation = .island
     var isPinned = false
     var expandedSize = CGSize(width: 800, height: 600)

@@ -27,12 +27,12 @@ struct IslandRootView: View {
                     .offset(y: model.contentVisible ? 0 : -10)
                     .allowsHitTesting(expanded)
 
-                CollapsedIndicatorView(indicator: activity.indicator, notchWidth: model.geometry.notchWidth,
+                CollapsedIndicatorView(indicator: model.shownIndicator, notchWidth: model.geometry.notchWidth,
                                        height: model.geometry.notchHeight, compact: settings.compactIndicator)
                     .padding(.horizontal, topEar)
                     .frame(width: model.collapsedWidth)
-                    .opacity(model.wingsVisible ? 1 : 0)
-                    .scaleEffect(model.wingsVisible ? 1 : 0.8)
+                    .opacity(model.wingsVisible && model.wingContentVisible ? 1 : 0)
+                    .scaleEffect(model.wingsVisible && model.wingContentVisible ? 1 : 0.8)
                     .allowsHitTesting(false)
             }
             .frame(width: size.width, height: size.height, alignment: .top)

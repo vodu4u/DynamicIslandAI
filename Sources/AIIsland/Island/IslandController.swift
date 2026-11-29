@@ -104,7 +104,7 @@ final class IslandController {
             self.runOpenAnimation(self.settings.openAnimation)
             self.setFrame(self.panel.frame) // enable resize zones now that it's expanded
         }
-        model.isHovering = panel.frame.contains(NSEvent.mouseLocation)
+        model.isHovering = isMouseOverPanel
         if focusComposer { focus() }
         activity.markSeen()
         installOutsideClickMonitor()
@@ -130,7 +130,7 @@ final class IslandController {
             guard let self, !Task.isCancelled, !self.model.isExpanded else { return }
             self.returnFocus()
             self.layoutPanel()
-            self.model.isHovering = self.panel.frame.contains(NSEvent.mouseLocation)
+            self.model.isHovering = self.isMouseOverPanel
         }
     }
 
@@ -202,7 +202,19 @@ final class IslandController {
 
     // MARK: - Hover / close guards
 
+    /// Real cursor position, not just the last tracking event. Tracking areas are rebuilt whenever the
+    /// panel resizes and can report a spurious "exit"; the top edge is the screen edge, where the cursor
+    /// sits exactly on the window's border, so it gets a little slack.
+    private var isMouseOverPanel: Bool {
+        let p = NSEvent.mouseLocation
+        let f = panel.frame
+        let slack: CGFloat = 3
+        return p.x >= f.minX - 1 && p.x <= f.maxX + 1 && p.y >= f.minY - 1 && p.y <= f.maxY + slack
+    }
+
     private func hoverChanged(_ inside: Bool) {
+        // Ignore an "exit" while the cursor is in fact still over the panel (e.g. at the very top edge).
+        let inside = inside || isMouseOverPanel
         model.isHovering = inside
         if inside {
             closeTask?.cancel()
@@ -235,6 +247,14 @@ final class IslandController {
     }
 
     private func autoCollapseIfAllowed() {
+        let over = isMouseOverPanel
+        model.isHovering = over // trust the real position over the last tracking event
+        if over, model.isExpanded {
+            // A stale exit event must not close it. AppKit may not send another exit when the cursor
+            // really leaves, so keep re-checking the real position until it does.
+            scheduleAutoCollapse(after: 400)
+            return
+        }
         guard model.isExpanded, !model.isHovering, !model.isPinned, !model.isDragging,
               !model.isMenuOpen, !model.isDialogOpen, !model.isResizing else { return }
         if model.isTypingRecently {
@@ -309,6 +329,9 @@ final class IslandController {
 
     private func updateCollapsedWidth() {
         model.collapsedWidth = targetCollapsedWidth()
+        let indicator = activity.indicator
+        if indicator.kind != .none { model.shownIndicator = indicator }
+        model.wingContentVisible = indicator.kind != .none
     }
 
     private var wingTask: Task<Void, Never>?
@@ -316,27 +339,41 @@ final class IslandController {
     /// Wings (provider icon + status) grow out of the notch and shrink back smoothly. Like opening:
     /// widen the window first with the shape unchanged, then animate the shape on the next frame.
     private func animateWings() {
+        let indicator = activity.indicator
+        let k = 1 / max(settings.animationSpeed, 0.1)
+        // Status change while the wings are out (e.g. working → done): the view cross-fades it.
+        if indicator.kind != .none, model.shownIndicator != indicator {
+            withAnimation(.spring(response: 0.36 * k, dampingFraction: 0.8)) { model.shownIndicator = indicator }
+        }
         let target = targetCollapsedWidth()
         let current = model.collapsedWidth
         guard target != current else { return }
-        let k = 1 / max(settings.animationSpeed, 0.1)
         let windowIsCollapsed = !model.isExpanded && panel.frame.height <= model.geometry.notchHeight + 1
         wingTask?.cancel()
         if model.isExpanded || !windowIsCollapsed {
-            model.collapsedWidth = target // hidden behind the open panel; no animation needed
+            // Hidden behind the open panel: no animation needed.
+            model.collapsedWidth = target
+            model.wingContentVisible = indicator.kind != .none
             return
         }
         if target > current {
+            // Appear: widen the window, grow the wings out of the notch, then fade the content in.
             setFrame(collapsedFrame(width: target))
             hostingView?.layoutSubtreeIfNeeded()
             hostingView?.displayIfNeeded()
             DispatchQueue.main.async { [weak self] in
-                withAnimation(.spring(response: 0.38 * k, dampingFraction: 0.78)) { self?.model.collapsedWidth = target }
+                guard let self else { return }
+                // Smooth curve, no overshoot: the black island grows evenly instead of popping.
+                withAnimation(.smooth(duration: 0.45 * k)) { self.model.collapsedWidth = target }
+                withAnimation(.easeOut(duration: 0.24 * k).delay(0.18 * k)) { self.model.wingContentVisible = true }
             }
         } else {
-            withAnimation(.spring(response: 0.3 * k, dampingFraction: 1)) { model.collapsedWidth = target }
+            // Disappear: fade the content out first (it stays rendered), then retract the wings,
+            // then shrink the window once the shape is back inside the notch.
+            withAnimation(.easeIn(duration: 0.16 * k)) { model.wingContentVisible = false }
+            withAnimation(.smooth(duration: 0.4 * k).delay(0.1 * k)) { model.collapsedWidth = target }
             wingTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(0.34 * k))
+                try? await Task.sleep(for: .seconds(0.55 * k))
                 guard let self, !Task.isCancelled, !self.model.isExpanded, self.model.collapsedWidth == target else { return }
                 self.setFrame(self.collapsedFrame(width: target))
             }
@@ -389,7 +426,7 @@ final class IslandController {
         hotKey?.register(settings.hotKey)
         let wasExpanded = model.isExpanded
         layoutPanel()
-        if wasExpanded { model.isHovering = panel.frame.contains(NSEvent.mouseLocation) || model.isHovering }
+        if wasExpanded { model.isHovering = isMouseOverPanel || model.isHovering }
     }
 
     /// Re-layout when the indicator changes (wings appear/disappear) — event-driven, no polling.
