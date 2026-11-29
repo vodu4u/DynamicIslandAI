@@ -1,0 +1,230 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Multi-line message field that behaves like a real text box inside the island:
+/// I-beam cursor on hover, focus on click, grows with the text, Enter sends, Shift+Enter adds a line,
+/// ⌘V of a screenshot or dropping image files attaches them.
+struct ComposerField: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var height: CGFloat
+    @Binding var isFocused: Bool
+    var placeholder: String
+    /// Bump to put the cursor in the field.
+    var focusToken: Int
+    var onSubmit: () -> Void
+    var onAttachImages: ([URL]) -> Void
+    var onType: () -> Void
+    /// ↑ in an empty field (e.g. bring back the last message).
+    var onArrowUpWhenEmpty: () -> Void = {}
+    /// Esc. Return true if handled (e.g. stopped a running task); otherwise the island closes.
+    var onEscape: () -> Bool = { false }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> ComposerScrollView {
+        let tv = ComposerTextView()
+        tv.coordinator = context.coordinator
+        tv.delegate = context.coordinator
+        tv.isRichText = false
+        tv.allowsUndo = true
+        tv.drawsBackground = false
+        tv.font = .systemFont(ofSize: 13)
+        tv.textColor = .white
+        tv.insertionPointColor = .white
+        tv.textContainerInset = NSSize(width: 0, height: 3)
+        tv.textContainer?.lineFragmentPadding = 0
+        tv.isVerticallyResizable = true
+        tv.minSize = NSSize(width: 0, height: 22)
+        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        tv.autoresizingMask = [.width]
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.registerForDraggedTypes([.fileURL, .png, .tiff])
+        tv.string = text
+        let scroll = ComposerScrollView()
+        scroll.documentCursor = .iBeam
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = tv
+        context.coordinator.lastFocusToken = focusToken
+        DispatchQueue.main.async { context.coordinator.recalcHeight(tv) }
+        return scroll
+    }
+
+    func updateNSView(_ scroll: ComposerScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let tv = scroll.documentView as? ComposerTextView else { return }
+        if tv.string != text {
+            tv.string = text
+            context.coordinator.recalcHeight(tv)
+        }
+        if tv.placeholder != placeholder {
+            tv.placeholder = placeholder
+            tv.needsDisplay = true
+        }
+        if context.coordinator.lastFocusToken != focusToken {
+            context.coordinator.lastFocusToken = focusToken
+            DispatchQueue.main.async { tv.focus() }
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: ComposerField
+        var lastFocusToken = 0
+        init(_ parent: ComposerField) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard let tv = notification.object as? NSTextView else { return }
+            parent.text = tv.string
+            parent.onType()
+            recalcHeight(tv)
+        }
+
+        func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            if selector == #selector(NSResponder.cancelOperation(_:)) || selector == #selector(NSTextView.complete(_:)) {
+                if !parent.onEscape() { textView.window?.cancelOperation(nil) }
+                return true
+            }
+            if selector == #selector(NSResponder.moveUp(_:)), textView.string.isEmpty {
+                parent.onArrowUpWhenEmpty()
+                return true
+            }
+            guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
+            if textView.hasMarkedText() { return false } // let input methods commit
+            if NSEvent.modifierFlags.contains(.shift) || NSEvent.modifierFlags.contains(.option) {
+                textView.insertNewlineIgnoringFieldEditor(nil)
+            } else {
+                parent.onSubmit()
+            }
+            return true
+        }
+
+        func recalcHeight(_ tv: NSTextView) {
+            guard let lm = tv.layoutManager, let tc = tv.textContainer else { return }
+            lm.ensureLayout(for: tc)
+            let h = ceil(lm.usedRect(for: tc).height + tv.textContainerInset.height * 2)
+            let clamped = min(max(h, 22), 160)
+            if abs(parent.height - clamped) > 0.5 { parent.height = clamped }
+        }
+
+        func focusChanged(_ focused: Bool) {
+            if parent.isFocused != focused { parent.isFocused = focused }
+        }
+    }
+}
+
+/// The field's frame as SwiftUI lays it out. Owns the cursor: an I-beam over the whole field.
+/// Tracking areas don't fire reliably inside the island's masked, non-activating panel, so the
+/// pointer is followed with event monitors instead (BackgroundCursor lets an inactive app set it).
+final class ComposerScrollView: NSScrollView {
+    private var monitors: [Any] = []
+    private var showingIBeam = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+        guard window != nil else { return }
+        let types: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp]
+        if let local = NSEvent.addLocalMonitorForEvents(matching: types, handler: { [weak self] event in
+            self?.updateCursor()
+            return event
+        }) { monitors.append(local) }
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: types, handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateCursor() }
+        }) { monitors.append(global) }
+    }
+
+    private func updateCursor() {
+        guard let window, window.isVisible, !isHiddenOrHasHiddenAncestor else { return }
+        let inside = window.convertToScreen(convert(bounds, to: nil)).contains(NSEvent.mouseLocation)
+            && NSEvent.pressedMouseButtons == 0
+        if inside {
+            NSCursor.iBeam.set()
+            showingIBeam = true
+        } else if showingIBeam {
+            NSCursor.arrow.set()
+            showingIBeam = false
+        }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        (documentView as? ComposerTextView)?.focus()
+        super.mouseDown(with: event)
+    }
+}
+
+final class ComposerTextView: NSTextView {
+    weak var coordinator: ComposerField.Coordinator?
+    var placeholder = ""
+    /// The island panel doesn't activate the app; take key focus ourselves when clicked or asked.
+    func focus() {
+        window?.makeKey()
+        window?.makeFirstResponder(self)
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeKey()
+        super.mouseDown(with: event)
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { coordinator?.focusChanged(true) }
+        return ok
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { coordinator?.focusChanged(false) }
+        return ok
+    }
+
+    override func paste(_ sender: Any?) {
+        let pb = NSPasteboard.general
+        let types = pb.types ?? []
+        // Screenshots (an image without text) become attachments; everything else pastes as plain text.
+        if !types.contains(.string), pb.canReadObject(forClasses: [NSImage.self], options: nil),
+           let images = pb.readObjects(forClasses: [NSImage.self]) as? [NSImage] {
+            let urls = images.compactMap(Self.saveTemporary)
+            if !urls.isEmpty { coordinator?.parent.onAttachImages(urls); return }
+        }
+        pasteAsPlainText(sender)
+    }
+
+    // Dropped image files attach; other drops behave as usual.
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let images = urls.filter { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true }
+        if !images.isEmpty {
+            coordinator?.parent.onAttachImages(images)
+            return true
+        }
+        return super.performDragOperation(sender)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard string.isEmpty, !placeholder.isEmpty else { return }
+        (placeholder as NSString).draw(at: NSPoint(x: 0, y: textContainerInset.height),
+                                       withAttributes: [.font: font ?? .systemFont(ofSize: 13),
+                                                        .foregroundColor: NSColor.tertiaryLabelColor])
+    }
+
+    /// Codex attaches images by file path; pasted ones are written to a private temp folder.
+    static func saveTemporary(_ image: NSImage) -> URL? {
+        guard let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+        else { return nil }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("AIIsland-paste", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(UUID().uuidString + ".png")
+        return (try? png.write(to: url)) != nil ? url : nil
+    }
+}
+

@@ -55,11 +55,34 @@ final class AppSettings {
     var selectedWebAppRaw: String { didSet { d.set(selectedWebAppRaw, forKey: "selectedWebApp"); changed() } }
     var hiddenWebAppsRaw: [String] { didSet { d.set(hiddenWebAppsRaw, forKey: "hiddenWebApps"); changed() } }
 
-    var selectedWebApp: WebApp {
-        get { WebApp(rawValue: selectedWebAppRaw) ?? .claudeCode }
-        set { selectedWebAppRaw = newValue.rawValue }
+    /// Web tabs the user added (e.g. Discord), after the built-in Claude Code and ChatGPT.
+    var customTabs: [WebTab] { didSet { d.set(try? JSONEncoder().encode(customTabs), forKey: "customTabs"); changed() } }
+    /// Bumped when a downloaded tab icon arrives, so the tab bar redraws (not persisted).
+    var iconsVersion = 0
+
+    var visibleTabs: [WebTab] {
+        WebTab.builtIns.filter { !hiddenWebAppsRaw.contains($0.id) } + customTabs
     }
-    var visibleWebApps: [WebApp] { WebApp.allCases.filter { !hiddenWebAppsRaw.contains($0.rawValue) } }
+
+    var selectedTab: WebTab {
+        get {
+            // Older versions stored "claudeCode"/"chatGPT"/"codex".
+            let id = ["claudeCode": "claude", "chatGPT": "codex", "chatgpt": "codex"][selectedWebAppRaw] ?? selectedWebAppRaw
+            return visibleTabs.first { $0.id == id } ?? visibleTabs.first ?? .claude
+        }
+        set { selectedWebAppRaw = newValue.id }
+    }
+
+    func addCustomTab(_ tab: WebTab) {
+        customTabs.append(tab)
+        selectedTab = tab
+    }
+
+    func removeCustomTab(_ tab: WebTab) {
+        customTabs.removeAll { $0.id == tab.id }
+        TabIcons.remove(tab)
+        if selectedWebAppRaw == tab.id { selectedTab = .claude }
+    }
 
     // Appearance
     var panelWidth: Double { didSet { d.set(panelWidth, forKey: "panelWidth"); changed() } }
@@ -78,6 +101,10 @@ final class AppSettings {
         set { closeAnimationRaw = newValue.rawValue }
     }
     var compactIndicator: Bool { didSet { d.set(compactIndicator, forKey: "compactIndicator"); changed() } }
+    /// macOS notification when a chat finishes while the island is closed.
+    var notifyWhenDone: Bool { didSet { d.set(notifyWhenDone, forKey: "notifyWhenDone"); changed() } }
+    /// Roblox Studio MCP status in the island's top bar.
+    var showRobloxStatus: Bool { didSet { d.set(showRobloxStatus, forKey: "showRobloxStatus"); changed() } }
 
     /// Keys of features that no longer exist; deleted once so nothing stale lingers.
     private static let obsoleteKeys = [
@@ -91,9 +118,10 @@ final class AppSettings {
         d.register(defaults: [
             "launchAtLogin": false, "showMenuBarIcon": true, "openOnHover": true,
             "activationDelayMs": 0.0, "closingDelayMs": 300.0, "showInFullscreen": true, "showInScreenshots": true,
-            "selectedWebApp": WebApp.claudeCode.rawValue,
+            "selectedWebApp": WebTab.claude.id,
             "panelWidth": 800.0, "panelHeight": 600.0, "animationSpeed": 1.0, "cornerRadius": 22.0,
             "liquidGlass": false, "compactIndicator": false, "openAnimation": "island", "closeAnimation": "island",
+            "notifyWhenDone": false, "showRobloxStatus": true,
         ])
         launchAtLogin = d.bool(forKey: "launchAtLogin")
         showMenuBarIcon = d.bool(forKey: "showMenuBarIcon")
@@ -103,7 +131,8 @@ final class AppSettings {
         hotKey = d.data(forKey: "hotKey").flatMap { try? JSONDecoder().decode(HotKeySpec.self, from: $0) } ?? .default
         showInFullscreen = d.bool(forKey: "showInFullscreen")
         showInScreenshots = d.bool(forKey: "showInScreenshots")
-        selectedWebAppRaw = d.string(forKey: "selectedWebApp") ?? WebApp.claudeCode.rawValue
+        selectedWebAppRaw = d.string(forKey: "selectedWebApp") ?? WebTab.claude.id
+        customTabs = d.data(forKey: "customTabs").flatMap { try? JSONDecoder().decode([WebTab].self, from: $0) } ?? []
         hiddenWebAppsRaw = d.stringArray(forKey: "hiddenWebApps") ?? []
         panelWidth = d.double(forKey: "panelWidth")
         panelHeight = d.double(forKey: "panelHeight")
@@ -111,6 +140,8 @@ final class AppSettings {
         cornerRadius = d.double(forKey: "cornerRadius")
         liquidGlass = d.bool(forKey: "liquidGlass")
         compactIndicator = d.bool(forKey: "compactIndicator")
+        notifyWhenDone = d.bool(forKey: "notifyWhenDone")
+        showRobloxStatus = d.bool(forKey: "showRobloxStatus")
         openAnimationRaw = d.string(forKey: "openAnimation") ?? "island"
         closeAnimationRaw = d.string(forKey: "closeAnimation") ?? "island"
     }

@@ -2,7 +2,8 @@ import SwiftUI
 
 struct IslandRootView: View {
     @Bindable var model: IslandViewModel
-    let activity: DesktopActivity
+    let web: WebActivity
+    let codex: CodexStore
     @Bindable var settings: AppSettings
 
     private let topEar: CGFloat = 8
@@ -20,7 +21,7 @@ struct IslandRootView: View {
             ZStack(alignment: .top) {
                 // Always mounted at full size: opening only animates the mask, so the hosted web page
                 // is never torn down or re-laid out (no flash, no reload).
-                ExpandedIslandView(model: model, settings: settings)
+                ExpandedIslandView(model: model, web: web, codex: codex, settings: settings)
                     .padding(.horizontal, topEar)
                     .frame(width: model.expandedSize.width, height: model.expandedSize.height, alignment: .top)
                     .opacity(model.contentVisible ? 1 : 0)
@@ -73,7 +74,7 @@ struct CollapsedIndicatorView: View {
     var body: some View {
         HStack(spacing: 0) {
             if indicator.kind != .none {
-                ClaudeMark(size: compact ? 13 : 16)
+                SourceMark(source: indicator.source, size: compact ? 13 : 16)
                     .frame(maxWidth: .infinity)
                     .transition(.scale(scale: 0.4).combined(with: .opacity))
                 Spacer().frame(width: notchWidth)
@@ -107,12 +108,14 @@ struct CollapsedIndicatorView: View {
     }
 }
 
-/// Claude's own app icon, taken from the installed Claude.app (nothing bundled).
-struct ClaudeMark: View {
+/// The icon of whoever is working: Claude (Desktop / claude.ai), ChatGPT or a custom web tab.
+struct SourceMark: View {
+    let source: String?
     let size: CGFloat
 
     var body: some View {
-        if let icon = WebApp.claudeCode.icon {
+        let tab = AppSettings.shared.visibleTabs.first { $0.id == (source ?? WebTab.claude.id) } ?? .claude
+        if let icon = TabIcons.icon(for: tab) {
             Image(nsImage: icon).resizable().interpolation(.high).frame(width: size, height: size)
         } else {
             Image(systemName: "sparkle").font(.system(size: size * 0.8, weight: .semibold)).foregroundStyle(.white)

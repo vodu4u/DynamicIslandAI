@@ -47,17 +47,23 @@ private struct GeneralSettings: View {
 
     var body: some View {
         Form {
-            Section("AI apps in the island") {
-                ForEach(WebApp.allCases) { app in
-                    Toggle(app.title, isOn: Binding(
-                        get: { !settings.hiddenWebAppsRaw.contains(app.rawValue) },
+            Section("Tabs in the island") {
+                ForEach(WebTab.builtIns) { tab in
+                    Toggle(tab.title, isOn: Binding(
+                        get: { !settings.hiddenWebAppsRaw.contains(tab.id) },
                         set: { on in
-                            if on { settings.hiddenWebAppsRaw.removeAll { $0 == app.rawValue } }
-                            else { settings.hiddenWebAppsRaw.append(app.rawValue) }
+                            if on { settings.hiddenWebAppsRaw.removeAll { $0 == tab.id } }
+                            else { settings.hiddenWebAppsRaw.append(tab.id) }
                         }))
                 }
-                Text("Claude Desktop chats appear in Claude Code when Remote Control is on for them.")
-                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(settings.customTabs) { tab in
+                    LabeledContent(tab.title) {
+                        Text(tab.host).foregroundStyle(.secondary)
+                        Button("Remove", role: .destructive) { settings.removeCustomTab(tab) }
+                    }
+                }
+                Text("Add your own tabs (e.g. Discord) with + in the island's top bar. Claude Desktop chats appear in Claude Code when Remote Control is on for them.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Section("Behaviour") {
                 Toggle("Open on hover", isOn: $settings.openOnHover)
@@ -72,6 +78,12 @@ private struct GeneralSettings: View {
                 LabeledContent("Global shortcut") { HotKeyRecorder(spec: $settings.hotKey) }
                 Toggle("Show over full-screen apps", isOn: $settings.showInFullscreen)
                 Toggle("Show in screenshots & screen recordings", isOn: $settings.showInScreenshots)
+                Toggle("Notify me when a chat finishes", isOn: Binding(get: { settings.notifyWhenDone }, set: { on in
+                    settings.notifyWhenDone = on
+                    if on { Task { if await !Notifier.shared.requestPermission() { settings.notifyWhenDone = false } } }
+                }))
+                .help("A macOS notification when Claude, Codex or a web tab finishes while the island is closed. Click it to open that chat.")
+                Toggle("Show Roblox Studio MCP status", isOn: $settings.showRobloxStatus)
             }
             Section("System") {
                 Toggle("Launch at login", isOn: Binding(get: { settings.launchAtLogin }, set: { on in setLaunchAtLogin(on) }))

@@ -3,16 +3,22 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = AppSettings.shared
     private let activity = DesktopActivity()
+    private let webActivity = WebActivity()
+    private let codex = CodexStore()
     private lazy var settingsWindow = SettingsWindowController(settings: settings)
     private var island: IslandController?
     private var statusItem: NSStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        BackgroundCursor.enable()
         activity.start()
-        let island = IslandController(activity: activity, settings: settings)
+        RemoteWebViewPool.shared.activity = webActivity
+        codex.onBusyChanged = { [weak self] busy in self?.webActivity.update(tab: WebTab.codex.id, busy: busy) }
+        let island = IslandController(activity: activity, web: webActivity, codex: codex, settings: settings)
         island.onOpenSettings = { [weak self] in self?.settingsWindow.show() }
         island.start()
         self.island = island
+        wireCompletions(island)
         NotificationCenter.default.addObserver(forName: .previewIslandAnimation, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.island?.previewAnimations() }
         }
@@ -21,6 +27,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.addListener { [weak self] in self?.updateStatusItem() }
         if CommandLine.arguments.contains("--open") { // handy for testing (delayed so the animation is visible)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.openIsland() }
+        }
+    }
+
+    /// "Finished" notifications (when enabled and the island is closed); clicking one opens that chat.
+    private func wireCompletions(_ island: IslandController) {
+        let notifier = Notifier.shared
+        notifier.start()
+        notifier.open = { [weak island] target in island?.open(target) }
+        let settings = self.settings
+        let shouldNotify = { [weak island] in settings.notifyWhenDone && island?.model.isExpanded == false }
+        activity.onCompleted = { title, bridge in
+            if shouldNotify() { notifier.post(source: "Claude", title: title, target: .claude(bridgeSessionID: bridge)) }
+        }
+        codex.onTurnFinished = { thread in
+            if shouldNotify() { notifier.post(source: "Codex", title: thread.title, target: .codex(threadID: thread.id)) }
+        }
+        webActivity.onDone = { tab in
+            // Claude and Codex report through their own sources (with the chat's name).
+            guard tab != WebTab.claude.id, tab != WebTab.codex.id, shouldNotify(),
+                  let t = settings.visibleTabs.first(where: { $0.id == tab }) else { return }
+            notifier.post(source: t.title, title: nil, target: .tab(tab))
         }
     }
 

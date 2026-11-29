@@ -6,6 +6,20 @@ struct IslandIndicator: Equatable {
     enum Kind: Equatable { case none, running, completed }
     var kind: Kind = .none
     var activeCount = 0
+    /// Which web tab the status is about (nil = Claude Desktop) — decides the icon in the notch.
+    var source: String?
+    /// The chat that finished (shown next to the check mark).
+    var title: String?
+    /// Where opening the island takes you.
+    var target: IslandTarget?
+}
+
+/// A specific chat to jump to.
+enum IslandTarget: Equatable {
+    /// A Claude Desktop chat; with Remote Control on it has a claude.ai/code page.
+    case claude(bridgeSessionID: String?)
+    case codex(threadID: String)
+    case tab(String)
 }
 
 /// Live state of Claude Desktop chats, read (never written) from Claude Code's session registry
@@ -15,14 +29,22 @@ struct IslandIndicator: Equatable {
 final class DesktopActivity {
     private(set) var busyCount = 0
     private(set) var hasUnseenCompletion = false
+    /// The chat that finished last.
+    private(set) var lastCompleted: (title: String?, bridgeSessionID: String?)?
+    /// A chat finished (title, Remote Control session id).
+    @ObservationIgnored var onCompleted: ((String?, String?) -> Void)?
 
     var indicator: IslandIndicator {
         if busyCount > 0 { return IslandIndicator(kind: .running, activeCount: busyCount) }
-        if hasUnseenCompletion { return IslandIndicator(kind: .completed) }
+        if hasUnseenCompletion {
+            return IslandIndicator(kind: .completed, title: lastCompleted?.title,
+                                   target: .claude(bridgeSessionID: lastCompleted?.bridgeSessionID))
+        }
         return IslandIndicator()
     }
 
     @ObservationIgnored private var statuses: [String: String] = [:] // session id → status
+    @ObservationIgnored private var info: [String: (title: String?, bridge: String?)] = [:]
     @ObservationIgnored private var dirSource: DispatchSourceFileSystemObject?
     @ObservationIgnored private var fileSources: [URL: DispatchSourceFileSystemObject] = [:]
     @ObservationIgnored private var processSources: [Int32: DispatchSourceProcess] = [:]
@@ -61,6 +83,7 @@ final class DesktopActivity {
 
     private func refresh() {
         var latest: [String: String] = [:]
+        var latestInfo: [String: (title: String?, bridge: String?)] = [:]
         var files: [URL] = []
         var pids = Set<Int32>()
         for file in (try? FileManager.default.contentsOfDirectory(at: registry, includingPropertiesForKeys: nil)) ?? []
@@ -71,14 +94,19 @@ final class DesktopActivity {
                   (obj["kind"] as? String ?? "interactive") == "interactive",
                   kill(pid_t(pid), 0) == 0 else { continue }
             latest[sid] = obj["status"] as? String ?? "idle"
+            latestInfo[sid] = ((obj["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }, obj["bridgeSessionId"] as? String)
             files.append(file)
             pids.insert(Int32(pid))
         }
         // A chat that was busy and isn't any more (finished, or its process went away) = completed.
-        if statuses.contains(where: { sid, status in status == "busy" && latest[sid] != "busy" }) {
+        if let done = statuses.first(where: { sid, status in status == "busy" && latest[sid] != "busy" })?.key {
+            let i = latestInfo[done] ?? info[done]
+            lastCompleted = (i?.title, i?.bridge)
             hasUnseenCompletion = true
+            onCompleted?(i?.title, i?.bridge)
         }
         statuses = latest
+        info.merge(latestInfo) { $1 }
         let busy = latest.values.filter { $0 == "busy" }.count
         if busy != busyCount { busyCount = busy }
         watch(files: files, pids: pids)

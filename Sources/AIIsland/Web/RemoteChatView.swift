@@ -6,7 +6,7 @@ import WebKit
 /// Whatever is typed here goes into the live Desktop session and shows up there immediately.
 /// The page is Anthropic's own UI; AI Island only hosts it (sign-in happens on claude.ai itself).
 struct RemoteChatView: NSViewRepresentable {
-    let url: URL
+    let tab: WebTab
     let model: IslandViewModel
     /// false while the island is collapsed: WebKit then treats the page like a background tab
     /// (throttled timers, no painting). Network — and so Remote Control updates — keeps flowing.
@@ -14,15 +14,15 @@ struct RemoteChatView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let container = NSView()
-        attach(RemoteWebViewPool.shared.webView(for: url, model: model), to: container)
+        attach(RemoteWebViewPool.shared.webView(for: tab, model: model), to: container)
         return container
     }
 
     func updateNSView(_ container: NSView, context: Context) {
-        let web = RemoteWebViewPool.shared.webView(for: url, model: model)
+        let web = RemoteWebViewPool.shared.webView(for: tab, model: model)
         if web.superview !== container { attach(web, to: container) }
         if web.isHidden == visible { web.isHidden = !visible }
-        RemoteWebViewPool.shared.markUsed(url)
+        RemoteWebViewPool.shared.markUsed(tab.url)
     }
 
     private func attach(_ web: NSView, to container: NSView) {
@@ -39,15 +39,29 @@ struct RemoteChatView: NSViewRepresentable {
 final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
     static let shared = RemoteWebViewPool()
 
-    /// The AI services themselves and their sign-in providers stay inside the island.
-    static let inAppHosts = ["claude.ai", "anthropic.com", "claude.com", "chatgpt.com", "openai.com",
-                             "oaistatic.com", "oaiusercontent.com", "accounts.google.com", "google.com", "gstatic.com",
-                             "appleid.apple.com", "apple.com", "login.live.com", "login.microsoftonline.com"]
+    /// The services themselves (built-in and the user's own tabs) and their sign-in providers stay
+    /// inside the island; other links open in the user's browser.
+    static var inAppHosts: [String] {
+        ["claude.ai", "anthropic.com", "claude.com", "chatgpt.com", "openai.com",
+         "oaistatic.com", "oaiusercontent.com", "accounts.google.com", "google.com", "gstatic.com",
+         "appleid.apple.com", "apple.com", "login.live.com", "login.microsoftonline.com"]
+            + AppSettings.shared.customTabs.map { $0.host.replacingOccurrences(of: "www.", with: "") }
+    }
     private var views: [URL: RemoteWebView] = [:]
+    private var tabsByURL: [URL: WebTab] = [:]
+    /// Receives busy/idle reports from the pages (set by the app at launch).
+    var activity: WebActivity?
 
-    func webView(for url: URL, model: IslandViewModel) -> RemoteWebView {
+    func webView(for tab: WebTab, model: IslandViewModel) -> RemoteWebView {
+        let url = tab.url
         if let existing = views[url] { return existing }
+        tabsByURL[url] = tab
         let config = WKWebViewConfiguration()
+        // Watches the page's own "Stop" button to show working/done in the notch.
+        config.userContentController.addUserScript(WebActivity.script)
+        if let activity {
+            config.userContentController.add(WebStatusHandler(tabID: tab.id, activity: activity), name: "aiislandStatus")
+        }
         config.websiteDataStore = .default() // persistent: sign in to claude.ai once
         // An element going full screen inside an accessory app can leave the Dock hidden
         // (WebKit issue on macOS 27, FB24577577); the island never needs it.
@@ -69,6 +83,12 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Keep claude.ai (and its sign-in providers) inside the island; open other links in the user's browser.
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if webView.alphaValue < 1 { webView.animator().alphaValue = 1 }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let url = views.first(where: { $0.value === webView })?.key, let tab = tabsByURL[url] {
+            TabIcons.fetchIfNeeded(for: tab, from: webView)
+        }
     }
 
     // Show the page (and WebKit's error) even if loading fails, e.g. while offline.
@@ -107,6 +127,9 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func reload(_ url: URL) { views[url]?.load(URLRequest(url: url)) }
 
+    /// Shows a specific page (e.g. one chat) in a tab's web view.
+    func show(_ page: URL, in tab: WebTab) { views[tab.url]?.load(URLRequest(url: page)) }
+
     /// Reloads every open page of a service (after its session was imported).
     func reloadAll(host: String) {
         for (url, web) in views where url.host?.hasSuffix(host) == true { web.load(URLRequest(url: url)) }
@@ -134,6 +157,7 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
             web.removeFromSuperview()
             views[url] = nil
             lastUsed[url] = nil
+            if let tab = tabsByURL[url] { activity?.update(tab: tab.id, busy: false) }
         }
     }
 

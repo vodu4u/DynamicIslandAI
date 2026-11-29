@@ -18,6 +18,7 @@ final class IslandPanel: NSPanel {
         isReleasedWhenClosed = false
         animationBehavior = .none
         becomesKeyOnlyIfNeeded = false
+        acceptsMouseMovedEvents = true
     }
 
     override var canBecomeKey: Bool { true }
@@ -43,6 +44,10 @@ final class IslandPanel: NSPanel {
         case (6, false): Selector(("undo:"))                  // Z
         case (6, true): Selector(("redo:"))                   // ⇧Z
         default: nil
+        }
+        if flags == .command, event.keyCode == 45 { // ⌘N: new chat (Codex tab)
+            NotificationCenter.default.post(name: .aiislandNewChat, object: nil)
+            return true
         }
         if let action, NSApp.sendAction(action, to: nil, from: self) { return true }
         return super.performKeyEquivalent(with: event)
@@ -82,4 +87,8 @@ final class IslandContainerView: NSView {
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
     override func draggingExited(_ sender: NSDraggingInfo?) { onDragStateChanged?(false) }
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { false }
+}
+
+extension Notification.Name {
+    static let aiislandNewChat = Notification.Name("aiislandNewChat")
 }

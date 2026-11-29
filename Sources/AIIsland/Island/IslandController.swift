@@ -5,6 +5,8 @@ import SwiftUI
 final class IslandController {
     let model = IslandViewModel()
     private let activity: DesktopActivity
+    private let web: WebActivity
+    private let codex: CodexStore
     private let settings: AppSettings
     private let panel = IslandPanel()
     private let container = IslandContainerView()
@@ -19,13 +21,15 @@ final class IslandController {
     private let resizeHandles: [ResizeHandleView] = [.left, .right, .bottom, .bottomLeft, .bottomRight].map { ResizeHandleView(edge: $0) }
     var onOpenSettings: (() -> Void)?
 
-    init(activity: DesktopActivity, settings: AppSettings) {
+    init(activity: DesktopActivity, web: WebActivity, codex: CodexStore, settings: AppSettings) {
         self.activity = activity
+        self.web = web
+        self.codex = codex
         self.settings = settings
     }
 
     func start() {
-        let root = IslandRootView(model: model, activity: activity, settings: settings)
+        let root = IslandRootView(model: model, web: web, codex: codex, settings: settings)
         let hosting = NSHostingView(rootView: root)
         hostingView = hosting
         hosting.sizingOptions = [] // the controller, not SwiftUI, decides the window size
@@ -106,8 +110,33 @@ final class IslandController {
         }
         model.isHovering = isMouseOverPanel
         if focusComposer { focus() }
+        let shown = indicator
+        if shown.kind == .completed, let target = shown.target { jump(to: target) }
         activity.markSeen()
+        web.markAllSeen()
+        codex.markFinishedSeen()
         installOutsideClickMonitor()
+    }
+
+    /// Opens the island on a specific chat (from the notch or a notification).
+    func open(_ target: IslandTarget) {
+        jump(to: target)
+        expand(focusComposer: true)
+    }
+
+    private func jump(to target: IslandTarget) {
+        switch target {
+        case .codex(let id):
+            settings.selectedTab = .codex
+            Task { await codex.open(id) }
+        case .claude(let bridge):
+            settings.selectedTab = .claude
+            if let bridge, let url = URL(string: "https://claude.ai/code/\(bridge)") {
+                RemoteWebViewPool.shared.show(url, in: .claude)
+            }
+        case .tab(let id):
+            if let tab = settings.visibleTabs.first(where: { $0.id == id }) { settings.selectedTab = tab }
+        }
     }
 
     func collapse() {
@@ -294,7 +323,8 @@ final class IslandController {
     private func focus() {
         panel.makeKey()
         // Put the cursor straight into the service's own message box.
-        let web = RemoteWebViewPool.shared.webView(for: settings.selectedWebApp.url, model: model)
+        guard !settings.selectedTab.isNative else { return } // Codex: its own field takes focus on click
+        let web = RemoteWebViewPool.shared.webView(for: settings.selectedTab, model: model)
         web.isHidden = false // it's hidden while collapsed; a hidden view can't take focus
         panel.makeFirstResponder(web)
         web.focusMessageInput()
@@ -321,15 +351,35 @@ final class IslandController {
         model.expandedSize = CGSize(width: w, height: h)
     }
 
+    /// Notch status: Claude Desktop chats plus any web tab that is generating a reply.
+    private var indicator: IslandIndicator {
+        let desktop = activity.indicator
+        var busy = web.busyTabs
+        // The Claude tab shows the same Desktop chats (Remote Control): don't count a running chat twice.
+        if desktop.kind == .running { busy.remove(WebTab.claude.id) }
+        if desktop.kind == .running || !busy.isEmpty {
+            return IslandIndicator(kind: .running, activeCount: desktop.activeCount + busy.count,
+                                   source: desktop.kind == .running ? nil : busy.sorted().first)
+        }
+        if desktop.kind == .completed { return desktop }
+        if web.unseenDone.contains(WebTab.codex.id), let thread = codex.unseenFinished {
+            return IslandIndicator(kind: .completed, source: WebTab.codex.id, title: thread.title, target: .codex(threadID: thread.id))
+        }
+        if let done = web.unseenDone.sorted().first {
+            return IslandIndicator(kind: .completed, source: done, target: .tab(done))
+        }
+        return IslandIndicator()
+    }
+
     private func targetCollapsedWidth() -> CGFloat {
         let wing: CGFloat = settings.compactIndicator ? 24 : 36
-        let hasIndicator = activity.indicator.kind != .none
+        let hasIndicator = indicator.kind != .none
         return model.geometry.notchWidth + (hasIndicator ? wing * 2 : 0)
     }
 
     private func updateCollapsedWidth() {
         model.collapsedWidth = targetCollapsedWidth()
-        let indicator = activity.indicator
+        let indicator = self.indicator
         if indicator.kind != .none { model.shownIndicator = indicator }
         model.wingContentVisible = indicator.kind != .none
     }
@@ -339,7 +389,7 @@ final class IslandController {
     /// Wings (provider icon + status) grow out of the notch and shrink back smoothly. Like opening:
     /// widen the window first with the shape unchanged, then animate the shape on the next frame.
     private func animateWings() {
-        let indicator = activity.indicator
+        let indicator = self.indicator
         let k = 1 / max(settings.animationSpeed, 0.1)
         // Status change while the wings are out (e.g. working → done): the view cross-fades it.
         if indicator.kind != .none, model.shownIndicator != indicator {
@@ -432,7 +482,7 @@ final class IslandController {
     /// Re-layout when the indicator changes (wings appear/disappear) — event-driven, no polling.
     private func trackIndicator() {
         withObservationTracking {
-            _ = activity.indicator
+            _ = indicator
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }

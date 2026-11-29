@@ -1,0 +1,50 @@
+# Publishing a release: push a version tag, e.g.
+#   git tag v1.1.0 && git push origin v1.1.0
+# The workflow builds the universal, ad-hoc-signed app and attaches AI-Island-macOS.zip (+ .sha256)
+# to a GitHub release with notes generated from the commits since the previous tag.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build (without the v), e.g. 1.1.0 — builds a downloadable artifact, no release"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick the newest Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)" && swift --version
+
+      - name: Version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then V="${GITHUB_REF_NAME#v}"; else V="${{ github.event.inputs.version }}"; fi
+          echo "$V" > VERSION
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: ./scripts/release.sh
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/AI-Island-macOS.zip dist/AI-Island-macOS.zip.sha256 \
+            --title "AI Island $VERSION" --generate-notes --verify-tag
+
+      - name: Keep the build (manual runs)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI-Island-macOS-${{ env.VERSION }}
+          path: dist/AI-Island-macOS.zip*

@@ -5,7 +5,7 @@
 <h1 align="center">AI Island</h1>
 
 <p align="center">
-  <b>Claude Code, ChatGPT and Codex in your MacBook's notch.</b><br>
+  <b>Claude Code and Codex in your MacBook's notch.</b><br>
   Hover the notch, type, move on — over full-screen apps, without switching apps or losing focus.
 </p>
 
@@ -27,11 +27,16 @@ and when it closes your keystrokes go straight back to where you were.
 
 - **Lives in the notch** — blends into it when idle; opens on hover or with <kbd>⌃</kbd><kbd>⌥</kbd><kbd>I</kbd>,
   closes with <kbd>Esc</kbd>, a click outside or when the cursor leaves.
-- **One click between AIs** — Claude Code, ChatGPT and Codex as their official web apps; each stays signed
-  in and keeps its page while you switch.
+- **One click between AIs** — Claude Code (its official web app), a native **Codex** tab, and any site you
+  add with **+** (e.g. Discord); each stays signed in and keeps its page while you switch.
+- **Codex on this Mac** — chats grouped by project folder, running Codex locally in your project with your
+  ChatGPT account (via the official `codex app-server`): diffs of every edited file, model / reasoning /
+  permission pickers, approvals, image attachments, plan limits and token usage.
 - **Same chat as Claude Desktop** — chats with Remote Control on are the very same live chat: write in Claude
   Desktop, continue from the notch, see the answer back in Desktop.
-- **Status in the notch** — a spinner while a Claude Desktop chat is working, a check mark when it's done.
+- **Status in the notch** — a spinner while Claude or Codex is working, a check mark when it's done; opening
+  the island jumps to the chat that finished. Optional macOS notifications.
+- **Roblox Studio MCP status** — a small pill shows whether the Studio MCP bridge is running.
 - **Over full-screen apps** — no Space switch, no focus theft; focus returns to your app when it closes.
 - **Make it yours** — resize from the edges, pin it open, pick the open/close animation (Island, Elastic, Fade,
   Slide, Zoom, Instant), Liquid Glass on macOS 26.
@@ -47,7 +52,8 @@ and when it closes your keystrokes go straight back to where you were.
    ```bash
    xattr -dr com.apple.quarantine "/Applications/AI Island.app"
    ```
-3. Hover the notch and sign in to the services you use. For claude.ai, sign in with the **e-mailed code**
+3. Hover the notch and sign in to the services you use. The Codex tab needs the ChatGPT app or the Codex
+   CLI installed and uses its sign-in. For claude.ai, sign in with the **e-mailed code**
    (Google sign-in isn't available in embedded web views).
 
 ### Use it with Claude Desktop
@@ -68,6 +74,7 @@ open "build/AI Island.app"
 ```
 
 `UNIVERSAL=1 ./scripts/build-app.sh` builds Apple Silicon + Intel; `./scripts/release.sh` packages a release.
+Pushing a version tag (`git tag v1.1.0 && git push origin v1.1.0`) builds it on GitHub Actions and publishes the release.
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it works.
 
 ## Disclaimer
