@@ -3,24 +3,37 @@ import SwiftUI
 struct IslandRootView: View {
     @Bindable var model: IslandViewModel
     let activity: DesktopActivity
+    let shelf: WindowShelf
     @Bindable var settings: AppSettings
 
     private let topEar: CGFloat = 8
 
     var body: some View {
         let expanded = model.isExpanded
-        let size = expanded ? model.expandedSize : CGSize(width: model.collapsedWidth, height: model.geometry.notchHeight)
-        let shape = IslandShape(topRadius: topEar, bottomRadius: expanded ? settings.cornerRadius : 10)
+        // Live: the app window sits below, on the backdrop; the island draws only its header.
+        let size = !expanded ? CGSize(width: model.collapsedWidth, height: model.geometry.notchHeight)
+            : model.isLive ? CGSize(width: model.expandedSize.width, height: model.headerHeight)
+            : model.expandedSize
+        let shape = IslandShape(topRadius: topEar,
+                                bottomRadius: !expanded ? 10 : (model.isLive ? 0 : settings.cornerRadius))
         let glass = settings.liquidGlass && expanded
 
         ZStack(alignment: .top) {
             IslandBackground(shape: shape, glass: glass)
-                .shadow(color: .black.opacity(expanded ? (glass ? 0.25 : 0.45) : 0), radius: 18, y: 8)
+                .shadow(color: .black.opacity(expanded && !model.isLive ? (glass ? 0.25 : 0.45) : 0), radius: 18, y: 8)
+
+            // With Liquid Glass the header is translucent: keep it opaque while a window's title bar lies
+            // under it, or its traffic lights would show through.
+            if glass, expanded, model.windowTitleBar > 0 {
+                Color.black
+                    .frame(width: size.width, height: model.headerHeight)
+                    .frame(width: size.width, height: size.height, alignment: .top)
+                    .clipShape(shape)
+            }
 
             ZStack(alignment: .top) {
-                // Always mounted at full size: opening only animates the mask, so the hosted web page
-                // is never torn down or re-laid out (no flash, no reload).
-                ExpandedIslandView(model: model, settings: settings)
+                // Always mounted at full size: opening only animates the mask (no re-layout, no flash).
+                ExpandedIslandView(model: model, shelf: shelf, settings: settings)
                     .padding(.horizontal, topEar)
                     .frame(width: model.expandedSize.width, height: model.expandedSize.height, alignment: .top)
                     .opacity(model.contentVisible ? 1 : 0)
@@ -31,8 +44,14 @@ struct IslandRootView: View {
                                        height: model.geometry.notchHeight, compact: settings.compactIndicator)
                     .padding(.horizontal, topEar)
                     .frame(width: model.collapsedWidth)
-                    .opacity(model.wingsVisible && model.wingContentVisible ? 1 : 0)
+                    .opacity(model.wingsVisible && model.wingContentVisible && !model.dropTargeted ? 1 : 0)
                     .scaleEffect(model.wingsVisible && model.wingContentVisible ? 1 : 0.8)
+                    .allowsHitTesting(false)
+
+                DropHint(notchWidth: model.geometry.notchWidth, height: model.geometry.notchHeight)
+                    .frame(width: model.collapsedWidth)
+                    .opacity(model.dropTargeted && !expanded ? 1 : 0)
+                    .scaleEffect(model.dropTargeted ? 1 : 0.8)
                     .allowsHitTesting(false)
             }
             .frame(width: size.width, height: size.height, alignment: .top)
@@ -110,12 +129,31 @@ struct CollapsedIndicatorView: View {
 /// Claude's own app icon, taken from the installed Claude.app (nothing bundled).
 struct ClaudeMark: View {
     let size: CGFloat
+    private static let icon: NSImage? = FileManager.default.fileExists(atPath: "/Applications/Claude.app")
+        ? NSWorkspace.shared.icon(forFile: "/Applications/Claude.app") : nil
 
     var body: some View {
-        if let icon = WebApp.claudeCode.icon {
+        if let icon = Self.icon {
             Image(nsImage: icon).resizable().interpolation(.high).frame(width: size, height: size)
         } else {
             Image(systemName: "sparkle").font(.system(size: size * 0.8, weight: .semibold)).foregroundStyle(.white)
         }
+    }
+}
+
+/// Shown in the notch while a window is dragged over it: "drop to add".
+struct DropHint: View {
+    let notchWidth: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Image(systemName: "plus.circle.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+            Spacer().frame(width: notchWidth)
+            Text("Add").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
+                .frame(maxWidth: .infinity)
+        }
+        .frame(height: height)
     }
 }

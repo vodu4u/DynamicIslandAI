@@ -52,14 +52,6 @@ final class AppSettings {
     var hotKey: HotKeySpec { didSet { d.set(try? JSONEncoder().encode(hotKey), forKey: "hotKey"); changed() } }
     var showInFullscreen: Bool { didSet { d.set(showInFullscreen, forKey: "showInFullscreen"); changed() } }
     var showInScreenshots: Bool { didSet { d.set(showInScreenshots, forKey: "showInScreenshots"); changed() } }
-    var selectedWebAppRaw: String { didSet { d.set(selectedWebAppRaw, forKey: "selectedWebApp"); changed() } }
-    var hiddenWebAppsRaw: [String] { didSet { d.set(hiddenWebAppsRaw, forKey: "hiddenWebApps"); changed() } }
-
-    var selectedWebApp: WebApp {
-        get { WebApp(rawValue: selectedWebAppRaw) ?? .claudeCode }
-        set { selectedWebAppRaw = newValue.rawValue }
-    }
-    var visibleWebApps: [WebApp] { WebApp.allCases.filter { !hiddenWebAppsRaw.contains($0.rawValue) } }
 
     // Appearance
     var panelWidth: Double { didSet { d.set(panelWidth, forKey: "panelWidth"); changed() } }
@@ -77,6 +69,8 @@ final class AppSettings {
         get { IslandAnimation(rawValue: closeAnimationRaw) ?? .island }
         set { closeAnimationRaw = newValue.rawValue }
     }
+    /// "auto": real window, or a mirror over full-screen apps; "always": always a mirror.
+    var windowModeRaw: String { didSet { d.set(windowModeRaw, forKey: "windowMode"); changed() } }
     var compactIndicator: Bool { didSet { d.set(compactIndicator, forKey: "compactIndicator"); changed() } }
 
     /// Keys of features that no longer exist; deleted once so nothing stale lingers.
@@ -84,6 +78,7 @@ final class AppSettings {
         "notificationSound", "showSystemNotifications", "sidebarWidth", "showSidebar", "fontSize",
         "enableClaudeCode", "enableCodex", "claudeExecutablePath", "codexExecutablePath",
         "defaultWorkingDirectoryPath", "defaultModel", "interfaceMode", "accounts", "collapsedGroups",
+        "selectedWebApp", "hiddenWebApps",
     ]
 
     private init() {
@@ -91,9 +86,8 @@ final class AppSettings {
         d.register(defaults: [
             "launchAtLogin": false, "showMenuBarIcon": true, "openOnHover": true,
             "activationDelayMs": 0.0, "closingDelayMs": 300.0, "showInFullscreen": true, "showInScreenshots": true,
-            "selectedWebApp": WebApp.claudeCode.rawValue,
             "panelWidth": 800.0, "panelHeight": 600.0, "animationSpeed": 1.0, "cornerRadius": 22.0,
-            "liquidGlass": false, "compactIndicator": false, "openAnimation": "island", "closeAnimation": "island",
+            "liquidGlass": false, "compactIndicator": false, "openAnimation": "island", "closeAnimation": "island", "windowMode": "auto",
         ])
         launchAtLogin = d.bool(forKey: "launchAtLogin")
         showMenuBarIcon = d.bool(forKey: "showMenuBarIcon")
@@ -103,8 +97,6 @@ final class AppSettings {
         hotKey = d.data(forKey: "hotKey").flatMap { try? JSONDecoder().decode(HotKeySpec.self, from: $0) } ?? .default
         showInFullscreen = d.bool(forKey: "showInFullscreen")
         showInScreenshots = d.bool(forKey: "showInScreenshots")
-        selectedWebAppRaw = d.string(forKey: "selectedWebApp") ?? WebApp.claudeCode.rawValue
-        hiddenWebAppsRaw = d.stringArray(forKey: "hiddenWebApps") ?? []
         panelWidth = d.double(forKey: "panelWidth")
         panelHeight = d.double(forKey: "panelHeight")
         animationSpeed = d.double(forKey: "animationSpeed")
@@ -112,6 +104,7 @@ final class AppSettings {
         liquidGlass = d.bool(forKey: "liquidGlass")
         compactIndicator = d.bool(forKey: "compactIndicator")
         openAnimationRaw = d.string(forKey: "openAnimation") ?? "island"
+        windowModeRaw = d.string(forKey: "windowMode") ?? "auto"
         closeAnimationRaw = d.string(forKey: "closeAnimation") ?? "island"
     }
 }

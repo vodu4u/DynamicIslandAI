@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        WindowShelf.recoverParkedWindows() // windows a previous run left in the corner go back
         activity.start()
         let island = IslandController(activity: activity, settings: settings)
         island.onOpenSettings = { [weak self] in self?.settingsWindow.show() }
@@ -16,12 +17,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: .previewIslandAnimation, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.island?.previewAnimations() }
         }
+        NotificationCenter.default.addObserver(forName: .releaseAllIslandWindows, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.releaseAll() }
+        }
 
         updateStatusItem()
         settings.addListener { [weak self] in self?.updateStatusItem() }
         if CommandLine.arguments.contains("--open") { // handy for testing (delayed so the animation is visible)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.openIsland() }
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        island?.releaseAllWindows() // never leave other apps' windows parked
     }
 
     // MARK: - Menu bar
@@ -44,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let open = NSMenuItem(title: "Open Island", action: #selector(openIsland), keyEquivalent: "")
         open.tag = 1
         menu.addItem(open)
+        menu.addItem(NSMenuItem(title: "Put All Windows Back", action: #selector(releaseAll), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ","))
         menu.addItem(.separator())
@@ -70,4 +79,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openIsland() { island?.expand(focusComposer: true); island?.model.isPinned = true }
     @objc private func openSettings() { settingsWindow.show() }
+    @objc private func releaseAll() { island?.collapse(); island?.releaseAllWindows() }
 }

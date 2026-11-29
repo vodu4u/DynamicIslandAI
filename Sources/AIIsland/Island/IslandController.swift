@@ -1,9 +1,20 @@
 import AppKit
+import ApplicationServices
 import SwiftUI
 
-/// Owns the panel and all open/close behaviour. Desktop chat state reaches it only as `IslandIndicator`.
+/// Owns the panel and all open/close behaviour, and shows app windows (tabs) inside the island.
+/// Desktop chat state reaches it only as `IslandIndicator`.
 final class IslandController {
     let model = IslandViewModel()
+    let shelf = WindowShelf()
+    private let catcher = WindowCatcher()
+    private let backdrop = WindowBackdrop()
+    private let edgeResizer = EdgeResizer()
+    private let mirror = WindowMirror()
+    private lazy var mirrorView = MirrorView(displayLayer: mirror.displayLayer)
+    private var liveMouseMonitor: Any?
+    /// The app that was frontmost before a tab's app was activated; gets focus back on close.
+    private var previousApp: NSRunningApplication?
     private let activity: DesktopActivity
     private let settings: AppSettings
     private let panel = IslandPanel()
@@ -25,14 +36,14 @@ final class IslandController {
     }
 
     func start() {
-        let root = IslandRootView(model: model, activity: activity, settings: settings)
+        let root = IslandRootView(model: model, activity: activity, shelf: shelf, settings: settings)
         let hosting = NSHostingView(rootView: root)
         hostingView = hosting
         hosting.sizingOptions = [] // the controller, not SwiftUI, decides the window size
         hosting.translatesAutoresizingMaskIntoConstraints = true
         hosting.autoresizingMask = [.width, .height]
         container.addSubview(hosting)
-        for handle in resizeHandles {
+        for handle in resizeHandles + edgeResizer.handles {
             handle.currentSize = { [weak self] in self?.model.expandedSize ?? .zero }
             handle.onResize = { [weak self] w, h in self?.resize(width: w, height: h) }
             handle.onResizeStateChanged = { [weak self] active in
@@ -40,7 +51,9 @@ final class IslandController {
                 self.model.isResizing = active
                 if !active, !self.model.isHovering { self.scheduleAutoCollapse() }
             }
-            container.addSubview(handle) // above the SwiftUI content
+            if !edgeResizer.handles.contains(where: { $0 === handle }) {
+                container.addSubview(handle) // above the SwiftUI content
+            }
         }
         hosting.frame = container.bounds
         panel.contentView = container
@@ -52,6 +65,16 @@ final class IslandController {
         model.collapse = { [weak self] in self?.collapse() }
         model.openSettings = { [weak self] in self?.collapse(); self?.onOpenSettings?() }
         model.makeKey = { [weak self] in self?.panel.makeKey() }
+        model.mirrorView = mirrorView
+        mirrorView.onEscape = { [weak self] in self?.collapse() }
+        mirrorView.onKeystroke = { [weak self] in self?.model.lastKeystroke = Date() }
+        model.selectTab = { [weak self] tab in self?.select(tab) }
+        model.releaseTab = { [weak self] tab in self?.release(tab) }
+
+        catcher.dropZone = { [weak self] in self?.dropZone ?? .zero }
+        catcher.onTargetChanged = { [weak self] inside in self?.setDropTargeted(inside) }
+        catcher.onDrop = { [weak self] window, frame in self?.adopt(window, originalFrame: frame) }
+        catcher.start()
 
         hotKey = HotKey { [weak self] in self?.toggle() }
         applySettings()
@@ -86,6 +109,8 @@ final class IslandController {
             if focusComposer { focus() }
             return
         }
+        Permissions.shared.refresh()
+        updateTitleBarExtra()
         model.geometry = NotchGeometry.current()
         updateExpandedSize()
         let target = expandedFrame()
@@ -103,6 +128,10 @@ final class IslandController {
             self.pendingExpand = nil
             self.runOpenAnimation(self.settings.openAnimation)
             self.setFrame(self.panel.frame) // enable resize zones now that it's expanded
+            self.scheduleGoLive()
+        }
+        if let tab = shelf.selected {
+            model.snapshot = tab.snapshot
         }
         model.isHovering = isMouseOverPanel
         if focusComposer { focus() }
@@ -113,6 +142,19 @@ final class IslandController {
     func collapse() {
         openTask?.cancel()
         closeTask?.cancel()
+        goLiveTask?.cancel()
+        if model.isLive {
+            leaveLive { [weak self] in self?.performCollapse() }
+            return
+        }
+        if model.isMirroring {
+            leaveMirror { [weak self] in self?.performCollapse() }
+            return
+        }
+        performCollapse()
+    }
+
+    private func performCollapse() {
         if pendingExpand != nil { // opened and closed within the same frame
             pendingExpand = nil
             layoutPanel()
@@ -209,7 +251,11 @@ final class IslandController {
         let p = NSEvent.mouseLocation
         let f = panel.frame
         let slack: CGFloat = 3
-        return p.x >= f.minX - 1 && p.x <= f.maxX + 1 && p.y >= f.minY - 1 && p.y <= f.maxY + slack
+        if p.x >= f.minX - 1 && p.x <= f.maxX + 1 && p.y >= f.minY - 1 && p.y <= f.maxY + slack { return true }
+        // Live: the app window (on the backdrop) counts as part of the island.
+        // Generous margin: it includes the resize zones around the window's edges.
+        if model.isLive, let b = backdrop.frame, b.insetBy(dx: -14, dy: -14).contains(p) { return true }
+        return false
     }
 
     private func hoverChanged(_ inside: Bool) {
@@ -257,8 +303,8 @@ final class IslandController {
         }
         guard model.isExpanded, !model.isHovering, !model.isPinned, !model.isDragging,
               !model.isMenuOpen, !model.isDialogOpen, !model.isResizing else { return }
-        if model.isTypingRecently {
-            scheduleAutoCollapse(after: 700) // re-check once the user pauses typing
+        if model.isMirroring, Date().timeIntervalSince(model.lastKeystroke) < 2 {
+            scheduleAutoCollapse(after: 700) // don't close mid-sentence
             return
         }
         collapse()
@@ -279,6 +325,7 @@ final class IslandController {
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.model.isPinned, !self.model.isDialogOpen else { return }
+                if self.isMouseOverPanel { return } // a click in the live app window is "inside"
                 self.collapse()
             }
         }
@@ -292,19 +339,21 @@ final class IslandController {
     // MARK: - Focus
 
     private func focus() {
-        panel.makeKey()
-        // Put the cursor straight into the service's own message box.
-        let web = RemoteWebViewPool.shared.webView(for: settings.selectedWebApp.url, model: model)
-        web.isHidden = false // it's hidden while collapsed; a hidden view can't take focus
-        panel.makeFirstResponder(web)
-        web.focusMessageInput()
+        if model.isLive, let tab = shelf.selected {
+            tab.window.activateApp()
+            tab.window.raise()
+        } else {
+            panel.makeKey()
+        }
     }
 
-    /// Our app never activates, so ordering the key panel out hands key status straight back
-    /// to the active app's window (Roblox Studio).
+    /// Gives focus back to where the user was (e.g. Roblox Studio) after a tab's app was in front.
     private func returnFocus() {
-        // Safety net: if anything (e.g. a web page) activated AI Island, give activation back to the
-        // previous app (Roblox Studio) — unless the user opened our Settings window on purpose.
+        if let app = previousApp, !app.isTerminated {
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier),
+                                         kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        }
+        previousApp = nil
         let settingsOpen = NSApp.windows.contains { $0 !== panel && $0.isVisible && $0.styleMask.contains(.titled) }
         if NSApp.isActive, !settingsOpen { NSApp.deactivate() }
         guard panel.isKeyWindow else { return }
@@ -312,16 +361,286 @@ final class IslandController {
         panel.orderFrontRegardless()
     }
 
+    // MARK: - Window tabs
+
+    private var goLiveTask: Task<Void, Never>?
+
+    /// Island body geometry (AppKit coordinates).
+    private var islandBody: CGRect {
+        let g = model.geometry
+        let w = model.expandedSize.width, h = model.expandedSize.height
+        return CGRect(x: g.centerX - w / 2, y: g.top - h, width: w, height: h)
+    }
+
+    /// Where the app window goes: its top is placed so its own title bar (traffic lights) lies exactly in
+    /// the header row, under the tabs; its content starts right below the header. (macOS lets windows sit
+    /// under the menu bar when placed programmatically.)
+    private var contentRect: CGRect {
+        let b = islandBody, border = IslandLayout.border
+        return CGRect(x: b.minX + border, y: b.minY + border,
+                      width: b.width - 2 * border,
+                      height: b.height - (model.headerHeight - model.windowTitleBar) - border)
+    }
+
+    private func updateTitleBarExtra() {
+        let extra = Permissions.shared.accessibility ? (shelf.selected?.titleBarHeight ?? 0) : 0
+        if model.windowTitleBar != extra { withoutAnimation { model.windowTitleBar = extra } }
+    }
+
+    private var backdropRect: CGRect {
+        let b = islandBody
+        return CGRect(x: b.minX, y: b.minY, width: b.width, height: b.height - model.headerHeight)
+    }
+
+    /// Panel frame while live: just the header strip (the window below belongs to its app).
+    private func liveFrame() -> CGRect {
+        let g = model.geometry, m = IslandViewModel.shadowMargin, w = model.expandedSize.width
+        return CGRect(x: g.centerX - w / 2 - m, y: g.top - model.headerHeight, width: w + 2 * m, height: model.headerHeight)
+    }
+
+    /// Notch area that accepts dragged windows (AppKit coordinates).
+    private var dropZone: CGRect {
+        let g = model.geometry
+        let w = g.notchWidth + 280
+        return CGRect(x: g.centerX - w / 2, y: g.top - 70, width: w, height: 72)
+    }
+
+    private func scheduleGoLive() {
+        goLiveTask?.cancel()
+        let delay = settings.openAnimation == .instant ? 0 : 0.36 * speedFactor
+        goLiveTask = Task { [weak self] in
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard let self, !Task.isCancelled else { return }
+            self.goLive()
+        }
+    }
+
+    /// Moves the selected window into the island and hands it the front — or, over a full-screen app
+    /// (where macOS won't show another app's window), mirrors it inside the island instead.
+    private func goLive() {
+        guard model.isExpanded, !model.isLive, !model.isMirroring, Permissions.shared.accessibility else { return }
+        shelf.cleanUpDeadTabs()
+        guard let tab = shelf.selected else { return }
+        // The real window can only be shown on the Space where it lives. Over a full-screen app (or on
+        // another desktop) it isn't on screen at all — mirror it instead, and don't activate its app
+        // (that would pull the user out of the full-screen Space).
+        if settings.windowModeRaw == "always" || !isOnCurrentSpace(tab) || isFrontmostAppFullScreen() {
+            goMirror(tab)
+            return
+        }
+        if previousApp == nil, let front = NSWorkspace.shared.frontmostApplication,
+           front.processIdentifier != tab.window.pid, front != NSRunningApplication.current {
+            previousApp = front
+        }
+        showWindow(tab)
+        backdrop.show(frame: backdropRect, cornerRadius: settings.cornerRadius, glass: settings.liquidGlass, below: tab.windowID)
+        edgeResizer.show(around: backdropRect, cornerRadius: settings.cornerRadius)
+        tab.window.activateApp()
+        tab.window.raise()
+        // Swap the still image for the real window once it has been drawn in place.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            guard let self, self.model.isExpanded, self.shelf.selected?.id == tab.id else { return }
+            self.withoutAnimation { self.model.isLive = true }
+            self.setFrame(self.liveFrame())
+            self.model.snapshot = nil
+            self.installLiveMouseMonitor()
+        }
+    }
+
+    /// Takes a fresh still image, puts the island's full body back over the window, parks the window.
+    private func leaveLive(then completion: @escaping () -> Void) {
+        guard model.isLive, let tab = shelf.selected else { return completion() }
+        removeLiveMouseMonitor()
+        Task { [weak self] in
+            guard let self else { return }
+            await self.shelf.updateSnapshot(tab)
+            self.model.snapshot = tab.snapshot
+            self.withoutAnimation { self.model.isLive = false }
+            self.setFrame(self.expandedFrame())
+            self.hostingView?.layoutSubtreeIfNeeded()
+            self.hostingView?.displayIfNeeded()
+            self.backdrop.hide()
+            self.edgeResizer.hide()
+            self.shelf.park(tab)
+            self.returnFocus()
+            completion()
+        }
+    }
+
+    private func select(_ tab: WindowTab) {
+        let current = shelf.selected
+        guard current?.id != tab.id || !(model.isLive || model.isMirroring) else { return }
+        if model.isMirroring {
+            leaveMirror(keepExpanded: true) { [weak self] in
+                guard let self else { return }
+                self.shelf.selectedID = tab.id
+                self.updateTitleBarExtra()
+                self.goLive()
+            }
+            return
+        }
+        if model.isLive, let current {
+            // Swap windows in place.
+            Task { await shelf.updateSnapshot(current) }
+            shelf.park(current)
+            shelf.selectedID = tab.id
+            updateTitleBarExtra()
+            setFrame(liveFrame())
+            showWindow(tab)
+            backdrop.show(frame: backdropRect, cornerRadius: settings.cornerRadius, glass: settings.liquidGlass, below: tab.windowID)
+            tab.window.activateApp()
+            tab.window.raise()
+        } else {
+            shelf.selectedID = tab.id
+            updateTitleBarExtra()
+            model.snapshot = tab.snapshot
+            if model.isExpanded { goLive() } else { expand(focusComposer: true) }
+        }
+    }
+
+    private func release(_ tab: WindowTab) {
+        let wasLiveTab = model.isLive && shelf.selected?.id == tab.id
+        if wasLiveTab {
+            removeLiveMouseMonitor()
+            backdrop.hide()
+            edgeResizer.hide()
+            withoutAnimation { model.isLive = false }
+            setFrame(expandedFrame())
+        }
+        shelf.release(tab)
+        updateTitleBarExtra()
+        model.snapshot = shelf.selected?.snapshot
+        if wasLiveTab, shelf.selected != nil { goLive() }
+    }
+
+    /// A window was dropped on the notch: it becomes a tab and the island opens on it.
+    private func adopt(_ window: AXWindow, originalFrame: CGRect) {
+        guard let tab = shelf.adopt(window, originalFrame: originalFrame) else { return }
+        Task { await shelf.updateSnapshot(tab) }
+        if model.isLive { leaveLive { [weak self] in self?.select(tab) } } else { select(tab) }
+    }
+
+    private func setDropTargeted(_ on: Bool) {
+        guard model.dropTargeted != on else { return }
+        withAnimation(.smooth(duration: 0.25)) { model.dropTargeted = on }
+        animateWings()
+    }
+
+    // MARK: - Mirror (over full-screen apps)
+
+    /// Whether the (parked) window is on the Space the user is looking at. A parked window still has a
+    /// pixel on screen, so it is listed as on-screen only when its Space is the current one.
+    private func isOnCurrentSpace(_ tab: WindowTab) -> Bool {
+        guard let id = tab.windowID else { return true }
+        let onScreen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return onScreen.contains { ($0[kCGWindowNumber as String] as? CGWindowID) == id }
+    }
+
+    private func isFrontmostAppFullScreen() -> Bool {
+        guard let app = NSWorkspace.shared.frontmostApplication, app != NSRunningApplication.current else { return false }
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        var window: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &window) == .success,
+              let window, CFGetTypeID(window) == AXUIElementGetTypeID() else { return false }
+        var value: CFTypeRef?
+        AXUIElementCopyAttributeValue(window as! AXUIElement, "AXFullScreen" as CFString, &value)
+        return (value as? Bool) == true
+    }
+
+    private func goMirror(_ tab: WindowTab) {
+        // The real window stays parked but takes the island's content size, so the mirror is 1:1.
+        let size = ScreenCoordinates.toTopLeft(contentRect).size
+        tab.window.setSize(size)
+        shelf.park(tab)
+        mirrorView.target = MirrorView.Target(pid: tab.window.pid, windowID: tab.windowID,
+                                              windowFrame: { tab.window.frame }, titleBarHeight: tab.titleBarHeight)
+        Task { [weak self] in
+            guard let self, let id = tab.windowID else { return }
+            let ok = await self.mirror.start(windowID: id)
+            guard self.model.isExpanded, self.shelf.selected?.id == tab.id else { return }
+            guard ok else {
+                // No Screen Recording or capture failed: at least show the last still image.
+                self.model.snapshot = tab.snapshot
+                return
+            }
+            self.model.isMirroring = true
+            self.model.snapshot = nil
+            self.panel.makeKey()
+            self.panel.makeFirstResponder(self.mirrorView)
+        }
+    }
+
+    private func leaveMirror(keepExpanded: Bool = false, then completion: @escaping () -> Void) {
+        guard model.isMirroring, let tab = shelf.selected else { return completion() }
+        Task { [weak self] in
+            guard let self else { return }
+            await self.shelf.updateSnapshot(tab)
+            self.model.snapshot = tab.snapshot
+            self.model.isMirroring = false
+            await self.mirror.stop()
+            self.mirrorView.target = nil
+            completion()
+        }
+    }
+
+    /// While live, the cursor is over another app's window, so our own tracking areas don't see it.
+    private func installLiveMouseMonitor() {
+        removeLiveMouseMonitor()
+        liveMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.model.isLive else { return }
+                let over = self.isMouseOverPanel
+                if over != self.model.isHovering { self.hoverChanged(over) }
+            }
+        }
+    }
+
+    private func removeLiveMouseMonitor() {
+        if let m = liveMouseMonitor { NSEvent.removeMonitor(m) }
+        liveMouseMonitor = nil
+    }
+
+    /// Puts every window back where it was (on quit).
+    func releaseAllWindows() {
+        removeLiveMouseMonitor()
+        backdrop.hide()
+        edgeResizer.hide()
+        shelf.releaseAll()
+    }
+
     // MARK: - Layout
 
     private func updateExpandedSize() {
         let g = model.geometry
-        let w = min(max(settings.panelWidth, 520), g.screenFrame.width - 40)
-        let h = min(max(settings.panelHeight, 360), g.screenFrame.height - 40)
+        var w = min(max(settings.panelWidth, 520), g.screenFrame.width - 40)
+        var h = min(max(settings.panelHeight, 360), g.screenFrame.height - 40)
+        // A window whose app limits its size: the island hugs it instead of leaving empty space.
+        if let fitted = shelf.selected?.fittedBodySize {
+            w = min(w, fitted.width)
+            h = min(h, fitted.height)
+        }
         model.expandedSize = CGSize(width: w, height: h)
     }
 
+    /// Puts the window into the island; if its app refuses the size (max/min limits), the island
+    /// adapts to the size the window actually took.
+    private func showWindow(_ tab: WindowTab) {
+        let requested = ScreenCoordinates.toTopLeft(contentRect)
+        shelf.show(tab, in: requested)
+        guard let actual = tab.window.frame else { return }
+        let dw = actual.width - requested.width, dh = actual.height - requested.height
+        guard abs(dw) > 2 || abs(dh) > 2 else { return }
+        let border = IslandLayout.border
+        let body = CGSize(width: actual.width + 2 * border,
+                          height: actual.height + (model.headerHeight - model.windowTitleBar) + border)
+        tab.fittedBodySize = body
+        withoutAnimation { model.expandedSize = body }
+        shelf.show(tab, in: ScreenCoordinates.toTopLeft(contentRect)) // re-centre at the fitted size
+        if model.isLive { setFrame(liveFrame()) }
+    }
+
     private func targetCollapsedWidth() -> CGFloat {
+        if model.dropTargeted { return model.geometry.notchWidth + 2 * 44 }
         let wing: CGFloat = settings.compactIndicator ? 24 : 36
         let hasIndicator = activity.indicator.kind != .none
         return model.geometry.notchWidth + (hasIndicator ? wing * 2 : 0)
@@ -397,7 +716,12 @@ final class IslandController {
     private func layoutPanel() {
         updateCollapsedWidth()
         updateExpandedSize()
-        setFrame(model.isExpanded ? expandedFrame() : collapsedFrame())
+        setFrame(!model.isExpanded ? collapsedFrame() : (model.isLive ? liveFrame() : expandedFrame()))
+        if model.isLive, let tab = shelf.selected { // settings changed while live: refit the window
+            showWindow(tab)
+            backdrop.show(frame: backdropRect, cornerRadius: settings.cornerRadius, glass: settings.liquidGlass, below: tab.windowID)
+            edgeResizer.show(around: backdropRect, cornerRadius: settings.cornerRadius)
+        }
     }
 
     private func setFrame(_ frame: CGRect) {
@@ -411,6 +735,7 @@ final class IslandController {
 
     /// Live resize from the edge/corner zones (limits keep it usable and on screen).
     private func resize(width: CGFloat, height: CGFloat) {
+        shelf.selected?.fittedBodySize = nil // the user chose a size; the app may limit it again
         let g = model.geometry
         settings.panelWidth = min(max(width, 520), g.screenFrame.width - 40).rounded()
         settings.panelHeight = min(max(height, 360), g.screenFrame.height - 40).rounded()

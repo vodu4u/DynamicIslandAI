@@ -1,7 +1,6 @@
 import AppKit
 import ServiceManagement
 import SwiftUI
-import WebKit
 
 final class SettingsWindowController {
     private var window: NSWindow?
@@ -34,7 +33,7 @@ struct SettingsView: View {
         TabView {
             GeneralSettings(settings: settings).tabItem { Label("General", systemImage: "gearshape") }
             AppearanceSettings(settings: settings).tabItem { Label("Appearance", systemImage: "paintbrush") }
-            PrivacySettings().tabItem { Label("Privacy", systemImage: "lock") }
+            PrivacySettings().tabItem { Label("Permissions", systemImage: "lock") }
         }
         .padding(20)
         .frame(width: 520, height: 500)
@@ -47,17 +46,13 @@ private struct GeneralSettings: View {
 
     var body: some View {
         Form {
-            Section("AI apps in the island") {
-                ForEach(WebApp.allCases) { app in
-                    Toggle(app.title, isOn: Binding(
-                        get: { !settings.hiddenWebAppsRaw.contains(app.rawValue) },
-                        set: { on in
-                            if on { settings.hiddenWebAppsRaw.removeAll { $0 == app.rawValue } }
-                            else { settings.hiddenWebAppsRaw.append(app.rawValue) }
-                        }))
+            Section("Windows in the island") {
+                Picker("Show the window", selection: $settings.windowModeRaw) {
+                    Text("Real window (mirror over full-screen apps)").tag("auto")
+                    Text("Always as a mirror").tag("always")
                 }
-                Text("Claude Desktop chats appear in Claude Code when Remote Control is on for them.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text("Drag any window by its title bar up to the notch to add it as a tab. Right-click a tab icon to put the window back on the desktop. Windows can't be shown over apps in macOS full-screen mode — keep that app in a maximized window instead (double-click its title bar).")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Section("Behaviour") {
                 Toggle("Open on hover", isOn: $settings.openOnHover)
@@ -137,58 +132,45 @@ private struct AppearanceSettings: View {
 }
 
 private struct PrivacySettings: View {
-    @State private var confirmSignOut = false
-    @State private var done = false
-    @State private var importService: SessionImport.Service = .chatGPT
-    @State private var cookieHeader = ""
-    @State private var importResult: String?
+    private let permissions = Permissions.shared
 
     var body: some View {
         Form {
-            Section("Import session from your browser") {
-                Text("For services whose sign-in can't run inside the island (passkeys, Google): sign in in your browser, open DevTools → Network → any request to the site → Request Headers, copy the value of “cookie”, and paste it here. It works like a normal sign-in and is stored only in AI Island's web storage. Never share this text — it gives access to your account.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Picker("Service", selection: $importService) {
-                    ForEach(SessionImport.Service.allCases) { Text($0.title).tag($0) }
-                }
-                SecureField("Paste the cookie header", text: $cookieHeader)
-                HStack {
-                    if let importResult { Text(importResult).font(.caption).foregroundStyle(.secondary) }
-                    Spacer()
-                    Button("Import") {
-                        let header = cookieHeader
-                        cookieHeader = "" // don't keep it around
-                        Task {
-                            let n = await SessionImport.importSession(header, for: importService)
-                            importResult = n > 0 ? "Imported \(n) cookies — the page reloaded." : "Nothing to import — check the copied text."
-                        }
+            Section("Permissions") {
+                LabeledContent("Accessibility") {
+                    if permissions.accessibility {
+                        Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    } else {
+                        Button("Allow…") { permissions.requestAccessibility() }
                     }
-                    .disabled(cookieHeader.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-            }
-            Section("Sign-ins") {
-                Text("AI Island hosts the official web apps (claude.ai, chatgpt.com). Their sign-ins and site data live in AI Island's own web storage, separate from your browsers.")
+                Text("Required: finds, moves and shows the windows you add to the island.")
                     .font(.caption).foregroundStyle(.secondary)
-                Button(done ? "Signed out" : "Sign out of all services…", role: .destructive) { confirmSignOut = true }
-                    .disabled(done)
+                LabeledContent("Screen Recording") {
+                    if permissions.screenRecording {
+                        Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    } else {
+                        Button("Allow…") { permissions.requestScreenRecording() }
+                    }
+                }
+                Text("Optional: a still image of the window makes opening and closing smooth. Nothing is recorded or saved.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Windows") {
+                Button("Put all windows back on the desktop") {
+                    NotificationCenter.default.post(name: .releaseAllIslandWindows, object: nil)
+                }
             }
             Section("What AI Island uses") {
                 LabeledContent("Claude Desktop", value: "Reads ~/.claude/sessions (read-only) for the notch indicator")
-                LabeledContent("Accessibility", value: "Not used")
-                LabeledContent("Full Disk Access", value: "Not used")
-                LabeledContent("Network", value: "Only the hosted services themselves")
+                LabeledContent("Network", value: "None")
                 LabeledContent("Telemetry / analytics", value: "None")
             }
         }
         .formStyle(.grouped)
-        .confirmationDialog("Sign out of Claude, ChatGPT and Codex in AI Island? Your accounts and chats aren't affected.",
-                            isPresented: $confirmSignOut) {
-            Button("Sign out", role: .destructive) {
-                RemoteWebViewPool.shared.clearAll()
-                WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
-                                                        modifiedSince: .distantPast) { done = true }
-            }
+        .onAppear { permissions.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            permissions.refresh()
         }
     }
 }
@@ -230,6 +212,7 @@ struct HotKeyRecorder: View {
 
 extension Notification.Name {
     static let previewIslandAnimation = Notification.Name("AIIslandPreviewAnimation")
+    static let releaseAllIslandWindows = Notification.Name("AIIslandReleaseAllWindows")
 }
 
 enum AppLifecycle {
