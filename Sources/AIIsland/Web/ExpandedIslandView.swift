@@ -16,7 +16,7 @@ struct ExpandedIslandView: View {
                 if settings.selectedTab.isNative {
                     CodexView(store: codex, model: model)
                 } else {
-                    RemoteChatView(tab: settings.selectedTab, model: model, visible: model.isExpanded)
+                    RemoteChatView(tab: settings.selectedTab, model: model, visible: model.webVisible)
                 }
             }
                 .clipShape(RoundedRectangle(cornerRadius: settings.liquidGlass ? max(settings.cornerRadius - 8, 8) : 0))

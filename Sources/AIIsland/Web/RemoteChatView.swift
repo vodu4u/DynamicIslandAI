@@ -66,6 +66,7 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
         // An element going full screen inside an accessory app can leave the Dock hidden
         // (WebKit issue on macOS 27, FB24577577); the island never needs it.
         config.preferences.isElementFullscreenEnabled = false
+        config.preferences.inactiveSchedulingPolicy = .throttle // never freeze a page that's off screen
         let web = RemoteWebView(frame: .zero, configuration: config)
         web.model = model
         web.navigationDelegate = self
@@ -127,8 +128,31 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func reload(_ url: URL) { views[url]?.load(URLRequest(url: url)) }
 
-    /// Shows a specific page (e.g. one chat) in a tab's web view.
-    func show(_ page: URL, in tab: WebTab) { views[tab.url]?.load(URLRequest(url: page)) }
+    /// Shows a specific page (e.g. one chat) in a tab's web view: nothing to do if it's already there,
+    /// otherwise the page's own link to it (no reload); a full load only if `mayReload`.
+    func show(_ page: URL, in tab: WebTab, mayReload: Bool) {
+        guard let web = views[tab.url], web.url?.path != page.path else { return }
+        let js = """
+        const link = [...document.querySelectorAll('a[href]')].find(a => new URL(a.href, location.href).pathname === path);
+        if (!link) return false;
+        link.click();
+        return true;
+        """
+        web.callAsyncJavaScript(js, arguments: ["path": page.path], in: nil, in: .page) { [weak web] result in
+            let clicked = (try? result.get()) as? Bool ?? false
+            if !clicked, mayReload { web?.load(URLRequest(url: page)) }
+        }
+    }
+
+    /// macOS ended the page's process (usually low memory). Bring the page back right away, in the
+    /// background, rather than in front of the user on the next opening.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if let url = views.first(where: { $0.value === webView })?.key, let tab = tabsByURL[url] {
+            NSLog("AI Island: page process ended, reloading %@", tab.id)
+            activity?.update(tab: tab.id, busy: false)
+        }
+        webView.reload()
+    }
 
     /// Reloads every open page of a service (after its session was imported).
     func reloadAll(host: String) {
@@ -153,7 +177,8 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func purge(keeping current: URL) {
         let now = Date()
-        for (url, web) in views where url != current && now.timeIntervalSince(lastUsed[url] ?? .distantPast) > idleLimit {
+        // Claude, the main tab, always stays loaded.
+        for (url, web) in views where url != current && url != WebTab.claude.url && now.timeIntervalSince(lastUsed[url] ?? .distantPast) > idleLimit {
             web.removeFromSuperview()
             views[url] = nil
             lastUsed[url] = nil

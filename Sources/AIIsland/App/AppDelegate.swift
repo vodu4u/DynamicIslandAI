@@ -8,6 +8,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var settingsWindow = SettingsWindowController(settings: settings)
     private var island: IslandController?
     private var statusItem: NSStatusItem?
+    /// Keeps App Nap from delaying hover and open/close timing (the Mac can still sleep).
+    private let noAppNap = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                                 reason: "Responds to hovering the notch")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         BackgroundCursor.enable()

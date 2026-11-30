@@ -18,6 +18,8 @@ final class IslandViewModel {
     /// Fades the wing content in after the wings grow and out before they retract.
     var wingContentVisible = false
     var transitionStyle: IslandAnimation = .island
+    /// Whether the hosted page is awake. Turned off a while after closing, not during the animation.
+    var webVisible = false
     var isPinned = false
     var expandedSize = CGSize(width: 800, height: 600)
     var collapsedWidth: CGFloat = 190

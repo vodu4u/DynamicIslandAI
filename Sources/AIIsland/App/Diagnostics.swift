@@ -10,9 +10,68 @@ enum Diagnostics {
             Task { await codex(folder: CommandLine.arguments[i + 1]); exit(0) }
             return true
         }
+        if CommandLine.arguments.contains("--diag-island") {
+            Task { await island(); exit(0) }
+            return true
+        }
         guard CommandLine.arguments.contains("--diag-activity") else { return false }
         Task { await activity(); exit(0) }
         return true
+    }
+
+    /// Opens and closes the real island many times with bad timing (reopening mid-close, closing
+    /// mid-open, settings and status changes in between) and checks it never ends up broken.
+    private static func island() async {
+        let settings = AppSettings.shared
+        let web = WebActivity()
+        RemoteWebViewPool.shared.activity = web
+        let island = IslandController(activity: DesktopActivity(), web: web, codex: CodexStore(), settings: settings)
+        island.start()
+        try? await Task.sleep(for: .seconds(2))
+        var problems: [String: Int] = [:]
+        var worstGap = 0.0, lateFrames = 0
+        func watch(_ seconds: Double) async {
+            let end = Date().addingTimeInterval(seconds)
+            var last = Date()
+            while Date() < end {
+                try? await Task.sleep(for: .milliseconds(4))
+                let gap = Date().timeIntervalSince(last)
+                worstGap = max(worstGap, gap)
+                if gap > 0.034 { lateFrames += 1 }
+                last = Date()
+                if let p = island.inconsistency(settled: false) { problems[p, default: 0] += 1 }
+            }
+        }
+        let open = settings.openAnimationRaw, close = settings.closeAnimationRaw
+        for style in IslandAnimation.allCases {
+            settings.openAnimation = style
+            settings.closeAnimation = style
+            for round in 0..<24 {
+                if round % 3 == 0 { // a chat finished while closed: opening jumps to it
+                    web.update(tab: WebTab.claude.id, busy: true)
+                    web.update(tab: WebTab.claude.id, busy: false)
+                }
+                island.expand(focusComposer: false)
+                if round % 2 == 0 { settings.selectedTab = settings.selectedTab } // settings listener mid-open
+                await watch([0, 0.005, 0.03, 0.12, 0.5][round % 5])
+                island.collapse()
+                if round % 4 == 0 { settings.selectedTab = settings.selectedTab }
+                if round % 3 == 1 { web.update(tab: WebTab.claude.id, busy: true) } // status change mid-close
+                await watch([0.01, 0.06, 0.1, 0.2][round % 4])
+            }
+            island.expand(focusComposer: false)
+            await watch(1.2)
+            if let p = island.inconsistency(settled: true) { problems["\(style) settled open: " + p, default: 0] += 1 }
+            island.collapse()
+            web.update(tab: WebTab.claude.id, busy: false)
+            web.markAllSeen()
+            await watch(2.5)
+            if let p = island.inconsistency(settled: true) { problems["\(style) settled closed: " + p, default: 0] += 1 }
+        }
+        settings.openAnimationRaw = open
+        settings.closeAnimationRaw = close
+        print("problems:", problems.isEmpty ? "none" : "\(problems)")
+        print(String(format: "main thread: worst pause %.0f ms, %d pauses over 34 ms", worstGap * 1000, lateFrames))
     }
 
     private static func activity() async {
