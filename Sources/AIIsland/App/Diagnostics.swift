@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Headless self-check, run against the built app:
 ///   "AI Island.app/Contents/MacOS/AIIsland" --diag-activity
@@ -7,11 +8,16 @@ import AppKit
 enum Diagnostics {
     static func runIfRequested() -> Bool {
         if let i = CommandLine.arguments.firstIndex(of: "--diag-codex"), i + 1 < CommandLine.arguments.count {
-            Task { await codex(folder: CommandLine.arguments[i + 1]); exit(0) }
+            let prompt = i + 2 < CommandLine.arguments.count ? CommandLine.arguments[i + 2] : "Reply with exactly: pong"
+            Task { await codex(folder: CommandLine.arguments[i + 1], prompt: prompt); exit(0) }
             return true
         }
         if CommandLine.arguments.contains("--diag-island") {
             Task { await island(); exit(0) }
+            return true
+        }
+        if CommandLine.arguments.contains("--diag-chat") {
+            Task { await chat(); requests(); lists(); await pictures(); exit(0) }
             return true
         }
         guard CommandLine.arguments.contains("--diag-activity") else { return false }
@@ -74,6 +80,179 @@ enum Diagnostics {
         print(String(format: "main thread: worst pause %.0f ms, %d pauses over 34 ms", worstGap * 1000, lateFrames))
     }
 
+    /// The Codex conversation in an off-screen window: scrolling, streaming speed and hover highlights.
+    private static func chat() async {
+        let store = CodexStore(), id = "diag"
+        store.simulateChat(id)
+        func item(_ i: [String: Any]) { store.simulate("item/completed", ["threadId": id, "item": i]) }
+        for n in 0..<80 {
+            item(["id": "u\(n)", "type": "userMessage", "content": [["type": "text", "text": "Question \(n)"]]])
+            item(["id": "c\(n)", "type": "commandExecution", "command": "/bin/zsh -lc 'git status'", "status": "completed", "exitCode": 0])
+            item(["id": "a\(n)", "type": "agentMessage", "text": "## Answer \(n)\n\nSome **bold** text with `code`.\n\n- one\n- two\n\n```lua\nprint(\(n))\n```"])
+        }
+        let host = NSHostingView(rootView: CodexTranscript(store: store, sendToken: 0).frame(width: 640, height: 520).environment(\.colorScheme, .dark))
+        let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 640, height: 520), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+        try? await Task.sleep(for: .seconds(1.5))
+        func scrolls(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(scrolls) }
+        func sensors(_ v: NSView) -> [HoverSensorView] { ((v as? HoverSensorView).map { [$0] } ?? []) + v.subviews.flatMap(sensors) }
+        guard let scroll = scrolls(host).max(by: { $0.frame.height < $1.frame.height }), let doc = scroll.documentView else { return print("no scroll view") }
+        func toEnd() -> Int { Int(doc.frame.height - scroll.documentVisibleRect.maxY) }
+        print("opens at the end:", abs(toEnd()) < 4, "(\(toEnd()) pt away, content \(Int(doc.frame.height)) pt)")
+
+        func shot() -> Data? {
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            return rep.representation(using: .png, properties: [:])
+        }
+        let list = sensors(host)
+        func lit(at p: NSPoint) -> Int { // point in window coordinates
+            for s in list { s.update(mouse: window.convertPoint(toScreen: p)) }
+            return list.filter(\.hovering).count
+        }
+        let outside = lit(at: NSPoint(x: 320, y: 900)), margin = lit(at: NSPoint(x: 4, y: 260))
+        var counts: [Int: Int] = [:]
+        for y in stride(from: 5, to: 520, by: 3) { counts[lit(at: NSPoint(x: 120, y: CGFloat(y))), default: 0] += 1 }
+        let before = shot()
+        _ = lit(at: list.lazy.map { $0.convert(NSPoint(x: $0.bounds.midX, y: $0.bounds.midY), to: nil) }.first { (50...470).contains($0.y) } ?? .zero)
+        try? await Task.sleep(for: .milliseconds(400))
+        print("hover: \(list.count) sensors; lit outside: \(outside), in the margin: \(margin), down a column (lit: points): \(counts.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }); highlight drawn:", before != shot())
+
+        func stream(_ name: String) async -> (worst: Double, late: Int, farthest: Int) {
+            var worst = 0.0, late = 0, farthest = 0, last = Date()
+            store.simulate("turn/started", ["threadId": id, "turn": ["id": name]])
+            for n in 0..<500 {
+                store.simulate("item/agentMessage/delta", ["threadId": id, "itemId": name, "delta": n % 12 == 11 ? "word.\n\n" : "some **words** "])
+                try? await Task.sleep(for: .milliseconds(4))
+                let gap = Date().timeIntervalSince(last)
+                last = Date()
+                worst = max(worst, gap)
+                if gap > 0.034 { late += 1 }
+                farthest = max(farthest, abs(toEnd()))
+            }
+            store.simulate("turn/completed", ["threadId": id, "turn": ["id": name]])
+            try? await Task.sleep(for: .milliseconds(300))
+            return (worst * 1000, late, farthest)
+        }
+        let a = await stream("s1")
+        print(String(format: "streaming: worst pause %.0f ms, %d over 34 ms, at most %d pt behind, ends at the end: ", a.worst, a.late, a.farthest), abs(toEnd()) < 4)
+
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: scroll.documentVisibleRect.minY - 600))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        try? await Task.sleep(for: .milliseconds(300))
+        let y = scroll.documentVisibleRect.minY
+        _ = await stream("s2")
+        print("scrolled up stays put:", abs(scroll.documentVisibleRect.minY - y) < 2, "(moved \(Int(scroll.documentVisibleRect.minY - y)) pt)")
+    }
+
+    /// Requests from Codex → the card shown → the exact reply.
+    private static func requests() {
+        let store = CodexStore()
+        func reply(_ method: String, _ params: [String: Any], _ answer: CodexAnswer, _ values: [String: String] = [:]) -> String {
+            var p = params
+            p["threadId"] = "t"
+            store.simulateRequest(1, method, p)
+            guard let a = store.approvals.last else { return "not recognised" }
+            store.answer(a, answer)
+            let data = (try? JSONSerialization.data(withJSONObject: a.response(answer, values: values), options: .sortedKeys)) ?? Data()
+            return "\(a.isComplete(values) ? "" : "(incomplete) ")\(a.unsupported ? "(unsupported) " : "")" + (String(data: data, encoding: .utf8) ?? "")
+        }
+        print("command:", reply("item/commandExecution/requestApproval", ["command": "/bin/zsh -lc 'ls'"], .allowForChat))
+        print("permissions:", reply("item/permissions/requestApproval", ["permissions": ["network": ["enabled": true], "fileSystem": NSNull()]], .allow))
+        print("permissions declined:", reply("item/permissions/requestApproval", ["permissions": ["network": ["enabled": true]]], .decline))
+        let tool: [String: Any] = ["serverName": "Roblox", "mode": "form", "message": "Run?", "_meta": ["persist": ["session"]],
+                                   "requestedSchema": ["type": "object", "properties": [String: Any]()]]
+        print("mcp tool:", reply("mcpServer/elicitation/request", tool, .allowForChat))
+        let form: [String: Any] = ["mode": "form", "message": "Fill", "requestedSchema": ["type": "object", "required": ["n", "c"], "properties": [
+            "n": ["type": "integer"], "c": ["type": "string", "enum": ["a", "b"]], "b": ["type": "boolean", "default": true]]]]
+        print("mcp form:", reply("mcpServer/elicitation/request", form, .allow, ["n": "5", "c": "b"]))
+        print("mcp form, empty:", reply("mcpServer/elicitation/request", form, .decline))
+        print("question:", reply("item/tool/requestUserInput", ["questions": [["id": "q", "header": "h", "question": "Which?",
+            "options": [["label": "A", "description": "x"]]]]], .allow, ["q": "A"]))
+        print("left waiting:", store.approvals.count)
+    }
+
+    /// List editing: "|" marks the caret.
+    private static func lists() {
+        func run(_ input: String, _ f: (String, NSRange) -> ListEditing.Edit?) -> String {
+            let at = (input as NSString).range(of: "|").location
+            let text = (input as NSString).replacingOccurrences(of: "|", with: "")
+            guard let e = f(text, NSRange(location: at, length: 0)) else { return "nil" }
+            let out = (text as NSString).replacingCharacters(in: e.range, with: e.text) as NSString
+            return out.replacingCharacters(in: NSRange(location: e.selection.location, length: 0), with: "|")
+        }
+        var bad = 0
+        func expect(_ input: String, _ want: String, _ f: (String, NSRange) -> ListEditing.Edit?) {
+            let got = run(input, f)
+            if got != want { bad += 1; print("list FAIL", [input], "→", [got], "wanted", [want]) }
+        }
+        expect("1. one|", "1. one\n2. |", ListEditing.newline)
+        expect("Hi\n1. one|\n2. two\n3. три\nend", "Hi\n1. one\n2. |\n3. two\n4. три\nend", ListEditing.newline)
+        expect("1. on|e\n2. two", "1. on\n2. |e\n3. two", ListEditing.newline)
+        expect("9) a|\n10) b", "9) a\n10) |\n11) b", ListEditing.newline)
+        expect("1. one\n2. |", "1. one\n|", ListEditing.newline)
+        expect("- раз|", "- раз\n- |", ListEditing.newline)
+        expect("- [x] a|", "- [x] a\n- [ ] |", ListEditing.newline)
+        expect("1. a\n  1. b|\n2. c", "1. a\n  1. b\n  2. |\n2. c", ListEditing.newline)
+        expect("1. a\n  2. |", "1. a\n2. |", ListEditing.newline)
+        expect("plain|", "nil", ListEditing.newline)
+        expect("|1. a", "nil", ListEditing.newline)
+        expect("1. a\n2. b|", "1. a\n  1. b|") { ListEditing.indent($0, $1, out: false) }
+        expect("1. a\n  1. b|", "1. a\n2. b|") { ListEditing.indent($0, $1, out: true) }
+        expect("1. |a", "|a", ListEditing.backspace)
+        expect("a|", "1. a|") { ListEditing.toggleList($0, $1, numbered: true) }
+        expect("1. a|", "a|") { ListEditing.toggleList($0, $1, numbered: true) }
+        expect("|", "- |") { ListEditing.toggleList($0, $1, numbered: false) }
+        expect("a|", "a**|**") { ListEditing.wrap($0, $1, with: "**") }
+        expect("a**|**", "a|") { ListEditing.wrap($0, $1, with: "**") }
+        print("lists:", bad == 0 ? "all pass" : "\(bad) failed")
+    }
+
+    /// Pictures of the chat with a plan and with a request, saved next to the binary's working folder.
+    private static func pictures() async {
+        guard let i = CommandLine.arguments.firstIndex(of: "--diag-chat"), i + 1 < CommandLine.arguments.count else { return }
+        let store = CodexStore(), id = "diag"
+        store.simulateChat(id)
+        store.simulate("item/completed", ["threadId": id, "item": ["id": "u", "type": "userMessage", "content": [["type": "text", "text": "Make the **door** open:\n1. Find `Hinge`\n2. Tween it, half a second, easing out so that it feels heavy and nice\n3. Test\n- and a bullet"]]]])
+        store.simulate("turn/started", ["threadId": id, "turn": ["id": "t"]])
+        store.simulate("item/completed", ["threadId": id, "item": ["id": "a", "type": "agentMessage", "text": """
+        I'll tween the hinge:
+        ```luau
+        -- open the door
+        local TweenService = game:GetService("TweenService")
+        local function open(door: Model, seconds: number)
+            if door:GetAttribute("Open") then return end
+            TweenService:Create(door.Hinge, TweenInfo.new(0.5), { CFrame = target }):Play()
+        end
+        ```
+        """]])
+        store.simulate("item/reasoning/summaryTextDelta", ["threadId": id, "delta": "**Checking the hinge script**"])
+        store.simulate("turn/plan/updated", ["threadId": id, "plan": [["step": "Read the door script", "status": "completed"],
+            ["step": "Tween the hinge", "status": "inProgress"], ["step": "Test in Play", "status": "pending"]]])
+        let host = NSHostingView(rootView: CodexConversation(store: store, model: IslandViewModel()).background(CodexTheme.background)
+            .frame(width: 640, height: 560).environment(\.colorScheme, .dark))
+        let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 640, height: 560), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        window.orderFrontRegardless()
+        func save(_ name: String) async {
+            try? await Task.sleep(for: .seconds(1.2))
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]).appendingPathComponent(name))
+        }
+        store.drafts[id] = "Also **please**:\n1. Add a `sound`\n2. Keep it *quiet*, this one is a long item that has to wrap onto a second line to show the indent\n- done"
+        await save("plan.png")
+        store.simulateRequest(7, "mcpServer/elicitation/request", ["threadId": id, "serverName": "Roblox_Studio", "mode": "form",
+            "message": "Allow Roblox_Studio to run tool “execute_luau”?", "_meta": ["persist": ["session"], "tool_params": ["code": "print(workspace.Door)"]],
+            "requestedSchema": ["type": "object", "properties": [String: Any]()]])
+        await save("request.png")
+        for a in store.approvals { store.answer(a, .decline) }
+        store.simulate("turn/completed", ["threadId": id, "turn": ["id": "t", "status": "interrupted"]])
+        await save("stopped.png")
+    }
+
     private static func activity() async {
         let html = """
         <html><body><div id=c></div><script>
@@ -99,14 +278,18 @@ enum Diagnostics {
     }
 
     /// End-to-end Codex tab logic: new chat in a folder, one message, the reply; then deletes the chat.
-    private static func codex(folder: String) async {
+    private static func codex(folder: String, prompt: String) async {
         let store = CodexStore()
         var busyLog: [Bool] = []
         store.onBusyChanged = { busyLog.append($0) }
         await store.connect()
         print("connected:", store.isConnected, store.lastError ?? "")
         guard let id = await store.newChat(in: URL(fileURLWithPath: folder)) else { return print("no chat") }
-        await store.send("Reply with exactly: pong", images: [])
+        store.onNeedsUser = { approval, _ in // never approves anything: shows the request, then declines it
+            print("request:", approval.kind, approval.title, "|", approval.detail, "| fields:", approval.fields.map(\.id), approval.canRemember)
+            store.answer(approval, .decline)
+        }
+        print("sent:", await store.send(prompt, images: []))
         for _ in 0..<600 where store.isRunning(id) || busyLog.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
         print("busy transitions:", busyLog)
         print("account:", store.account.map { "\($0.plan), email: \($0.email != nil)" } ?? "none")

@@ -1,0 +1,364 @@
+import AppKit
+import SwiftUI
+
+/// What the transcript shows: messages as they are, runs of commands/tools folded into one line.
+enum CodexRow: Identifiable, Hashable {
+    case entry(CodexEntry)
+    case steps([CodexEntry])
+
+    var id: String {
+        switch self {
+        case .entry(let e): e.id
+        case .steps(let list): "steps-" + (list.first?.id ?? "")
+        }
+    }
+
+    static func rows(from entries: [CodexEntry]) -> [CodexRow] {
+        var out: [CodexRow] = []
+        var steps: [CodexEntry] = []
+        func flush() {
+            if !steps.isEmpty { out.append(.steps(steps)); steps = [] }
+        }
+        for e in entries {
+            switch e.kind {
+            case .command, .tool: steps.append(e)
+            case .fileChange where e.files.isEmpty: steps.append(e)
+            case .agent where e.text.isEmpty: continue
+            default: flush(); out.append(.entry(e))
+            }
+        }
+        flush()
+        return out
+    }
+}
+
+/// The messages of one chat. Sticks to the bottom while new text arrives, unless you scroll up.
+struct CodexTranscript: View {
+    let store: CodexStore
+    /// Bumped when a message is sent: always jump to the end.
+    let sendToken: Int
+
+    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var following = true
+    @State private var showCount = 60
+    private let page = 60
+
+    private var key: String { store.selectedID ?? "" }
+
+    private struct Metrics: Equatable {
+        var offset: CGFloat, content: CGFloat, container: CGFloat
+        var atBottom: Bool { content - offset - container < 30 }
+    }
+
+    var body: some View {
+        let rows = CodexRow.rows(from: store.entries[key] ?? [])
+        let running = store.isRunning(key)
+        ScrollView {
+            // Not lazy: exact heights keep the scroll position steady. Long chats show the latest part.
+            VStack(alignment: .leading, spacing: 14) {
+                if store.selected == nil {
+                    EmptyCodexHint(folder: store.newChatFolder, connected: store.isConnected)
+                } else if rows.isEmpty, store.loading.contains(key) {
+                    ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.top, 40)
+                }
+                if rows.count > showCount {
+                    Button("Show earlier messages") { following = false; showCount += page }
+                        .buttonStyle(SoftButtonStyle()).font(.system(size: 12)).frame(maxWidth: .infinity)
+                }
+                ForEach(rows.suffix(showCount)) { row in
+                    switch row {
+                    case .entry(let entry) where entry.kind == .stopped:
+                        StoppedRow(canContinue: !running && entry.id == rows.last?.id) { Task { await store.continueTurn() } }
+                    case .entry(let entry): EntryView(entry: entry).equatable()
+                    case .steps(let list): StepsView(steps: list).equatable()
+                    }
+                }
+                if running { WorkingRow(since: store.turnStarted[key], activity: store.thinking[key]) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 22).padding(.top, 10).padding(.bottom, 14)
+            .textSelection(.enabled)
+        }
+        .scrollPosition($position)
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(.top, for: .alignment)
+        .onScrollGeometryChange(for: Metrics.self) { g in
+            Metrics(offset: g.contentOffset.y, content: g.contentSize.height, container: g.containerSize.height)
+        } action: { old, new in
+            if new.content == old.content, new.container == old.container {
+                // Only the offset moved. Up = the user is reading back; reaching the end = follow again.
+                if new.offset < old.offset - 0.5, !new.atBottom { setFollowing(false) }
+                else if new.atBottom { setFollowing(true) }
+            } else if following {
+                position.scrollTo(edge: .bottom)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if !following {
+                Button { setFollowing(true); withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(edge: .bottom) } } label: {
+                    Image(systemName: "arrow.down").font(.system(size: 12, weight: .semibold)).frame(width: 18, height: 20)
+                }
+                .buttonStyle(SoftButtonStyle(radius: 15, horizontal: 6, vertical: 5))
+                .background(Circle().fill(Color(white: 0.17)))
+                .overlay(Circle().stroke(Color.white.opacity(0.14)))
+                .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+                .padding(.bottom, 8)
+                .help("Jump to the latest message")
+                .transition(.opacity.combined(with: .scale(scale: 0.85)))
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: following)
+        .onChange(of: sendToken) { setFollowing(true); position.scrollTo(edge: .bottom) }
+    }
+
+    private func setFollowing(_ value: Bool) {
+        if following != value { following = value }
+    }
+}
+
+struct EmptyCodexHint: View {
+    let folder: URL?
+    let connected: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Codex on this Mac").font(.system(size: 15, weight: .semibold))
+            Text(folder.map { "New chats start in \($0.lastPathComponent). Pick another folder with New chat." }
+                 ?? "Choose a project folder with New chat — Codex works directly in it (Rojo picks up the changes).")
+                .font(.system(size: 12.5)).foregroundStyle(.secondary)
+            if !connected { Text("Starting Codex…").font(.caption).foregroundStyle(.tertiary) }
+        }
+        .padding(.top, 20)
+    }
+}
+
+private struct WorkingRow: View {
+    let since: Date?
+    /// What Codex is thinking about, if it says.
+    let activity: String?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "progress.indicator").font(.system(size: 12, weight: .semibold))
+                .symbolEffect(.variableColor.iterative.dimInactiveLayers, options: .repeating)
+                .foregroundStyle(CodexTheme.accent)
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let s = since.map { Int(context.date.timeIntervalSince($0)) } ?? 0
+                HStack(spacing: 6) {
+                    Text(activity ?? "Working…").lineLimit(1)
+                    if s >= 2 { Text(s < 60 ? "\(s)s" : "\(s / 60)m \(s % 60)s").monospacedDigit().foregroundStyle(.tertiary) }
+                }
+            }
+            .foregroundStyle(.secondary)
+        }
+        .font(.system(size: 12.5))
+    }
+}
+
+private struct StoppedRow: View {
+    let canContinue: Bool
+    let resume: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("Stopped").font(.system(size: 12.5)).foregroundStyle(.tertiary)
+            if canContinue { Button("Continue", action: resume).buttonStyle(PillButtonStyle()) }
+        }
+    }
+}
+
+/// A long message folds to its beginning.
+private struct UserText: View {
+    let text: String
+    @State private var expanded = false
+
+    private var long: Bool { text.count > 900 || text.utf8.lazy.filter { $0 == 10 }.count > 13 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            MiniMarkdown(text: text, fill: false)
+                .frame(maxHeight: long && !expanded ? 240 : nil, alignment: .top).clipped()
+            if long {
+                Button(expanded ? "Show less" : "Show more") { expanded.toggle() }
+                    .buttonStyle(SoftButtonStyle(radius: 6, horizontal: 5, vertical: 2)).font(.system(size: 11.5)).offset(x: -5)
+            }
+        }
+    }
+}
+
+/// One message. Equatable, so a streaming reply redraws only itself.
+private struct EntryView: View, Equatable {
+    let entry: CodexEntry
+    @State private var hovering = false
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.entry == b.entry }
+
+    var body: some View {
+        switch entry.kind {
+        case .user:
+            HStack(alignment: .bottom, spacing: 4) {
+                Spacer(minLength: 40)
+                CopyButton(text: entry.text).opacity(hovering && !entry.text.isEmpty ? 1 : 0)
+                VStack(alignment: .trailing, spacing: 4) {
+                    if !entry.images.isEmpty {
+                        HStack(spacing: 6) {
+                            ForEach(entry.images.prefix(5), id: \.self) { url in
+                                Button { NSWorkspace.shared.open(url) } label: { FileThumbnail(url: url, size: 64) }
+                                    .buttonStyle(SoftButtonStyle(radius: 9, horizontal: 1, vertical: 1)).help("Open \(url.lastPathComponent)")
+                            }
+                        }
+                    }
+                    let others = entry.otherImages + max(0, entry.images.count - 5)
+                    if others > 0 {
+                        Label("\(others) image\(others == 1 ? "" : "s")", systemImage: "photo").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if !entry.text.isEmpty {
+                        UserText(text: entry.text)
+                            .padding(.horizontal, 13).padding(.vertical, 9)
+                            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color(white: 0.16)))
+                    }
+                }
+            }
+            .opacity(entry.pending ? 0.65 : 1)
+            .onPointerHover { hovering = $0 }
+        case .stopped:
+            EmptyView()
+        case .agent, .plan:
+            VStack(alignment: .leading, spacing: 2) {
+                MiniMarkdown(text: entry.text)
+                CopyButton(text: entry.text).opacity(hovering ? 1 : 0).offset(x: -5).padding(.bottom, -8)
+            }
+            .onPointerHover { hovering = $0 }
+        case .error:
+            Label(entry.text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red.opacity(0.9)).font(.system(size: 12.5))
+        case .fileChange:
+            FileChangeCard(entry: entry)
+        case .command, .tool:
+            StepRow(entry: entry)
+        }
+    }
+}
+
+struct CopyButton: View {
+    let text: String
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            copied = true
+            Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 11)).frame(width: 14, height: 14)
+                .foregroundStyle(copied ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+        }
+        .buttonStyle(SoftButtonStyle(radius: 6, horizontal: 5, vertical: 4))
+        .help("Copy")
+    }
+}
+
+/// "Ran 3 commands, used 2 tools ›": click to see each one.
+private struct StepsView: View, Equatable {
+    let steps: [CodexEntry]
+    @State private var expanded = false
+    @State private var hovering = false
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.steps == b.steps }
+
+    var body: some View {
+        if steps.count == 1 {
+            StepRow(entry: steps[0])
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                Button { withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() } } label: {
+                    HStack(spacing: 5) {
+                        Text(summary).lineLimit(1).truncationMode(.middle)
+                        Chevron(open: expanded, lit: hovering)
+                        if steps.contains(where: { !$0.finished }) { ProgressView().controlSize(.mini) }
+                    }
+                    .font(.system(size: 12.5)).foregroundStyle(hovering ? .primary : .secondary)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onPointerHover(clickable: true) { hovering = $0 }
+                if expanded {
+                    VStack(alignment: .leading, spacing: 4) { ForEach(steps) { StepRow(entry: $0) } }
+                        .padding(.leading, 12)
+                        .overlay(alignment: .leading) { Rectangle().fill(Color.white.opacity(0.1)).frame(width: 1) }
+                }
+            }
+        }
+    }
+
+    private var summary: String {
+        if let current = steps.last(where: { !$0.finished }) { return current.stepTitle }
+        let commands = steps.filter { $0.kind == .command }.count
+        let tools = steps.filter { $0.kind == .tool }.count
+        let edits = steps.count - commands - tools
+        func part(_ n: Int, _ verb: String, _ noun: String) -> String? {
+            n == 0 ? nil : "\(verb) \(n == 1 ? "a" : "\(n)") \(noun)\(n == 1 ? "" : "s")"
+        }
+        let text = [part(commands, "ran", "command"), part(tools, "used", "tool"), part(edits, "made", "edit")]
+            .compactMap { $0 }.joined(separator: ", ")
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+}
+
+private struct Chevron: View {
+    let open: Bool
+    let lit: Bool
+
+    var body: some View {
+        Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+            .rotationEffect(.degrees(open ? 90 : 0)).opacity(lit || open ? 0.9 : 0.4)
+    }
+}
+
+extension CodexEntry {
+    /// "Ran git status" — without the shell Codex wraps commands in.
+    var stepTitle: String {
+        guard kind == .command else { return title }
+        return (finished ? "Ran " : "Running ") + Self.unwrapped(title)
+    }
+
+    static func unwrapped(_ command: String) -> String {
+        guard let range = command.range(of: #"^(/bin/|/usr/bin/)?(zsh|bash|sh) -l?c "#, options: .regularExpression) else { return command }
+        var rest = String(command[range.upperBound...])
+        if let q = rest.first, q == "'" || q == "\"", rest.count > 1, rest.last == q { rest = String(rest.dropFirst().dropLast()) }
+        return rest
+    }
+}
+
+private struct StepRow: View {
+    let entry: CodexEntry
+    @State private var expanded = false
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Button { withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() } } label: {
+                HStack(spacing: 5) {
+                    Text(entry.stepTitle.replacingOccurrences(of: "\n", with: " ")).lineLimit(1).truncationMode(.middle)
+                    if hasDetail { Chevron(open: expanded, lit: hovering) }
+                    if !entry.finished { ProgressView().controlSize(.mini) }
+                    else if entry.failed { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.red.opacity(0.85)) }
+                }
+                .font(.system(size: 12.5)).foregroundStyle(hovering && hasDetail ? .primary : .secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!hasDetail)
+            .onPointerHover(clickable: hasDetail) { hovering = $0 }
+            if expanded, hasDetail { CodeBlock(text: detail, language: entry.kind == .command ? "" : "json").frame(maxHeight: 260) }
+        }
+    }
+
+    private var hasDetail: Bool { entry.kind == .command || !entry.detail.isEmpty }
+
+    private var detail: String {
+        let output = entry.detail.count > 8000 ? String(entry.detail.prefix(8000)) + "\n…" : entry.detail
+        guard entry.kind == .command else { return output }
+        return "$ " + CodexEntry.unwrapped(entry.title) + (output.isEmpty ? "" : "\n" + output)
+    }
+}

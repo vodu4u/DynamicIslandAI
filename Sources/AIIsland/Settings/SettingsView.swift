@@ -245,13 +245,22 @@ extension Notification.Name {
 }
 
 enum AppLifecycle {
-    /// Starts a fresh copy of the app right after this one quits.
+    private static var relaunching = false
+
+    /// Quits and starts a fresh copy of the app (unless quitting is cancelled).
     static func relaunch() {
+        relaunching = true
+        NSApp.terminate(nil)
+        relaunching = false // only reached if the quit was cancelled
+    }
+
+    /// Called when the app really is quitting.
+    static func willTerminate() {
+        guard relaunching else { return }
         let path = Bundle.main.bundlePath
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = ["-c", "sleep 0.6; /usr/bin/open \"$0\"", path] // path passed as an argument, not interpolated
         try? p.run()
-        NSApp.terminate(nil)
     }
 }

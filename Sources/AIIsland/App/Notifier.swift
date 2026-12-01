@@ -17,10 +17,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
     }
 
-    func post(source: String, title: String?, target: IslandTarget) {
+    func post(source: String, title: String?, target: IslandTarget, waiting: Bool = false) {
         let content = UNMutableNotificationContent()
-        content.title = "\(source) finished"
-        content.body = title ?? "The reply is ready."
+        content.title = waiting ? "\(source) needs your decision" : "\(source) finished"
+        content.body = title ?? (waiting ? "It can't continue until you answer." : "The reply is ready.")
         content.sound = .default
         content.userInfo = Self.encode(target)
         center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))

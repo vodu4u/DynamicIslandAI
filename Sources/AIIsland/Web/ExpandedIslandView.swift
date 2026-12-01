@@ -82,7 +82,7 @@ struct IconButton: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
-        .onHover { hovering = $0 }
+        .onPointerHover(clickable: true) { hovering = $0 }
         .help(help)
     }
 }

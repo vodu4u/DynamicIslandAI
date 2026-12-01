@@ -3,7 +3,8 @@ import Observation
 
 /// What the collapsed island shows.
 struct IslandIndicator: Equatable {
-    enum Kind: Equatable { case none, running, completed }
+    /// `attention`: something waits for the user's decision.
+    enum Kind: Equatable { case none, running, completed, attention }
     var kind: Kind = .none
     var activeCount = 0
     /// Which web tab the status is about (nil = Claude Desktop) — decides the icon in the notch.

@@ -49,6 +49,16 @@ final class IslandPanel: NSPanel {
             NotificationCenter.default.post(name: .aiislandNewChat, object: nil)
             return true
         }
+        if let field = firstResponder as? ComposerTextView {
+            switch (event.keyCode, shift) {
+            case (11, false): field.wrap("**"); return true           // B
+            case (34, false): field.wrap("*"); return true            // I
+            case (14, false): field.wrap("`"); return true            // E
+            case (26, true): field.toggleList(numbered: true); return true  // ⇧7
+            case (28, true): field.toggleList(numbered: false); return true // ⇧8
+            default: break
+            }
+        }
         if let action, NSApp.sendAction(action, to: nil, from: self) { return true }
         return super.performKeyEquivalent(with: event)
     }

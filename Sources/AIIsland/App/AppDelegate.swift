@@ -46,6 +46,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         codex.onTurnFinished = { thread in
             if shouldNotify() { notifier.post(source: "Codex", title: thread.title, target: .codex(threadID: thread.id)) }
         }
+        codex.onNeedsUser = { approval, thread in
+            if shouldNotify() {
+                notifier.post(source: "Codex", title: thread.map { "\($0.title): \(approval.title)" } ?? approval.title,
+                              target: .codex(threadID: approval.threadID), waiting: true)
+            }
+        }
         webActivity.onDone = { tab in
             // Claude and Codex report through their own sources (with the chat's name).
             guard tab != WebTab.claude.id, tab != WebTab.codex.id, shouldNotify(),
@@ -53,6 +59,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notifier.post(source: t.title, title: nil, target: .tab(tab))
         }
     }
+
+    /// Codex runs inside AI Island: quitting stops its work, so ask first (not on logout or restart).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let whyQuit = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))
+        guard codex.isBusy, whyQuit == nil else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "Codex is still working"
+        alert.informativeText = "Quitting AI Island stops it. You can continue the chat later."
+        alert.addButton(withTitle: "Keep Working")
+        alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
+        alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        NSApp.activate()
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateCancel : .terminateNow
+    }
+
+    func applicationWillTerminate(_ notification: Notification) { AppLifecycle.willTerminate() }
 
     // MARK: - Menu bar
 

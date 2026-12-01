@@ -1,0 +1,278 @@
+import AppKit
+import SwiftUI
+
+/// Buttons of the decision cards.
+struct PillButtonStyle: ButtonStyle {
+    var prominent = false
+
+    func makeBody(configuration: Configuration) -> some View { Pill(prominent: prominent, configuration: configuration) }
+
+    private struct Pill: View {
+        let prominent: Bool
+        let configuration: ButtonStyleConfiguration
+        @State private var hovering = false
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            let lit = hovering && enabled
+            configuration.label
+                .font(.system(size: 12, weight: .medium))
+                .padding(.horizontal, 12).padding(.vertical, 5)
+                .foregroundStyle(prominent ? Color.black : Color.white)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.white.opacity(prominent ? (configuration.isPressed ? 0.7 : lit ? 1 : 0.88)
+                                              : (configuration.isPressed ? 0.2 : lit ? 0.14 : 0.08))))
+                .opacity(enabled ? 1 : 0.4)
+                .onPointerHover(clickable: enabled) { hovering = $0 }
+        }
+    }
+}
+
+/// As tall as its content, up to a limit; scrolls beyond it.
+private struct CappedScroll<Content: View>: View {
+    let limit: CGFloat
+    @ViewBuilder let content: Content
+    @State private var height: CGFloat = 0
+
+    var body: some View {
+        ScrollView {
+            content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        }
+        .frame(height: min(height, limit))
+        .scrollDisabled(height <= limit)
+    }
+}
+
+/// Codex is waiting for a decision: approve a command, an edit, an MCP tool, or answer a question.
+/// Sits right above the message box, so it's always in view.
+struct ApprovalCard: View {
+    let approval: CodexApproval
+    let more: Int
+    let model: IslandViewModel
+    let decide: (CodexAnswer, [String: String]) -> Void
+    @State private var values: [String: String] = [:]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                Image(systemName: symbol).foregroundStyle(.orange)
+                Text(approval.title)
+                Spacer()
+                if more > 0 { Text("+\(more) more").font(.system(size: 11)).foregroundStyle(.secondary) }
+            }
+            .font(.system(size: 13, weight: .medium))
+            if !approval.detail.isEmpty {
+                CappedScroll(limit: 150) { detail }
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.075)))
+            }
+            if !approval.fields.isEmpty {
+                CappedScroll(limit: 260) {
+                    VStack(alignment: .leading, spacing: 9) {
+                        ForEach(approval.fields) { field in FieldRow(field: field, model: model, value: binding(field)) }
+                    }
+                }
+            }
+            if approval.unsupported {
+                Text("AI Island can't show this form. Answer it in the Codex app, or decline.").font(.system(size: 11.5)).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 7) {
+                if let url = approval.url {
+                    Button("Open \(url.host ?? "page")") { NSWorkspace.shared.open(url) }.buttonStyle(PillButtonStyle()).help(url.absoluteString)
+                }
+                Spacer()
+                Button(approval.kind == .question ? "Skip" : "Decline") { decide(.decline, values) }.buttonStyle(PillButtonStyle())
+                if approval.canRemember, !approval.unsupported, approval.fields.isEmpty {
+                    Button("Allow for this chat") { decide(.allowForChat, values) }.buttonStyle(PillButtonStyle())
+                }
+                if !approval.unsupported {
+                    Button(acceptTitle) { decide(.allow, values) }.buttonStyle(PillButtonStyle(prominent: true))
+                        .disabled(!approval.isComplete(values))
+                }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(white: 0.15)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.orange.opacity(0.4)))
+        .padding(.horizontal, 14).padding(.top, 4)
+    }
+
+    private var detail: some View {
+        Text(approval.detail).font(.system(size: 12, design: approval.kind == .mcp ? .default : .monospaced))
+            .textSelection(.enabled).padding(9).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var acceptTitle: String {
+        if approval.kind == .question { return "Send" }
+        return approval.url != nil ? "Done" : approval.fields.isEmpty ? "Allow" : "Submit"
+    }
+
+    private var symbol: String {
+        switch approval.kind {
+        case .command: "terminal"
+        case .fileChange: "doc.text"
+        case .permissions: "lock.open"
+        case .mcp: "puzzlepiece.extension"
+        case .question: "questionmark.bubble"
+        }
+    }
+
+    private func binding(_ f: CodexField) -> Binding<String> {
+        Binding(get: { values[f.id] ?? f.initial }, set: { values[f.id] = $0 })
+    }
+}
+
+private struct FieldRow: View {
+    let field: CodexField
+    let model: IslandViewModel
+    @Binding var value: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if field.kind != .toggle { Text(field.title).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true) }
+            switch field.kind {
+            case .toggle:
+                Toggle(field.title, isOn: Binding(get: { value == "true" }, set: { value = $0 ? "true" : "false" })).font(.system(size: 12.5))
+            case .choice:
+                ForEach(field.options, id: \.value) { option in
+                    Button { value = option.value } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            Image(systemName: value == option.value ? "largecircle.fill.circle" : "circle").font(.system(size: 11))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(option.label).font(.system(size: 12.5))
+                                if !option.detail.isEmpty { Text(option.detail).font(.system(size: 11)).foregroundStyle(.secondary) }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .buttonStyle(SoftButtonStyle(selected: value == option.value))
+                }
+                if field.allowsOther {
+                    text("Something else…", Binding(get: { field.options.contains { $0.value == value } ? "" : value }, set: { value = $0 }))
+                }
+            case .secret:
+                SecureField("", text: $value).textFieldStyle(.plain).modifier(FieldBox(model: model))
+            case .text, .number, .integer:
+                text(field.detail, $value)
+            }
+        }
+    }
+
+    private func text(_ placeholder: String, _ binding: Binding<String>) -> some View {
+        TextField(placeholder, text: binding).textFieldStyle(.plain).font(.system(size: 12.5)).modifier(FieldBox(model: model))
+    }
+
+    private struct FieldBox: ViewModifier {
+        let model: IslandViewModel
+        func body(content: Content) -> some View {
+            content.padding(.horizontal, 9).padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.1)))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.14)))
+                .simultaneousGesture(TapGesture().onEnded { model.makeKey() })
+        }
+    }
+}
+
+/// Codex's plan for the running task; folds to its current step.
+struct PlanCard: View {
+    let steps: [CodexPlanStep]
+    @AppStorage("codexPlanOpen") private var open = true
+
+    var body: some View {
+        let done = steps.filter { $0.status == .completed }.count
+        let current = steps.first { $0.status == .inProgress } ?? steps.first { $0.status == .pending }
+        VStack(alignment: .leading, spacing: 5) {
+            Button { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "checklist").font(.system(size: 11))
+                    Text(open ? "Plan" : current?.text ?? "Plan").lineLimit(1)
+                    Spacer(minLength: 6)
+                    Text("\(done)/\(steps.count)").monospacedDigit().foregroundStyle(.secondary)
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).rotationEffect(.degrees(open ? 0 : -90))
+                }
+                .font(.system(size: 12))
+            }
+            .buttonStyle(SoftButtonStyle(radius: 8, horizontal: 8, vertical: 5))
+            if open {
+                CappedScroll(limit: 132) { list }
+            }
+        }
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(white: 0.13)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.07)))
+        .padding(.horizontal, 14).padding(.top, 4)
+    }
+
+    private var list: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: step.status == .completed ? "checkmark.circle.fill" : step.status == .inProgress ? "circle.dotted.circle" : "circle")
+                        .font(.system(size: 11))
+                        .foregroundStyle(step.status == .inProgress ? AnyShapeStyle(CodexTheme.accent) : AnyShapeStyle(.secondary))
+                    Text(step.text).font(.system(size: 12))
+                        .foregroundStyle(step.status == .inProgress ? .primary : .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(.horizontal, 8).padding(.bottom, 5)
+    }
+}
+
+/// Project files matching "@…" in the message box.
+struct MentionList: View {
+    let files: [CodexFileMatch]
+    let selection: Int
+    let pick: (CodexFileMatch) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(Array(files.enumerated()), id: \.element.id) { i, file in
+                Button { pick(file) } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: file.isFolder ? "folder" : "doc").font(.system(size: 10.5)).frame(width: 14)
+                        Text(file.name).font(.system(size: 12.5)).lineLimit(1).layoutPriority(1)
+                        Text(file.folder).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.head)
+                        Spacer(minLength: 0)
+                    }
+                }
+                .buttonStyle(SoftButtonStyle(vertical: 5, selected: i == selection))
+            }
+        }
+        .padding(5)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(white: 0.16)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.13)))
+        .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
+    }
+}
+
+/// A small preview of an image file, decoded once.
+struct FileThumbnail: View {
+    let url: URL
+    let size: CGFloat
+    @State private var image: NSImage?
+    @State private var missing = false
+
+    var body: some View {
+        ZStack {
+            Color.white.opacity(0.06)
+            if let image { Image(nsImage: image).resizable().scaledToFill() }
+            else if missing { Image(systemName: "photo").foregroundStyle(.tertiary) }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .task(id: url) {
+            let pixels = size * 2.5
+            let cg = await Task.detached(priority: .utility) { Self.decode(url, pixels) }.value
+            if let cg { image = NSImage(cgImage: cg, size: .zero) } else { missing = true }
+        }
+    }
+
+    private nonisolated static func decode(_ url: URL, _ pixels: CGFloat) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: pixels,
+            kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary)
+    }
+}

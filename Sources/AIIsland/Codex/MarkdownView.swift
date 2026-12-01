@@ -5,14 +5,16 @@ import SwiftUI
 /// bold/italic/code/links. Links to files on this Mac open in their default app.
 struct MiniMarkdown: View {
     let text: String
+    /// false: only as wide as the text (message bubbles).
+    var fill = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 9) {
             ForEach(Array(MarkdownBlock.parse(text).enumerated()), id: \.offset) { _, block in
-                view(for: block)
+                MarkdownBlockView(block: block).equatable() // while streaming, only the last block changes
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
         .environment(\.openURL, OpenURLAction { url in
             if url.isFileURL || url.scheme == nil {
                 let path = url.isFileURL ? url.path : url.absoluteString.removingPercentEncoding ?? url.absoluteString
@@ -26,21 +28,49 @@ struct MiniMarkdown: View {
         })
     }
 
-    @ViewBuilder private func view(for block: MarkdownBlock) -> some View {
+    private static let cache: NSCache<NSString, Parsed> = {
+        let c = NSCache<NSString, Parsed>()
+        c.countLimit = 2000
+        return c
+    }()
+
+    private final class Parsed {
+        let value: AttributedString
+        init(_ value: AttributedString) { self.value = value }
+    }
+
+    static func inline(_ text: String) -> Text {
+        if let hit = cache.object(forKey: text as NSString) { return Text(hit.value) }
+        var parsed = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+        for run in parsed.runs where run.inlinePresentationIntent?.contains(.code) == true {
+            parsed[run.range].backgroundColor = Color.white.opacity(0.09)
+        }
+        cache.setObject(Parsed(parsed), forKey: text as NSString)
+        return Text(parsed)
+    }
+}
+
+private struct MarkdownBlockView: View, Equatable {
+    let block: MarkdownBlock
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.block == b.block }
+
+    var body: some View {
         switch block {
         case .heading(let level, let text):
-            Self.inline(text)
+            MiniMarkdown.inline(text)
                 .font(.system(size: level == 1 ? 17 : level == 2 ? 15 : 13.5, weight: .semibold))
                 .padding(.top, level <= 2 ? 6 : 3)
         case .paragraph(let text):
-            Self.inline(text).fixedSize(horizontal: false, vertical: true)
+            MiniMarkdown.inline(text).font(.system(size: 13.5)).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
         case .list(let items):
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(item.marker).foregroundStyle(.secondary).monospacedDigit()
                             .frame(minWidth: 12, alignment: .trailing)
-                        Self.inline(item.text).fixedSize(horizontal: false, vertical: true)
+                        MiniMarkdown.inline(item.text).font(.system(size: 13.5)).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.leading, CGFloat(item.indent) * 14)
                 }
@@ -48,26 +78,21 @@ struct MiniMarkdown: View {
         case .quote(let text):
             HStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 1).fill(Color.white.opacity(0.25)).frame(width: 3)
-                Self.inline(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                MiniMarkdown.inline(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         case .rule:
             Divider().overlay(Color.white.opacity(0.12)).padding(.vertical, 2)
-        case .code(let text):
-            CodeBlock(text: text)
+        case .code(let text, let language):
+            CodeBlock(text: text, language: language)
         case .table(let rows):
             MarkdownTable(rows: rows)
         }
     }
-
-    static func inline(_ text: String) -> Text {
-        Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-             ?? AttributedString(text))
-    }
 }
 
-enum MarkdownBlock {
-    struct Item { var marker: String; var text: String; var indent: Int }
-    case heading(Int, String), paragraph(String), list([Item]), quote(String), rule, code(String), table([[String]])
+nonisolated enum MarkdownBlock: Equatable {
+    struct Item: Equatable { var marker: String; var text: String; var indent: Int }
+    case heading(Int, String), paragraph(String), list([Item]), quote(String), rule, code(String, String), table([[String]])
 
     static func parse(_ text: String) -> [MarkdownBlock] {
         var out: [MarkdownBlock] = []
@@ -76,6 +101,7 @@ enum MarkdownBlock {
         var quote: [String] = []
         var table: [[String]] = []
         var code: [String]?
+        var language = ""
 
         func flush() {
             if !paragraph.isEmpty { out.append(.paragraph(paragraph.joined(separator: "\n"))); paragraph = [] }
@@ -87,8 +113,12 @@ enum MarkdownBlock {
         for raw in text.components(separatedBy: "\n") {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("```") {
-                if let c = code { out.append(.code(c.joined(separator: "\n"))); code = nil }
-                else { flush(); code = [] }
+                if let c = code { out.append(.code(c.joined(separator: "\n"), language)); code = nil }
+                else {
+                    flush()
+                    code = []
+                    language = String(line.drop { $0 == "`" }.prefix { !$0.isWhitespace && $0 != "{" })
+                }
                 continue
             }
             if code != nil { code!.append(raw); continue }
@@ -121,7 +151,7 @@ enum MarkdownBlock {
             if !quote.isEmpty || !table.isEmpty || !items.isEmpty { flush() }
             paragraph.append(raw)
         }
-        if let c = code { out.append(.code(c.joined(separator: "\n"))) }
+        if let c = code { out.append(.code(c.joined(separator: "\n"), language)) }
         flush()
         return out
     }

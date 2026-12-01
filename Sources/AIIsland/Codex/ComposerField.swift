@@ -19,6 +19,8 @@ struct ComposerField: NSViewRepresentable {
     var onArrowUpWhenEmpty: () -> Void = {}
     /// Esc. Return true if handled (e.g. stopped a running task); otherwise the island closes.
     var onEscape: () -> Bool = { false }
+    /// Keys taken by a popup above the field (↑ ↓ ↩ Tab Esc). Return true if handled.
+    var onCommand: (Selector) -> Bool = { _ in false }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -29,7 +31,8 @@ struct ComposerField: NSViewRepresentable {
         tv.isRichText = false
         tv.allowsUndo = true
         tv.drawsBackground = false
-        tv.font = .systemFont(ofSize: 13)
+        tv.font = DraftStyle.font
+        tv.typingAttributes = DraftStyle.base
         tv.textColor = .white
         tv.insertionPointColor = .white
         tv.textContainerInset = NSSize(width: 0, height: 3)
@@ -42,6 +45,8 @@ struct ComposerField: NSViewRepresentable {
         tv.isAutomaticDashSubstitutionEnabled = false
         tv.registerForDraggedTypes([.fileURL, .png, .tiff])
         tv.string = text
+        DraftStyle.apply(to: tv)
+        ComposerTextView.current = tv
         let scroll = ComposerScrollView()
         scroll.documentCursor = .iBeam
         scroll.drawsBackground = false
@@ -58,6 +63,8 @@ struct ComposerField: NSViewRepresentable {
         guard let tv = scroll.documentView as? ComposerTextView else { return }
         if tv.string != text {
             tv.string = text
+            DraftStyle.apply(to: tv)
+            tv.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
             context.coordinator.recalcHeight(tv)
         }
         if tv.placeholder != placeholder {
@@ -78,11 +85,13 @@ struct ComposerField: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let tv = notification.object as? NSTextView else { return }
             parent.text = tv.string
+            DraftStyle.apply(to: tv)
             parent.onType()
             recalcHeight(tv)
         }
 
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            if !textView.hasMarkedText(), parent.onCommand(selector) { return true }
             if selector == #selector(NSResponder.cancelOperation(_:)) || selector == #selector(NSTextView.complete(_:)) {
                 if !parent.onEscape() { textView.window?.cancelOperation(nil) }
                 return true
@@ -91,9 +100,21 @@ struct ComposerField: NSViewRepresentable {
                 parent.onArrowUpWhenEmpty()
                 return true
             }
+            if let tv = textView as? ComposerTextView, !tv.hasMarkedText() {
+                switch selector {
+                case #selector(NSResponder.insertTab(_:)):
+                    if tv.perform(ListEditing.indent(tv.string, tv.selectedRange(), out: false)) { return true }
+                case #selector(NSResponder.insertBacktab(_:)):
+                    if tv.perform(ListEditing.indent(tv.string, tv.selectedRange(), out: true)) { return true }
+                case #selector(NSResponder.deleteBackward(_:)):
+                    if tv.perform(ListEditing.backspace(tv.string, tv.selectedRange())) { return true }
+                default: break
+                }
+            }
             guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
             if textView.hasMarkedText() { return false } // let input methods commit
-            if NSEvent.modifierFlags.contains(.shift) || NSEvent.modifierFlags.contains(.option) {
+            if NSApp.currentEvent.map({ !$0.modifierFlags.isDisjoint(with: [.shift, .option]) }) ?? false {
+                if let tv = textView as? ComposerTextView, tv.perform(ListEditing.newline(tv.string, tv.selectedRange())) { return true }
                 textView.insertNewlineIgnoringFieldEditor(nil)
             } else {
                 parent.onSubmit()
@@ -201,9 +222,8 @@ final class ComposerTextView: NSTextView {
     // Dropped image files attach; other drops behave as usual.
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        let images = urls.filter { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true }
-        if !images.isEmpty {
-            coordinator?.parent.onAttachImages(images)
+        if !urls.isEmpty {
+            coordinator?.parent.onAttachImages(urls)
             return true
         }
         return super.performDragOperation(sender)
@@ -213,7 +233,7 @@ final class ComposerTextView: NSTextView {
         super.draw(dirtyRect)
         guard string.isEmpty, !placeholder.isEmpty else { return }
         (placeholder as NSString).draw(at: NSPoint(x: 0, y: textContainerInset.height),
-                                       withAttributes: [.font: font ?? .systemFont(ofSize: 13),
+                                       withAttributes: [.font: DraftStyle.font,
                                                         .foregroundColor: NSColor.tertiaryLabelColor])
     }
 

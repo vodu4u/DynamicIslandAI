@@ -56,7 +56,10 @@ final class CodexClient {
         let out = outPipe.fileHandleForReading
         Task.detached { [weak self] in
             do {
-                for try await line in out.bytes.lines { await self?.receive(line) }
+                for try await line in out.bytes.lines {
+                    guard let message = Incoming(line) else { continue } // parsed off the main thread
+                    await self?.receive(message)
+                }
             } catch {}
         }
         _ = try await request("initialize", ["clientInfo": ["name": "ai-island", "title": "AI Island", "version": "1.0"],
@@ -98,9 +101,22 @@ final class CodexClient {
         writeQueue.async { try? stdin.write(contentsOf: payload) }
     }
 
-    private func receive(_ line: String) {
-        guard let data = line.data(using: .utf8),
-              let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+    /// One parsed message. Only plain JSON values, never changed after parsing, so safe to hand over.
+    private nonisolated struct Incoming: @unchecked Sendable {
+        let message: [String: Any]
+        let result: Data?
+
+        init?(_ line: String) {
+            guard let data = line.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            message = object
+            result = object["method"] == nil && object["error"] == nil
+                ? try? JSONSerialization.data(withJSONObject: object["result"] ?? [String: Any](), options: .fragmentsAllowed) : nil
+        }
+    }
+
+    private func receive(_ incoming: Incoming) {
+        let message = incoming.message
         let method = message["method"] as? String
         let params = message["params"] as? [String: Any] ?? [:]
         if let method, let rawID = message["id"] {
@@ -111,8 +127,7 @@ final class CodexClient {
             if let error = message["error"] as? [String: Any] {
                 continuation.resume(throwing: ClientError.server(error["message"] as? String ?? "Codex error"))
             } else {
-                let result = message["result"] ?? [String: Any]()
-                continuation.resume(returning: (try? JSONSerialization.data(withJSONObject: result, options: .fragmentsAllowed)) ?? Data())
+                continuation.resume(returning: incoming.result ?? Data())
             }
         }
     }

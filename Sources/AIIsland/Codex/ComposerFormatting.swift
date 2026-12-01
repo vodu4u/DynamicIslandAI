@@ -1,0 +1,214 @@
+import AppKit
+
+/// Markdown editing for the message box: lists that continue and renumber themselves, bold/italic/code.
+/// Pure text → edit functions; the text view applies them (so undo works).
+enum ListEditing {
+    struct Edit: Equatable {
+        var range: NSRange
+        var text: String
+        /// Selection afterwards.
+        var selection: NSRange
+    }
+
+    struct Item {
+        var line: NSRange      // without the line break
+        var indent: String
+        var number: Int?       // nil = bullet
+        var mark: String       // ".", ")" or the bullet
+        var box: String        // "[ ] " or ""
+        var contentStart: Int
+
+        func prefix(number n: Int?) -> String { indent + (n.map(String.init) ?? "") + mark + " " + (box.isEmpty ? "" : "[ ] ") }
+    }
+
+    private static let pattern = try! NSRegularExpression(pattern: #"^([ \t]*)(?:(\d{1,3})([.)])|([-*+•])) +(\[[ xX]\] +)?"#)
+
+    private static func lineRange(_ s: NSString, at location: Int) -> NSRange {
+        var r = s.lineRange(for: NSRange(location: min(location, s.length), length: 0))
+        while r.length > 0, s.character(at: NSMaxRange(r) - 1) == 10 || s.character(at: NSMaxRange(r) - 1) == 13 { r.length -= 1 }
+        return r
+    }
+
+    static func item(_ s: NSString, at location: Int) -> Item? {
+        let line = lineRange(s, at: location)
+        let text = s.substring(with: line) as NSString
+        guard let m = pattern.firstMatch(in: text as String, range: NSRange(location: 0, length: text.length)) else { return nil }
+        func group(_ i: Int) -> String { m.range(at: i).location == NSNotFound ? "" : text.substring(with: m.range(at: i)) }
+        return Item(line: line, indent: group(1), number: Int(group(2)), mark: group(2).isEmpty ? group(4) : group(3),
+                    box: group(5), contentStart: line.location + m.range.length)
+    }
+
+    /// Where the list block goes on from `start` (a line start), with its numbers continuing from `number`.
+    private static func renumbered(_ s: NSString, from start: Int, indent: String, number: Int) -> (range: NSRange, text: String) {
+        var n = number, position = start, out = ""
+        while position < s.length {
+            let line = lineRange(s, at: position)
+            let whole = s.lineRange(for: line)
+            let text = s.substring(with: whole)
+            if let i = item(s, at: position), i.indent == indent {
+                guard i.number != nil else { break }
+                out += indent + String(n) + s.substring(with: NSRange(location: line.location + (indent as NSString).length + String(i.number!).count,
+                                                                      length: NSMaxRange(whole) - line.location - (indent as NSString).length - String(i.number!).count))
+                n += 1
+            } else if line.length > 0, text.hasPrefix(indent + " ") || text.hasPrefix(indent + "\t") {
+                out += text // nested
+            } else { break }
+            position = NSMaxRange(whole)
+        }
+        return (NSRange(location: start, length: position - start), out)
+    }
+
+    /// New line inside a list: next item; on an empty item the list ends.
+    static func newline(_ text: String, _ selection: NSRange) -> Edit? {
+        let s = text as NSString
+        guard let i = item(s, at: selection.location), selection.location >= i.contentStart, NSMaxRange(selection) <= NSMaxRange(i.line) else { return nil }
+        let content = s.substring(with: NSRange(location: i.contentStart, length: NSMaxRange(i.line) - i.contentStart))
+        if content.trimmingCharacters(in: .whitespaces).isEmpty {
+            if !i.indent.isEmpty, let out = indent(text, selection, out: true) { return out }
+            return Edit(range: i.line, text: "", selection: NSRange(location: i.line.location, length: 0))
+        }
+        let insert = "\n" + i.prefix(number: i.number.map { $0 + 1 })
+        let caret = selection.location + (insert as NSString).length
+        guard let n = i.number else { return Edit(range: selection, text: insert, selection: NSRange(location: caret, length: 0)) }
+        let next = NSMaxRange(s.lineRange(for: i.line))
+        let rest = renumbered(s, from: next, indent: i.indent, number: n + 2)
+        let tail = s.substring(with: NSRange(location: NSMaxRange(selection), length: next - NSMaxRange(selection)))
+        return Edit(range: NSRange(location: selection.location, length: NSMaxRange(rest.range) - selection.location),
+                    text: insert + tail + rest.text, selection: NSRange(location: caret, length: 0))
+    }
+
+    /// Tab / ⇧Tab on a list item.
+    static func indent(_ text: String, _ selection: NSRange, out: Bool) -> Edit? {
+        let s = text as NSString
+        guard var i = item(s, at: selection.location) else { return nil }
+        if out, i.indent.isEmpty { return nil }
+        let oldPrefix = i.contentStart - i.line.location
+        i.indent = out ? String(i.indent.dropLast(min(2, i.indent.count))) : i.indent + "  "
+        if i.number != nil { i.number = previousNumber(s, before: i.line.location, indent: i.indent) + 1 }
+        let box = i.box
+        let prefix = i.indent + (i.number.map(String.init) ?? "") + i.mark + " " + box
+        let rest = s.substring(with: NSRange(location: i.contentStart, length: NSMaxRange(i.line) - i.contentStart))
+        let shift = (prefix as NSString).length - oldPrefix
+        return Edit(range: i.line, text: prefix + rest,
+                    selection: NSRange(location: max(i.line.location, selection.location + shift), length: 0))
+    }
+
+    private static func previousNumber(_ s: NSString, before location: Int, indent: String) -> Int {
+        var position = location
+        while position > 0 {
+            let line = lineRange(s, at: position - 1)
+            guard let i = item(s, at: line.location), i.indent.count >= indent.count else { return 0 }
+            if i.indent == indent { return i.number ?? 0 }
+            position = line.location
+        }
+        return 0
+    }
+
+    /// Backspace right after a marker removes the marker.
+    static func backspace(_ text: String, _ selection: NSRange) -> Edit? {
+        let s = text as NSString
+        guard selection.length == 0, let i = item(s, at: selection.location), selection.location == i.contentStart else { return nil }
+        return Edit(range: NSRange(location: i.line.location, length: i.contentStart - i.line.location), text: "",
+                    selection: NSRange(location: i.line.location, length: 0))
+    }
+
+    /// Turns the selected lines into a list, or back into plain lines if they already are one.
+    static func toggleList(_ text: String, _ selection: NSRange, numbered: Bool) -> Edit {
+        let s = text as NSString
+        let end = selection.length > 0 ? NSMaxRange(selection) - 1 : selection.location
+        let start = lineRange(s, at: selection.location).location
+        let range = NSRange(location: start, length: NSMaxRange(lineRange(s, at: end)) - start)
+        let lines = s.substring(with: range).components(separatedBy: "\n")
+        let items = lines.map { item($0 as NSString, at: 0) }
+        let isList = zip(lines, items).allSatisfy { line, i in i.map { ($0.number != nil) == numbered } ?? line.isEmpty } && items.contains { $0 != nil }
+        var n = 0
+        let out = zip(lines, items).map { line, i -> String in
+            let content = i.map { (line as NSString).substring(from: $0.contentStart) } ?? line
+            if isList { return content }
+            if line.isEmpty, lines.count > 1 { return line }
+            n += 1
+            return (numbered ? "\(n). " : "- ") + content
+        }.joined(separator: "\n")
+        return Edit(range: range, text: out, selection: NSRange(location: start + (out as NSString).length, length: 0))
+    }
+
+    /// Wraps the selection in ** / * / ` (or unwraps it).
+    static func wrap(_ text: String, _ selection: NSRange, with mark: String) -> Edit {
+        let s = text as NSString, n = (mark as NSString).length
+        let before = NSRange(location: selection.location - n, length: n), after = NSRange(location: NSMaxRange(selection), length: n)
+        if before.location >= 0, NSMaxRange(after) <= s.length, s.substring(with: before) == mark, s.substring(with: after) == mark,
+           mark != "*" || before.location == 0 || s.substring(with: NSRange(location: before.location - 1, length: 1)) != "*" {
+            return Edit(range: NSRange(location: before.location, length: selection.length + 2 * n), text: s.substring(with: selection),
+                        selection: NSRange(location: before.location, length: selection.length))
+        }
+        return Edit(range: selection, text: mark + s.substring(with: selection) + mark,
+                    selection: NSRange(location: selection.location + n, length: selection.length))
+    }
+}
+
+/// How the draft looks while typing: bold is bold, code is code, list items hang under their text.
+enum DraftStyle {
+    static let font = NSFont.systemFont(ofSize: 13.5)
+    static let base: [NSAttributedString.Key: Any] = {
+        let p = NSMutableParagraphStyle()
+        p.lineSpacing = 2
+        return [.font: font, .foregroundColor: NSColor.white, .paragraphStyle: p]
+    }()
+    private static let fence = try! NSRegularExpression(pattern: #"```[\s\S]*?(?:```|\z)"#)
+    private static let inline = try! NSRegularExpression(pattern: #"(`)([^`\n]+)`|(\*\*)(?=\S)([^\n]+?)(?<=\S)\*\*|(?<![\*\w])(\*)(?=[^\s*])([^*\n]+?)(?<=\S)\*(?![\*\w])"#)
+
+    static func apply(to view: NSTextView) {
+        guard !view.hasMarkedText(), let storage = view.textStorage, storage.length < 20_000 else { return }
+        let s = storage.string as NSString, all = NSRange(location: 0, length: s.length)
+        let dim = NSColor.white.withAlphaComponent(0.35), code = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        storage.beginEditing()
+        storage.setAttributes(base, range: all)
+        let fences = fence.matches(in: s as String, range: all).map(\.range)
+        for r in fences { storage.addAttributes([.font: code, .foregroundColor: NSColor(white: 0.85, alpha: 1)], range: r) }
+        func fenced(_ r: NSRange) -> Bool { fences.contains { NSIntersectionRange($0, r).length > 0 } }
+        for m in inline.matches(in: s as String, range: all) where !fenced(m.range) {
+            let group = [1, 3, 5].first { m.range(at: $0).location != NSNotFound } ?? 1
+            let mark = m.range(at: group).length, inner = m.range(at: group + 1)
+            switch group {
+            case 1: storage.addAttributes([.font: code, .backgroundColor: NSColor.white.withAlphaComponent(0.1)], range: m.range)
+            case 3: storage.addAttribute(.font, value: NSFont.systemFont(ofSize: 13.5, weight: .bold), range: inner)
+            default: storage.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask), range: inner)
+            }
+            storage.addAttribute(.foregroundColor, value: dim, range: NSRange(location: m.range.location, length: mark))
+            storage.addAttribute(.foregroundColor, value: dim, range: NSRange(location: NSMaxRange(m.range) - mark, length: mark))
+        }
+        var position = 0
+        while position < s.length {
+            let line = s.lineRange(for: NSRange(location: position, length: 0))
+            if let i = ListEditing.item(s, at: position), !fenced(line) {
+                let prefix = NSRange(location: i.line.location, length: i.contentStart - i.line.location)
+                let p = NSMutableParagraphStyle()
+                p.lineSpacing = 2
+                p.firstLineHeadIndent = 6
+                p.headIndent = 6 + (s.substring(with: prefix) as NSString).size(withAttributes: [.font: font]).width
+                storage.addAttribute(.paragraphStyle, value: p, range: line)
+                storage.addAttribute(.foregroundColor, value: NSColor.white.withAlphaComponent(0.6), range: prefix)
+            }
+            position = NSMaxRange(line)
+        }
+        storage.endEditing()
+        view.typingAttributes = base
+    }
+}
+
+extension ComposerTextView {
+    /// The message box on screen (for menu and keyboard formatting).
+    static weak var current: ComposerTextView?
+
+    func perform(_ edit: ListEditing.Edit?) -> Bool {
+        guard let edit, shouldChangeText(in: edit.range, replacementString: edit.text) else { return false }
+        textStorage?.replaceCharacters(in: edit.range, with: edit.text)
+        didChangeText()
+        setSelectedRange(edit.selection)
+        scrollRangeToVisible(edit.selection)
+        return true
+    }
+
+    func toggleList(numbered: Bool) { _ = perform(ListEditing.toggleList(string, selectedRange(), numbered: numbered)) }
+    func wrap(_ mark: String) { _ = perform(ListEditing.wrap(string, selectedRange(), with: mark)) }
+}

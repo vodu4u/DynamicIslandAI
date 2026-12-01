@@ -126,7 +126,7 @@ private struct AddTabButton: View {
                 .contentShape(RoundedRectangle(cornerRadius: 7))
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .onPointerHover(clickable: true) { hovering = $0 }
         .help("Add a web tab (e.g. Discord)")
     }
 }
@@ -164,7 +164,7 @@ private struct WebTabButton: View {
             }
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .onPointerHover(clickable: true) { hovering = $0 }
         .help(tab.title)
         .contextMenu {
             if !tab.isBuiltIn { Button("Remove \(tab.title)", role: .destructive, action: remove) }

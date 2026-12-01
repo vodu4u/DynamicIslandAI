@@ -11,8 +11,8 @@ struct CodexThread: Identifiable, Hashable {
 }
 
 /// One visible line of a conversation.
-struct CodexEntry: Identifiable, Hashable {
-    enum Kind: Hashable { case user, agent, command, fileChange, tool, plan, error }
+nonisolated struct CodexEntry: Identifiable, Hashable {
+    enum Kind: Hashable { case user, agent, command, fileChange, tool, plan, error, stopped }
     var id: String
     var kind: Kind
     var text: String
@@ -21,12 +21,16 @@ struct CodexEntry: Identifiable, Hashable {
     var detail = ""
     var finished = true
     var failed = false
-    var imageCount = 0
+    /// Attached images that are files on this Mac, and how many others there are.
+    var images: [URL] = []
+    var otherImages = 0
+    /// Shown right away, before Codex confirms it.
+    var pending = false
     /// File changes: one per file, with its diff.
     var files: [CodexFileChange] = []
 }
 
-struct CodexFileChange: Hashable, Identifiable {
+nonisolated struct CodexFileChange: Hashable, Identifiable {
     enum Kind: Hashable { case add, delete, update }
     var path: String
     var kind: Kind
@@ -129,14 +133,19 @@ struct CodexTokenUsage: Hashable {
     var lastTokens: Int
 }
 
-struct CodexApproval: Identifiable, Hashable {
-    enum Kind: Hashable { case command, fileChange }
-    var rpcID: RPCID
-    var threadID: String
-    var kind: Kind
-    var title: String
-    var detail: String
-    var id: String { "\(rpcID)" }
+/// One step of Codex's current plan.
+struct CodexPlanStep: Hashable {
+    enum Status: Hashable { case pending, inProgress, completed }
+    var text: String
+    var status: Status
+}
+
+struct CodexFileMatch: Hashable, Identifiable {
+    var path: String
+    var isFolder: Bool
+    var id: String { path }
+    var name: String { (path as NSString).lastPathComponent }
+    var folder: String { (path as NSString).deletingLastPathComponent }
 }
 
 /// Codex chats run by AI Island on this Mac. All state comes from Codex's own events.
@@ -147,6 +156,10 @@ final class CodexStore {
     private(set) var entries: [String: [CodexEntry]] = [:]
     /// Thread → turn currently running.
     private(set) var activeTurns: [String: String] = [:]
+    /// When each running turn began.
+    private(set) var turnStarted: [String: Date] = [:]
+    /// Chats whose history is being fetched.
+    private(set) var loading: Set<String> = []
     private(set) var approvals: [CodexApproval] = []
     private(set) var lastError: String?
     private(set) var isConnected = false
@@ -157,7 +170,13 @@ final class CodexStore {
     /// A browser sign-in is in progress.
     private(set) var signingIn = false
     /// Draft per thread ("" key = new chat).
-    var drafts: [String: String] = [:]
+    var drafts: [String: String] = UserDefaults.standard.dictionary(forKey: "codexDrafts") as? [String: String] ?? [:] {
+        didSet { saveDrafts() }
+    }
+    /// The running turn's plan, per chat.
+    private(set) var plans: [String: [CodexPlanStep]] = [:]
+    /// What Codex is thinking about right now (its reasoning headline), per chat.
+    private(set) var thinking: [String: String] = [:]
     var newChatFolder: URL? = UserDefaults.standard.string(forKey: "codexNewChatFolder").map { URL(fileURLWithPath: $0) }
     /// Models this account can use (from Codex).
     private(set) var models: [CodexModel] = []
@@ -176,6 +195,14 @@ final class CodexStore {
 
     @ObservationIgnored private let client = CodexClient()
     @ObservationIgnored private var loaded: Set<String> = []
+    /// Streamed text waiting for the next screen update (thread → item → text).
+    @ObservationIgnored private var pendingText: [String: [(item: String, text: String, output: Bool)]] = [:]
+    @ObservationIgnored private var flushTask: Task<Void, Never>?
+    @ObservationIgnored private var endedTurns: Set<String> = []
+    @ObservationIgnored private var draftTask: Task<Void, Never>?
+    @ObservationIgnored private var reasoning: [String: String] = [:]
+    /// Codex started waiting for a decision in a chat.
+    @ObservationIgnored var onNeedsUser: ((CodexApproval, CodexThread?) -> Void)?
     /// Reports busy/idle to the notch (as the "codex" tab).
     @ObservationIgnored var onBusyChanged: ((Bool) -> Void)?
     /// A chat's turn ended (finished, failed or stopped).
@@ -195,6 +222,10 @@ final class CodexStore {
             self.isConnected = false
             self.loaded.removeAll()
             self.activeTurns.removeAll()
+            self.turnStarted.removeAll()
+            self.plans.removeAll()
+            self.thinking.removeAll()
+            self.flushText()
             self.approvals.removeAll()
             self.onBusyChanged?(false)
         }
@@ -291,11 +322,18 @@ final class CodexStore {
         selectedID = id
         guard !loaded.contains(id) else { return }
         loaded.insert(id)
+        loading.insert(id)
+        defer { loading.remove(id) }
         _ = try? await client.request("thread/resume", ["threadId": id, "excludeTurns": true])
-        guard let data = try? await client.request("thread/turns/list", ["threadId": id, "itemsView": "full", "sortDirection": "asc", "limit": 100])
-        else { return }
-        let turns = data.jsonObject["data"] as? [[String: Any]] ?? []
-        entries[id] = turns.flatMap { ($0["items"] as? [[String: Any]] ?? []).compactMap(Self.entry(from:)) }
+        // The latest turns, newest first; shown oldest first.
+        guard let data = try? await client.request("thread/turns/list", ["threadId": id, "itemsView": "full", "sortDirection": "desc", "limit": 100])
+        else { loaded.remove(id); return }
+        let turns = (data.jsonObject["data"] as? [[String: Any]] ?? []).reversed()
+        entries[id] = turns.flatMap { turn -> [CodexEntry] in
+            var list = (turn["items"] as? [[String: Any]] ?? []).compactMap(Self.entry(from:))
+            if turn["status"] as? String == "interrupted" { list.append(Self.stopped(turn["id"] as? String)) }
+            return list
+        }
     }
 
     /// New chat in a project folder.
@@ -316,13 +354,20 @@ final class CodexStore {
     }
 
     /// Sends a message; while a turn is running it's added to that turn (Codex "steers" it).
-    func send(_ text: String, images: [URL]) async {
+    /// The message shows up immediately. Returns false if it couldn't be sent.
+    @discardableResult
+    func send(_ text: String, images: [URL]) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !images.isEmpty else { return }
+        guard !trimmed.isEmpty || !images.isEmpty else { return false }
+        let local = CodexEntry(id: "local-" + UUID().uuidString, kind: .user, text: trimmed, images: images, pending: true)
+        if let id = selectedID { upsert(id, local) }
         await connect()
         var threadID = selectedID
-        if threadID == nil, let folder = newChatFolder { threadID = await newChat(in: folder) }
-        guard let threadID else { lastError = "Choose a project folder for the new chat."; return }
+        if threadID == nil, let folder = newChatFolder {
+            threadID = await newChat(in: folder)
+            if let threadID { upsert(threadID, local) }
+        }
+        guard let threadID else { lastError = "Choose a project folder for the new chat."; return false }
         var input: [[String: Any]] = []
         if !trimmed.isEmpty { input.append(["type": "text", "text": trimmed, "text_elements": []]) }
         for url in images { input.append(["type": "localImage", "path": url.path]) }
@@ -333,15 +378,44 @@ final class CodexStore {
             if let effort { params["effort"] = effort }
             let data = try await client.request("turn/start", params)
             if let turn = data.jsonObject["turn"] as? [String: Any], let turnID = turn["id"] as? String {
-                setActive(threadID, turnID)
+                // A very short turn may already have ended by now.
+                if turn["status"] as? String ?? "inProgress" == "inProgress", !endedTurns.contains(turnID) { setActive(threadID, turnID) }
             }
             bump(threadID)
             // Until Codex names the chat, show its first message instead of "New chat".
             if let i = threads.firstIndex(where: { $0.id == threadID }), threads[i].title == "New chat", !trimmed.isEmpty {
                 threads[i].title = String((trimmed.split(separator: "\n").first.map(String.init) ?? trimmed).prefix(80))
             }
+            return true
         } catch {
-            appendError(threadID, error.localizedDescription)
+            entries[threadID]?.removeAll { $0.id == local.id }
+            appendError(threadID, "Not sent: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    /// Picks an interrupted turn back up.
+    func continueTurn() async {
+        let last = entries[selectedID ?? ""]?.last { $0.kind == .user }?.text ?? ""
+        let cyrillic = last.unicodeScalars.contains { (0x400...0x4FF).contains($0.value) }
+        await send(cyrillic ? "Продолжай" : "Continue", images: [])
+    }
+
+    /// Files of a chat's project matching what's typed after "@".
+    func findFiles(_ query: String, in folder: String) async -> [CodexFileMatch] {
+        guard !folder.isEmpty, let data = try? await client.request("fuzzyFileSearch", ["query": query, "roots": [folder], "cancellationToken": "mention"])
+        else { return [] }
+        return (data.jsonObject["files"] as? [[String: Any]] ?? []).prefix(7).compactMap { f in
+            (f["path"] as? String).map { CodexFileMatch(path: $0, isFolder: f["match_type"] as? String == "directory") }
+        }
+    }
+
+    private func saveDrafts() {
+        draftTask?.cancel()
+        draftTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard let self, !Task.isCancelled else { return }
+            UserDefaults.standard.set(self.drafts.filter { !$0.value.isEmpty }, forKey: "codexDrafts")
         }
     }
 
@@ -350,8 +424,8 @@ final class CodexStore {
         _ = try? await client.request("turn/interrupt", ["threadId": thread, "turnId": turn])
     }
 
-    func answer(_ approval: CodexApproval, decision: String) {
-        client.respond(approval.rpcID, result: ["decision": decision])
+    func answer(_ approval: CodexApproval, _ answer: CodexAnswer, values: [String: String] = [:]) {
+        client.respond(approval.rpcID, result: approval.response(answer, values: values))
         approvals.removeAll { $0.id == approval.id }
     }
 
@@ -375,8 +449,31 @@ final class CodexStore {
         let threadID = p["threadId"] as? String ?? ""
         switch method {
         case "turn/started":
+            plans[threadID] = nil
             if let turn = p["turn"] as? [String: Any], let id = turn["id"] as? String { setActive(threadID, id) }
+        case "turn/plan/updated":
+            plans[threadID] = (p["plan"] as? [[String: Any]] ?? []).compactMap { s in
+                guard let text = s["step"] as? String else { return nil }
+                return CodexPlanStep(text: text, status: s["status"] as? String == "completed" ? .completed
+                                     : s["status"] as? String == "inProgress" ? .inProgress : .pending)
+            }
+        case "item/reasoning/summaryPartAdded":
+            reasoning[threadID] = ""
+        case "item/reasoning/summaryTextDelta":
+            reasoning[threadID, default: ""] += p["delta"] as? String ?? ""
+            // Summaries start with a bold headline: "**Checking the scripts**".
+            if let parts = reasoning[threadID]?.components(separatedBy: "**"), parts.count >= 3 {
+                let headline = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !headline.isEmpty, thinking[threadID] != headline { thinking[threadID] = headline }
+            }
+        case "item/commandExecution/outputDelta":
+            guard let itemID = p["itemId"] as? String, let delta = p["delta"] as? String else { return }
+            buffer(delta, item: itemID, thread: threadID, output: true)
+        case "serverRequest/resolved":
+            if let id = p["requestId"] { approvals.removeAll { $0.rpcID == RPCID(id) } }
         case "turn/completed":
+            flushText()
+            if let id = (p["turn"] as? [String: Any])?["id"] as? String { endedTurns.insert(id) }
             let wasRunning = isRunning(threadID)
             setActive(threadID, nil)
             if wasRunning, let thread = threads.first(where: { $0.id == threadID }) {
@@ -387,6 +484,8 @@ final class CodexStore {
             if let turn = p["turn"] as? [String: Any], let error = turn["error"] as? [String: Any],
                let message = error["message"] as? String {
                 appendError(threadID, message)
+            } else if let turn = p["turn"] as? [String: Any], turn["status"] as? String == "interrupted" {
+                upsert(threadID, Self.stopped(turn["id"] as? String))
             }
             bump(threadID)
         case "item/started", "item/completed":
@@ -395,13 +494,7 @@ final class CodexStore {
             upsert(threadID, entry)
         case "item/agentMessage/delta":
             guard let itemID = p["itemId"] as? String, let delta = p["delta"] as? String else { return }
-            var list = entries[threadID] ?? []
-            if let i = list.firstIndex(where: { $0.id == itemID }) {
-                list[i].text += delta
-            } else {
-                list.append(CodexEntry(id: itemID, kind: .agent, text: delta))
-            }
-            entries[threadID] = list
+            buffer(delta, item: itemID, thread: threadID)
         case "thread/tokenUsage/updated":
             if let usage = p["tokenUsage"] as? [String: Any],
                let total = (usage["total"] as? [String: Any])?["totalTokens"] as? Int {
@@ -430,34 +523,79 @@ final class CodexStore {
         }
     }
 
+    /// For the self-check: an event as if Codex had sent it.
+    func simulateRequest(_ id: Int, _ method: String, _ params: [String: Any]) { handleRequest(.int(id), method, params) }
+    func simulate(_ method: String, _ params: [String: Any]) { handle(method, params) }
+    func simulateChat(_ id: String) {
+        threads = [CodexThread(id: id, title: id, cwd: "", updatedAt: Date())]
+        selectedID = id
+    }
+
     private func handleRequest(_ id: RPCID, _ method: String, _ p: [String: Any]) {
-        let threadID = p["threadId"] as? String ?? ""
-        switch method {
-        case "item/commandExecution/requestApproval":
-            let command = p["command"] as? String ?? "a command"
-            approvals.append(CodexApproval(rpcID: id, threadID: threadID, kind: .command, title: "Run a command?",
-                                           detail: [command, p["reason"] as? String].compactMap { $0 }.joined(separator: "\n\n")))
-        case "item/fileChange/requestApproval":
-            approvals.append(CodexApproval(rpcID: id, threadID: threadID, kind: .fileChange, title: "Apply file changes?",
-                                           detail: p["reason"] as? String ?? "Codex wants to edit files in this project."))
-        default:
+        guard let approval = CodexApproval(id, method, p) else {
             // Not handled by this client: answer so Codex never waits forever.
             client.respondError(id, message: "Not supported by AI Island")
+            return
+        }
+        approvals.append(approval)
+        onNeedsUser?(approval, threads.first { $0.id == approval.threadID })
+    }
+
+    /// Replies stream many tiny pieces a second; show them in ~30 updates a second instead.
+    private func buffer(_ text: String, item: String, thread: String, output: Bool = false) {
+        if let last = pendingText[thread]?.indices.last, pendingText[thread]?[last].item == item {
+            pendingText[thread]?[last].text += text
+        } else {
+            pendingText[thread, default: []].append((item, text, output))
+        }
+        guard flushTask == nil else { return }
+        flushTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(33))
+            self?.flushText()
+        }
+    }
+
+    private func flushText() {
+        flushTask?.cancel()
+        flushTask = nil
+        let pending = pendingText
+        pendingText = [:]
+        for (thread, pieces) in pending {
+            var list = entries[thread] ?? []
+            for piece in pieces {
+                if piece.output {
+                    guard let i = list.lastIndex(where: { $0.id == piece.item }) else { continue }
+                    list[i].detail = String((list[i].detail + piece.text).suffix(20_000))
+                } else if let i = list.lastIndex(where: { $0.id == piece.item }) {
+                    list[i].text += piece.text
+                } else {
+                    list.append(CodexEntry(id: piece.item, kind: .agent, text: piece.text))
+                }
+            }
+            entries[thread] = list
         }
     }
 
     private func setActive(_ thread: String, _ turn: String?) {
+        if turn == nil { turnStarted[thread] = nil; plans[thread] = nil; thinking[thread] = nil; reasoning[thread] = nil } else if turnStarted[thread] == nil { turnStarted[thread] = Date() }
         let wasBusy = isBusy
         if let turn { activeTurns[thread] = turn } else { activeTurns[thread] = nil }
         if wasBusy != isBusy { onBusyChanged?(isBusy) }
     }
 
     private func upsert(_ thread: String, _ entry: CodexEntry) {
+        flushText() // keep the order: text streamed before this item comes first
         var list = entries[thread] ?? []
         if let i = list.firstIndex(where: { $0.id == entry.id }) {
             // Keep streamed text if the final item came without it.
             var e = entry
             if e.kind == .agent, e.text.isEmpty { e.text = list[i].text }
+            if e.kind == .command, e.detail.isEmpty { e.detail = list[i].detail }
+            list[i] = e
+        } else if entry.kind == .user, !entry.pending, let i = list.firstIndex(where: { $0.pending && $0.text == entry.text }) {
+            // Codex confirmed the message already on screen: keep its place.
+            var e = entry
+            if e.images.isEmpty { e.images = list[i].images }
             list[i] = e
         } else {
             list.append(entry)
@@ -466,6 +604,7 @@ final class CodexStore {
     }
 
     private func appendError(_ thread: String, _ message: String) {
+        flushText()
         entries[thread, default: []].append(CodexEntry(id: UUID().uuidString, kind: .error, text: message))
     }
 
@@ -485,14 +624,19 @@ final class CodexStore {
         return CodexThread(id: id, title: String(title.prefix(80)), cwd: t["cwd"] as? String ?? "", updatedAt: updated)
     }
 
+    private static func stopped(_ turn: String?) -> CodexEntry {
+        CodexEntry(id: "stopped-" + (turn ?? UUID().uuidString), kind: .stopped, text: "")
+    }
+
     static func entry(from item: [String: Any]) -> CodexEntry? {
         guard let id = item["id"] as? String, let type = item["type"] as? String else { return nil }
         switch type {
         case "userMessage":
             let content = item["content"] as? [[String: Any]] ?? []
             let text = content.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
-            let images = content.filter { ($0["type"] as? String ?? "").lowercased().contains("image") }.count
-            return CodexEntry(id: id, kind: .user, text: text, imageCount: images)
+            let images = content.filter { ($0["type"] as? String ?? "").lowercased().contains("image") }
+            let local = images.compactMap { $0["path"] as? String }.map { URL(fileURLWithPath: $0) }
+            return CodexEntry(id: id, kind: .user, text: text, images: local, otherImages: images.count - local.count)
         case "agentMessage":
             return CodexEntry(id: id, kind: .agent, text: item["text"] as? String ?? "")
         case "commandExecution":

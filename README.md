@@ -32,6 +32,8 @@ and when it closes your keystrokes go straight back to where you were.
 - **Codex on this Mac** — chats grouped by project folder, running Codex locally in your project with your
   ChatGPT account (via the official `codex app-server`): diffs of every edited file, model / reasoning /
   permission pickers, approvals, image attachments, plan limits and token usage.
+- **A real chat for Codex** — live plan and progress, approvals for commands, edits and MCP tools, lists and
+  formatting as you type, `@` to mention project files, image and file drops, highlighted code.
 - **Same chat as Claude Desktop** — chats with Remote Control on are the very same live chat: write in Claude
   Desktop, continue from the notch, see the answer back in Desktop.
 - **Status in the notch** — a spinner while Claude or Codex is working, a check mark when it's done; opening

@@ -19,6 +19,7 @@ Desktop turns it on for every new chat; existing chats use the switch in the cha
 | `Island` | Non-activating `NSPanel` at the notch: hover/hotkey/Esc/pin, mask-reveal animation, wings, edge resize, focus handed back on close. |
 | `Web` | One persistent `WKWebView` per service (sign-ins persist), icon switcher, focus into the page's message box, hidden while collapsed, idle pages released after 10 min. |
 | `Codex` | Native Codex tab: runs the official `codex app-server` (JSON-RPC over stdio) from the ChatGPT app or the Codex CLI — threads grouped by project, streaming replies, diffs, approvals, models, limits. |
+| `Pointer` | While the island is open, follows the mouse with event monitors: hover highlights, pointing hand, keeping the cursor visible (tracking areas are unreliable in the non-activating panel). |
 | `Roblox` | Read-only check of the process list for Roblox Studio's MCP bridge (`StudioMCP`). |
 | `Desktop` | Reads Claude Code's session registry (`~/.claude/sessions/*.json`, read-only) for the notch indicator: working / done. Event-driven (DispatchSource on folder, files and pids). |
 | `Settings` | UserDefaults-backed preferences applied live. |

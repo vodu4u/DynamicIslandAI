@@ -24,6 +24,8 @@ final class IslandController {
     private var phase = Phase.collapsed
     /// Bumped on every open/close; delayed steps of an older transition see a stale value and stop.
     private var generation = 0
+    /// The Codex request the island already opened on (don't jump to it every time).
+    private var lastRequestShown: String?
     private let resizeHandles: [ResizeHandleView] = [.left, .right, .bottom, .bottomLeft, .bottomRight].map { ResizeHandleView(edge: $0) }
     var onOpenSettings: (() -> Void)?
 
@@ -54,6 +56,7 @@ final class IslandController {
         }
         hosting.frame = container.bounds
         panel.contentView = container
+        Pointer.shared.panel = panel
 
         container.onHoverChanged = { [weak self] inside in self?.hoverChanged(inside) }
         container.onDragStateChanged = { [weak self] dragging in self?.dragChanged(dragging) }
@@ -112,10 +115,13 @@ final class IslandController {
                 self.setFrame(self.expandedFrame()) // enable resize zones now that it's expanded
             }
         }
+        Pointer.shared.start()
         model.isHovering = isMouseOverPanel
         if focusComposer { focus() }
         let shown = indicator
-        if shown.kind == .completed, let target = shown.target { jump(to: target, mayReload: false) }
+        let newRequest = shown.kind == .attention && codex.approvals.first?.id != lastRequestShown
+        if shown.kind == .attention { lastRequestShown = codex.approvals.first?.id }
+        if shown.kind == .completed || newRequest, let target = shown.target { jump(to: target, mayReload: false) }
         activity.markSeen()
         web.markAllSeen()
         codex.markFinishedSeen()
@@ -194,6 +200,7 @@ final class IslandController {
 
     private func finishClose() {
         phase = .collapsed
+        Pointer.shared.stop()
         setFrame(collapsedFrame())
         returnFocus()
         model.isHovering = isMouseOverPanel
@@ -424,6 +431,9 @@ final class IslandController {
 
     /// Notch status: Claude Desktop chats plus any web tab that is generating a reply.
     private var indicator: IslandIndicator {
+        if let waiting = codex.approvals.first {
+            return IslandIndicator(kind: .attention, source: WebTab.codex.id, target: .codex(threadID: waiting.threadID))
+        }
         let desktop = activity.indicator
         var busy = web.busyTabs
         // The Claude tab shows the same Desktop chats (Remote Control): don't count a running chat twice.

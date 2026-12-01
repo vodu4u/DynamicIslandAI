@@ -102,6 +102,9 @@ struct CollapsedIndicatorView: View {
                     Text("\(indicator.activeCount)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
                 }
             }
+        case .attention:
+            Image(systemName: "hand.raised.fill").font(.system(size: compact ? 10 : 12)).foregroundStyle(.orange)
+                .symbolEffect(.pulse, options: .repeating)
         case .completed:
             Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(.green)
         }

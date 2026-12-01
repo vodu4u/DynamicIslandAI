@@ -7,15 +7,87 @@ struct CodexView: View {
     @Bindable var store: CodexStore
     let model: IslandViewModel
 
+    @AppStorage("codexSidebarHidden") private var sidebarHidden = false
+
     var body: some View {
         HStack(spacing: 0) {
-            CodexSidebar(store: store, model: model)
-                .frame(width: 220)
-            Divider().overlay(Color.white.opacity(0.06))
-            CodexConversation(store: store, model: model)
+            if !sidebarHidden {
+                CodexSidebar(store: store, model: model, hide: toggleSidebar)
+                    .frame(width: 230)
+                    .background(Color(white: 0.122))
+                    .overlay(alignment: .trailing) { Color.white.opacity(0.08).frame(width: 1) }
+                    .transition(.move(edge: .leading))
+            }
+            VStack(spacing: 0) {
+                if sidebarHidden { compactHeader }
+                CodexConversation(store: store, model: model)
+            }
         }
-        .background(Color(white: 0.07)) // opaque, like a web page — nothing behind shows through
+        .clipped()
+        .background(CodexTheme.background) // opaque, like a web page — nothing behind shows through
+        .onReceive(NotificationCenter.default.publisher(for: .aiislandNewChat)) { _ in
+            store.startNewChat(model: model)
+        }
         .task { await store.connect() }
+    }
+
+    /// With the sidebar hidden: bring it back, the chat's name, a new chat.
+    private var compactHeader: some View {
+        HStack(spacing: 6) {
+            SidebarToggle(hidden: true, action: toggleSidebar)
+            Text(store.selected?.title ?? "Codex").font(.system(size: 13, weight: .medium)).lineLimit(1)
+            Spacer(minLength: 8)
+            Button { store.startNewChat(model: model) } label: {
+                Image(systemName: "square.and.pencil").font(.system(size: 13)).frame(width: 18, height: 18)
+            }
+            .buttonStyle(SoftButtonStyle(horizontal: 5, vertical: 4)).help("New chat (⌘N)")
+        }
+        .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 2)
+    }
+
+    private func toggleSidebar() {
+        withAnimation(.easeOut(duration: 0.2)) { sidebarHidden.toggle() }
+    }
+}
+
+private struct SidebarToggle: View {
+    let hidden: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "sidebar.left").font(.system(size: 14)).frame(width: 18, height: 18)
+        }
+        .buttonStyle(SoftButtonStyle(horizontal: 5, vertical: 4))
+        .help(hidden ? "Show sidebar" : "Hide sidebar")
+    }
+}
+
+extension CodexStore {
+    /// New chat in the last used folder; asks for one the first time.
+    func startNewChat(model: IslandViewModel) {
+        if let folder = newChatFolder { Task { await newChat(in: folder) } } else { chooseChatFolder(model: model) }
+    }
+
+    func chooseChatFolder(model: IslandViewModel) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.prompt = "Start Codex here"
+        panel.message = "Choose the project folder Codex should work in"
+        // The island never activates the app, so a plain open panel would appear behind other windows.
+        // Bring the app forward for this explicit choice and keep the panel above the island.
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        model.isDialogOpen = true
+        NSApp.activate()
+        panel.begin { response in
+            MainActor.assumeIsolated {
+                model.isDialogOpen = false
+                model.makeKey()
+                if response == .OK, let url = panel.url { Task { await self.newChat(in: url) } }
+            }
+        }
+        panel.makeKeyAndOrderFront(nil)
     }
 }
 
@@ -24,7 +96,10 @@ struct CodexView: View {
 private struct CodexSidebar: View {
     @Bindable var store: CodexStore
     let model: IslandViewModel
+    let hide: () -> Void
     @State private var query = ""
+    @State private var searching = false
+    @FocusState private var searchFocused: Bool
 
     private var filtered: [CodexThread] {
         let q = query.trimmingCharacters(in: .whitespaces)
@@ -44,37 +119,48 @@ private struct CodexSidebar: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 6) {
+                SidebarToggle(hidden: false, action: hide)
+                Text("Codex").font(.system(size: 20, weight: .medium, design: .serif))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10).padding(.bottom, 8)
+
             Menu {
                 ForEach(recentFolders, id: \.self) { folder in
                     Button(folder.lastPathComponent) { Task { await store.newChat(in: folder) } }
                 }
                 if !recentFolders.isEmpty { Divider() }
-                Button("Choose project folder…", action: chooseFolder)
-            } label: {
-                Label("New chat", systemImage: "square.and.pencil").font(.system(size: 12, weight: .medium))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .menuStyle(.borderlessButton)
+                Button("Choose project folder…") { store.chooseChatFolder(model: model) }
+            } label: { SidebarLabel(title: "New", symbol: "plus") }
+            .menuStyle(.button)
+            .buttonStyle(SoftButtonStyle(radius: 8, horizontal: 10, vertical: 7, selected: true))
             .menuIndicator(.hidden)
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.07)))
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 6)
             .help("New chat (⌘N)")
 
-            if store.threads.count > 4 {
-                HStack(spacing: 5) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 10)).foregroundStyle(.tertiary)
-                    TextField("Search chats", text: $query).textFieldStyle(.plain).font(.system(size: 11.5))
-                    if !query.isEmpty {
-                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 10)) }
-                            .buttonStyle(.plain).foregroundStyle(.tertiary)
-                    }
+            if searching {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 13)).frame(width: 16).foregroundStyle(.secondary)
+                    TextField("Search chats", text: $query).textFieldStyle(.plain).font(.system(size: 13))
+                        .focused($searchFocused)
+                        .onExitCommand { stopSearching() }
+                    Button(action: stopSearching) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 14, height: 14) }
+                        .buttonStyle(SoftButtonStyle(radius: 5, horizontal: 2, vertical: 2)).help("Close search")
                 }
-                .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.05)))
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.06)))
+                .padding(.horizontal, 6)
                 .simultaneousGesture(TapGesture().onEnded { model.makeKey() })
+            } else {
+                Button {
+                    searching = true
+                    model.makeKey()
+                    DispatchQueue.main.async { searchFocused = true }
+                } label: { SidebarLabel(title: "Search", symbol: "magnifyingglass") }
+                .buttonStyle(SoftButtonStyle(radius: 8, horizontal: 10, vertical: 7))
+                .padding(.horizontal, 6)
             }
 
             ScrollView {
@@ -86,7 +172,7 @@ private struct CodexSidebar: View {
                         Text("No chats match “\(query)”").font(.system(size: 11)).foregroundStyle(.tertiary).padding(10)
                     }
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 6).padding(.vertical, 10)
             }
             .scrollIndicators(.never)
             if let error = store.lastError, !store.isConnected {
@@ -104,31 +190,26 @@ private struct CodexSidebar: View {
             }
             AccountFooter(store: store)
         }
-        .padding(.top, 8)
-        .onReceive(NotificationCenter.default.publisher(for: .aiislandNewChat)) { _ in
-            if let folder = store.newChatFolder { Task { await store.newChat(in: folder) } } else { chooseFolder() }
-        }
+        .padding(.top, 10)
     }
 
-    private func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.prompt = "Start Codex here"
-        panel.message = "Choose the project folder Codex should work in"
-        // The island never activates the app, so a plain open panel would appear behind other windows.
-        // Bring the app forward for this explicit choice and keep the panel above the island.
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
-        model.isDialogOpen = true
-        NSApp.activate()
-        panel.begin { response in
-            MainActor.assumeIsolated {
-                model.isDialogOpen = false
-                model.makeKey()
-                if response == .OK, let url = panel.url { Task { await store.newChat(in: url) } }
-            }
+    private func stopSearching() {
+        query = ""
+        searching = false
+    }
+}
+
+private struct SidebarLabel: View {
+    let title: String
+    let symbol: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol).font(.system(size: 13)).frame(width: 16)
+            Text(title).font(.system(size: 13.5))
+            Spacer(minLength: 0)
         }
-        panel.makeKeyAndOrderFront(nil)
+        .foregroundStyle(.primary)
     }
 }
 
@@ -188,25 +269,24 @@ private struct ProjectSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 5) {
-                Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(collapsed ? 0 : 90)).frame(width: 10)
-                Image(systemName: project.isScratch ? "tray" : "folder").font(.system(size: 10)).foregroundStyle(.secondary)
-                Text(project.label).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
-                Text("\(project.threads.count)").font(.system(size: 10)).foregroundStyle(.tertiary)
+                Text(project.label).font(.system(size: 11.5)).lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                    .rotationEffect(.degrees(collapsed ? -90 : 0))
                 Spacer(minLength: 0)
-                if hovering, !project.isScratch, !project.path.isEmpty {
+                if !project.isScratch, !project.path.isEmpty {
                     Button { Task { await store.newChat(in: URL(fileURLWithPath: project.path)) } } label: {
-                        Image(systemName: "plus").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                            .frame(width: 18, height: 18).contentShape(Rectangle())
+                        Image(systemName: "plus").font(.system(size: 10, weight: .semibold)).frame(width: 18, height: 16)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(SoftButtonStyle(radius: 5, horizontal: 0, vertical: 0))
+                    .opacity(hovering ? 1 : 0)
                     .help("New chat in \(project.baseLabel)")
                 }
             }
-            .padding(.horizontal, 6).padding(.vertical, 5)
+            .foregroundStyle(hovering ? .primary : .secondary)
+            .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 5)
             .contentShape(Rectangle())
-            .onTapGesture { toggle() }
-            .onHover { hovering = $0 }
+            .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { toggle() } }
+            .onPointerHover(clickable: true) { hovering = $0 }
             .help(project.isScratch ? "Temporary folders" : project.path)
 
             if !collapsed {
@@ -215,14 +295,14 @@ private struct ProjectSection: View {
                     if renaming == thread.id {
                         TextField("Chat name", text: $newName)
                             .textFieldStyle(.plain).font(.system(size: 12))
-                            .padding(.horizontal, 8).padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 7).stroke(Color.white.opacity(0.3)))
-                            .padding(.leading, 14)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.3)))
                             .onSubmit { commitRename(thread) }
                             .onExitCommand { renaming = nil }
                     } else {
-                        ThreadRow(thread: thread, selected: thread.id == store.selectedID, running: store.isRunning(thread.id))
-                            .padding(.leading, 14)
+                        ThreadRow(thread: thread, selected: thread.id == store.selectedID, running: store.isRunning(thread.id),
+                                  unseen: store.unseenFinished?.id == thread.id,
+                                  waiting: store.approvals.contains { $0.threadID == thread.id })
                             .onTapGesture { Task { await store.open(thread.id) } }
                             .contextMenu {
                                 Button("Rename…") { startRename(thread) }
@@ -237,8 +317,8 @@ private struct ProjectSection: View {
                 }
                 if project.threads.count > pageSize, !forceExpanded {
                     Button(showAll ? "Show less" : "Show \(project.threads.count - pageSize) more") { showAll.toggle() }
-                        .buttonStyle(.plain).font(.system(size: 10.5)).foregroundStyle(.secondary)
-                        .padding(.leading, 30).padding(.vertical, 3)
+                        .buttonStyle(SoftButtonStyle(radius: 6, vertical: 3)).font(.system(size: 11))
+                        .padding(.leading, 3)
                 }
             }
         }
@@ -267,19 +347,27 @@ private struct ThreadRow: View {
     let thread: CodexThread
     let selected: Bool
     let running: Bool
+    let unseen: Bool
+    let waiting: Bool
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(thread.title).font(.system(size: 12)).lineLimit(1)
-            Spacer(minLength: 0)
-            if running { ProgressView().controlSize(.mini) }
-            else { Text(Self.ago(thread.updatedAt)).font(.system(size: 10)).foregroundStyle(.tertiary).monospacedDigit() }
+            // Long names fade out at the edge instead of ending in "…".
+            Text(thread.title).font(.system(size: 13)).lineLimit(1).fixedSize()
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .mask(LinearGradient(stops: [.init(color: .black, location: 0.88), .init(color: .clear, location: 1)],
+                                     startPoint: .leading, endPoint: .trailing))
+            if waiting { Image(systemName: "hand.raised.fill").font(.system(size: 10)).foregroundStyle(.orange) }
+            else if running { ProgressView().controlSize(.mini) }
+            else if unseen { Circle().fill(CodexTheme.accent).frame(width: 6, height: 6) }
+            else if hovering { Text(Self.ago(thread.updatedAt)).font(.system(size: 10.5)).foregroundStyle(.tertiary).monospacedDigit() }
         }
-        .padding(.horizontal, 8).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(selected ? 0.12 : (hovering ? 0.05 : 0))))
+        .padding(.horizontal, 10)
+        .frame(height: 31)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(selected ? 0.1 : (hovering ? 0.05 : 0))))
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
+        .onPointerHover(clickable: true) { hovering = $0 }
         .help(thread.title)
     }
 
@@ -299,250 +387,30 @@ private struct ThreadRow: View {
 
 // MARK: - Conversation
 
-private struct CodexConversation: View {
+struct CodexConversation: View {
     @Bindable var store: CodexStore
     let model: IslandViewModel
-    @State private var images: [URL] = []
-    @State private var textHeight: CGFloat = 22
-    @State private var focused = false
-    @State private var focusToken = 0
-
-    private var draftKey: String { store.selectedID ?? "" }
+    @State private var sendToken = 0
 
     var body: some View {
         VStack(spacing: 0) {
-            if let thread = store.selected {
-                HStack(spacing: 6) {
-                    Image(systemName: "folder").font(.system(size: 10)).foregroundStyle(.secondary)
-                    Text(thread.cwd.isEmpty ? "No folder" : (thread.cwd as NSString).abbreviatingWithTildeInPath)
-                        .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    if let usage = store.tokenUsage[thread.id] { TokenBadge(usage: usage) }
-                }
-                .padding(.horizontal, 16).padding(.vertical, 6)
+            let id = store.selectedID ?? ""
+            CodexTranscript(store: store, sendToken: sendToken)
+                .id(id) // a fresh scroll state per chat, starting at the end
+            let waiting = store.approvals.filter { $0.threadID == id }
+            if let first = waiting.first {
+                ApprovalCard(approval: first, more: waiting.count - 1, model: model) { store.answer(first, $0, values: $1) }
+                    .id(first.id)
+            } else if let plan = store.plans[id], !plan.isEmpty, store.isRunning(id) {
+                PlanCard(steps: plan)
             }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        if store.selected == nil {
-                            EmptyCodexHint(folder: store.newChatFolder, connected: store.isConnected)
-                        }
-                        ForEach(store.entries[draftKey] ?? []) { entry in
-                            EntryView(entry: entry).id(entry.id)
-                        }
-                        ForEach(store.approvals.filter { $0.threadID == draftKey }) { approval in
-                            ApprovalCard(approval: approval) { decision in store.answer(approval, decision: decision) }
-                        }
-                        if store.isRunning(draftKey) {
-                            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Working…").foregroundStyle(.secondary) }
-                                .font(.system(size: 12))
-                        }
-                        Color.clear.frame(height: 1).id("bottom")
-                    }
-                    .padding(.horizontal, 18).padding(.vertical, 10)
-                    .textSelection(.enabled)
-                }
-                .onChange(of: store.entries[draftKey]?.last) { proxy.scrollTo("bottom", anchor: .bottom) }
-                .onChange(of: store.selectedID) { proxy.scrollTo("bottom", anchor: .bottom) }
-            }
-            composer
-        }
-    }
-
-    private var composer: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if !images.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(images, id: \.self) { url in
-                            ZStack(alignment: .topTrailing) {
-                                Image(nsImage: NSImage(contentsOf: url) ?? NSImage()).resizable().scaledToFill()
-                                    .frame(width: 48, height: 48).clipShape(RoundedRectangle(cornerRadius: 7))
-                                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.white.opacity(0.12)))
-                                Button { images.removeAll { $0 == url } } label: {
-                                    Image(systemName: "xmark.circle.fill").font(.system(size: 13))
-                                        .symbolRenderingMode(.palette).foregroundStyle(.white, Color.black.opacity(0.7))
-                                }
-                                .buttonStyle(.plain).offset(x: 5, y: -5).help("Remove")
-                            }
-                            .help(url.lastPathComponent)
-                        }
-                    }
-                    .padding(.top, 5).padding(.trailing, 5)
-                }
-            }
-            HStack(alignment: .bottom, spacing: 8) {
-                Button(action: chooseImages) {
-                    Image(systemName: "paperclip").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                        .frame(width: 24, height: 24).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).help("Attach images (or paste / drop them)")
-                ComposerField(text: Binding(get: { store.drafts[draftKey] ?? "" }, set: { store.drafts[draftKey] = $0 }),
-                              height: $textHeight,
-                              isFocused: $focused,
-                              placeholder: store.isRunning(draftKey) ? "Add to the running task…" : "Ask Codex…  (⇧↩ new line)",
-                              focusToken: focusToken,
-                              onSubmit: send,
-                              onAttachImages: { images.append(contentsOf: $0) },
-                              onType: { model.lastKeystroke = Date(); model.composerFocused = true },
-                              onArrowUpWhenEmpty: recallLast,
-                              onEscape: {
-                                  guard store.isRunning(draftKey) else { return false }
-                                  Task { await store.stop() }
-                                  return true
-                              })
-                    .frame(height: textHeight)
-                    .padding(.bottom, 1)
-                if store.isRunning(draftKey) {
-                    Button { Task { await store.stop() } } label: {
-                        Image(systemName: "stop.fill").font(.system(size: 10, weight: .bold)).frame(width: 26, height: 26)
-                            .background(Circle().fill(Color.white.opacity(0.85))).foregroundStyle(.black)
-                    }
-                    .buttonStyle(.plain).help("Stop (Esc)")
-                }
-                Button(action: send) {
-                    Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold)).frame(width: 26, height: 26)
-                        .background(Circle().fill(Color.white.opacity(canSend ? 1 : 0.25))).foregroundStyle(.black)
-                }
-                .buttonStyle(.plain).disabled(!canSend).help("Send (↩)")
-            }
-            ComposerOptions(store: store)
-        }
-        .padding(.horizontal, 8).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(focused ? 0.09 : 0.065)))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(focused ? 0.22 : 0.06), lineWidth: 1))
-        .animation(.easeOut(duration: 0.12), value: focused)
-        .animation(.easeOut(duration: 0.1), value: textHeight)
-        .contentShape(Rectangle())
-        .onTapGesture { focusToken += 1 } // clicking the padding also puts the cursor in the field
-        .padding(.horizontal, 14).padding(.bottom, 12).padding(.top, 4)
-        .onChange(of: store.selectedID, initial: true) { focusToken += 1; images = [] }
-    }
-
-    private var canSend: Bool {
-        (!(store.drafts[draftKey] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty)
-    }
-
-    private func send() {
-        let text = store.drafts[draftKey] ?? ""
-        let attached = images
-        guard canSend else { return }
-        store.drafts[draftKey] = ""
-        images = []
-        Task { await store.send(text, images: attached) }
-    }
-
-    /// ↑ in the empty field brings back the last message (to fix a typo and resend).
-    private func recallLast() {
-        guard let last = store.entries[draftKey]?.last(where: { $0.kind == .user && !$0.text.isEmpty }) else { return }
-        store.drafts[draftKey] = last.text
-    }
-
-    private func chooseImages() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = [.image]
-        panel.prompt = "Attach"
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
-        model.isDialogOpen = true
-        NSApp.activate()
-        panel.begin { response in
-            MainActor.assumeIsolated {
-                model.isDialogOpen = false
-                model.makeKey()
-                if response == .OK { images.append(contentsOf: panel.urls) }
-                focusToken += 1
-            }
-        }
-        panel.makeKeyAndOrderFront(nil)
-    }
-}
-
-private struct EmptyCodexHint: View {
-    let folder: URL?
-    let connected: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Codex on this Mac").font(.system(size: 14, weight: .semibold))
-            Text(folder.map { "New chats start in \($0.lastPathComponent). Pick another folder with New chat." }
-                 ?? "Choose a project folder with New chat — Codex works directly in it (Rojo picks up the changes).")
-                .font(.system(size: 12)).foregroundStyle(.secondary)
-            if !connected { Text("Starting Codex…").font(.caption).foregroundStyle(.tertiary) }
-        }
-        .padding(.top, 20)
-    }
-}
-
-private struct EntryView: View {
-    let entry: CodexEntry
-    @State private var expanded = false
-
-    var body: some View {
-        switch entry.kind {
-        case .user:
-            HStack {
-                Spacer(minLength: 60)
-                VStack(alignment: .trailing, spacing: 4) {
-                    if entry.imageCount > 0 {
-                        Label("\(entry.imageCount) image\(entry.imageCount == 1 ? "" : "s")", systemImage: "photo")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    if !entry.text.isEmpty {
-                        Text(entry.text).padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.1)))
-                    }
-                }
-            }
-        case .agent, .plan:
-            MiniMarkdown(text: entry.text)
-        case .error:
-            Label(entry.text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red.opacity(0.9)).font(.system(size: 12))
-        case .fileChange where !entry.files.isEmpty:
-            FileChangeCard(entry: entry)
-        case .command, .fileChange, .tool:
-            VStack(alignment: .leading, spacing: 0) {
-                Button { withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() } } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: icon).font(.system(size: 10)).frame(width: 14)
-                        Text(entry.title).font(.system(size: 12, design: entry.kind == .command ? .monospaced : .default))
-                            .lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        if !entry.finished { ProgressView().controlSize(.mini) }
-                        else if entry.failed { Image(systemName: "xmark.circle.fill").foregroundStyle(.red) }
-                        else { Image(systemName: "checkmark").font(.system(size: 10)).foregroundStyle(.green.opacity(0.8)) }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                if expanded, !entry.detail.isEmpty {
-                    ScrollView(.horizontal) {
-                        Text(entry.detail.count > 8000 ? String(entry.detail.prefix(8000)) + "\n…" : entry.detail)
-                            .font(.system(size: 11, design: .monospaced))
-                            .padding(10)
-                    }
-                    .frame(maxHeight: 260)
-                }
-            }
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
-        }
-    }
-
-    private var icon: String {
-        switch entry.kind {
-        case .command: "terminal"
-        case .fileChange: "doc.text"
-        default: "wrench.and.screwdriver"
+            CodexComposer(store: store, model: model) { sendToken += 1 }
         }
     }
 }
 
 /// "Edited 2 files" with per-file +/- counts; click a file to see its diff, double-click to open it.
-private struct FileChangeCard: View {
+struct FileChangeCard: View {
     let entry: CodexEntry
     @State private var expanded: Set<String> = []
 
@@ -582,13 +450,12 @@ private struct FileChangeCard: View {
                             Button { NSWorkspace.shared.open(URL(fileURLWithPath: file.path)) } label: {
                                 Image(systemName: "arrow.up.forward.square").font(.system(size: 11))
                             }
-                            .buttonStyle(.plain).foregroundStyle(.secondary).help("Open \(file.name)")
+                            .buttonStyle(SoftButtonStyle(radius: 5, horizontal: 4, vertical: 2)).help("Open \(file.name)")
                         }
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 10).padding(.vertical, 6)
+                .buttonStyle(FileRowStyle())
                 if expanded.contains(file.id) { DiffView(diff: file.diff, kind: file.kind) }
             }
         }
@@ -598,6 +465,20 @@ private struct FileChangeCard: View {
 
     static func folder(of path: String) -> String {
         ((path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath
+    }
+}
+
+private struct FileRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Row(label: configuration.label) }
+
+    private struct Row: View {
+        let label: ButtonStyleConfiguration.Label
+        @State private var hovering = false
+        var body: some View {
+            label.padding(.horizontal, 10).padding(.vertical, 6)
+                .background(Color.white.opacity(hovering ? 0.05 : 0))
+                .onPointerHover(clickable: true) { hovering = $0 }
+        }
     }
 }
 
@@ -650,209 +531,84 @@ private struct DiffView: View {
     }
 }
 
-/// Model, reasoning effort and permissions for the next message — like the Codex app's composer.
-private struct ComposerOptions: View {
-    @Bindable var store: CodexStore
-
-    var body: some View {
-        HStack(spacing: 4) {
-            if !store.models.isEmpty {
-                Menu {
-                    ForEach(store.models) { m in
-                        Button { store.modelID = m.id; if let e = store.effort, !m.efforts.contains(e) { store.effort = nil } } label: {
-                            if m.id == store.currentModel?.id { Label(m.name, systemImage: "checkmark") } else { Text(m.name) }
-                        }
-                    }
-                } label: { chip(store.currentModel?.name ?? "Model", symbol: "cpu") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .help("Model")
-
-                if let model = store.currentModel, !model.efforts.isEmpty {
-                    Menu {
-                        ForEach(model.efforts, id: \.self) { e in
-                            Button { store.effort = e } label: {
-                                if e == currentEffort { Label(e.capitalized, systemImage: "checkmark") } else { Text(e.capitalized) }
-                            }
-                        }
-                    } label: { chip(currentEffort?.capitalized ?? "Reasoning", symbol: "brain") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .help("Reasoning effort")
-                }
-            }
-            Menu {
-                ForEach(CodexPermissions.allCases) { p in
-                    Button { store.permissions = p } label: {
-                        Label("\(p.label) — \(p.detail)", systemImage: p == store.permissions ? "checkmark" : p.symbol)
-                    }
-                }
-            } label: { chip(store.permissions.label, symbol: store.permissions.symbol, warn: store.permissions == .full) }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .help(store.permissions.detail)
-            Spacer()
-        }
-        .padding(.leading, 28)
-    }
-
-    private var currentEffort: String? { store.effort ?? store.currentModel?.defaultEffort }
-
-    private func chip(_ title: String, symbol: String, warn: Bool = false) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 9.5))
-            Text(title).font(.system(size: 11))
-            Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold)).opacity(0.6)
-        }
-        .foregroundStyle(warn ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-        .padding(.horizontal, 7).padding(.vertical, 3)
-        .contentShape(Rectangle())
-    }
-}
-
-private struct ApprovalCard: View {
-    let approval: CodexApproval
-    let decide: (String) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(approval.title, systemImage: "hand.raised.fill").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.orange)
-            Text(approval.detail).font(.system(size: 11.5, design: .monospaced)).padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.35)))
-            HStack {
-                Spacer()
-                Button("Decline") { decide("decline") }
-                Button("Allow for this chat") { decide("acceptForSession") }
-                Button("Allow") { decide("accept") }.buttonStyle(.borderedProminent).tint(.orange)
-            }
-            .controlSize(.small)
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.08)))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.orange.opacity(0.35)))
-    }
-}
-
 struct CodeBlock: View {
     let text: String
+    var language = ""
     @State private var hovering = false
-    @State private var copied = false
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            Text(text).font(.system(size: 12, design: .monospaced)).padding(10).padding(.trailing, 24)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.11)))
-        .overlay(alignment: .topTrailing) {
-            if hovering || copied {
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
-                    copied = true
-                    Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
-                } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 10.5))
-                        .foregroundStyle(copied ? .green : .secondary)
-                        .frame(width: 22, height: 22)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(Color(white: 0.18)))
-                }
-                .buttonStyle(.plain).padding(5).help("Copy")
+        VStack(alignment: .leading, spacing: 0) {
+            if !language.isEmpty {
+                Text(language).font(.system(size: 10.5)).foregroundStyle(.tertiary).padding(.horizontal, 11).padding(.top, 8)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(CodeHighlighter.highlight(text, language: language))
+                    .font(.system(size: 12, design: .monospaced)).lineSpacing(2)
+                    .padding(11).padding(.trailing, 24)
             }
         }
-        .onHover { hovering = $0 }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 9).fill(Color(white: 0.075)))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.09)))
+        .overlay(alignment: .topTrailing) {
+            CopyButton(text: text)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color(white: 0.16)))
+                .padding(5).opacity(hovering ? 1 : 0)
+        }
+        .onPointerHover { hovering = $0 }
     }
 }
 
 // MARK: - Account, limits, tokens
 
-/// Bottom of the sidebar: which ChatGPT account Codex uses, and how much of the plan's limits is left.
+/// Bottom of the sidebar: the ChatGPT account Codex uses; click for limits and sign-out.
 private struct AccountFooter: View {
     @Bindable var store: CodexStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Divider().overlay(Color.white.opacity(0.06))
-            if let account = store.account {
-                Menu {
-                    if let email = account.email { Text(email) }
-                    Button("Refresh limits") { Task { await store.refreshAccount() } }
-                    Divider()
-                    Button("Sign out of Codex", role: .destructive) { Task { await store.signOut() } }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "person.crop.circle.fill").font(.system(size: 18)).foregroundStyle(.secondary)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(account.email ?? "ChatGPT account").font(.system(size: 11.5)).lineLimit(1).truncationMode(.middle)
-                            Text("ChatGPT \(account.plan)").font(.system(size: 10)).foregroundStyle(.tertiary)
+        VStack(spacing: 0) {
+            Color.white.opacity(0.1).frame(height: 1)
+            Group {
+                if let account = store.account {
+                    Menu {
+                        if let email = account.email { Text(email) }
+                        ForEach(store.limits) { limit in
+                            Text("\(limit.label) limit: \(limit.leftPercent)% left"
+                                 + (limit.resetsAt.map { " · resets \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""))
                         }
-                        Spacer(minLength: 0)
+                        Button("Refresh limits") { Task { await store.refreshAccount() } }
+                        Divider()
+                        Button("Sign out of Codex", role: .destructive) { Task { await store.signOut() } }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(String(name(account).prefix(1)).uppercased()).font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 21, height: 21)
+                                .background(Circle().fill(Color(red: 0.27, green: 0.6, blue: 0.5)))
+                            Text(name(account)).font(.system(size: 13)).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
+                            Text("· \(account.plan)").font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize()
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                        }
                     }
-                    .contentShape(Rectangle())
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                ForEach(store.limits) { LimitBar(limit: $0) }
-            } else if store.signingIn {
-                Label("Finish signing in in your browser…", systemImage: "safari").font(.system(size: 11)).foregroundStyle(.secondary)
-            } else if store.isConnected {
-                Button { Task { await store.signIn() } } label: {
-                    Label("Sign in with ChatGPT", systemImage: "person.crop.circle.badge.plus")
-                        .font(.system(size: 12, weight: .medium)).frame(maxWidth: .infinity)
-                }
-                .controlSize(.small)
-            }
-        }
-        .padding(.horizontal, 10).padding(.bottom, 10)
-    }
-}
-
-private struct LimitBar: View {
-    let limit: CodexLimit
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack {
-                Text(limit.label).font(.system(size: 10.5, weight: .medium))
-                Spacer()
-                Text("\(limit.leftPercent)% left").font(.system(size: 10.5)).foregroundStyle(.secondary).monospacedDigit()
-            }
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.08))
-                    Capsule().fill(color).frame(width: geo.size.width * CGFloat(min(limit.usedPercent, 100) / 100))
+                    .menuStyle(.button)
+                    .buttonStyle(SoftButtonStyle(radius: 8, horizontal: 8, vertical: 6))
+                    .menuIndicator(.hidden)
+                } else if store.signingIn {
+                    Label("Finish signing in in your browser…", systemImage: "safari").font(.system(size: 11)).foregroundStyle(.secondary)
+                        .padding(8)
+                } else if store.isConnected {
+                    Button { Task { await store.signIn() } } label: {
+                        SidebarLabel(title: "Sign in with ChatGPT", symbol: "person.crop.circle.badge.plus")
+                    }
+                    .buttonStyle(SoftButtonStyle(radius: 8, horizontal: 8, vertical: 7))
                 }
             }
-            .frame(height: 4)
-        }
-        .help(limit.resetsAt.map { "Resets \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "")
-    }
-
-    private var color: Color {
-        switch limit.usedPercent {
-        case ..<70: .green.opacity(0.8)
-        case ..<90: .orange
-        default: .red
+            .padding(.horizontal, 6).padding(.vertical, 5)
         }
     }
-}
 
-/// "12.3k tokens · 18% context" for the open chat.
-private struct TokenBadge: View {
-    let usage: CodexTokenUsage
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: "number").font(.system(size: 9))
-            Text(Self.short(usage.totalTokens) + " tokens")
-            if let window = usage.contextWindow, window > 0 {
-                Text("· \(min(100, usage.lastTokens * 100 / window))% context")
-            }
-        }
-        .font(.system(size: 10.5)).foregroundStyle(.secondary).monospacedDigit()
-        .help("Tokens used by this chat so far; context = how full the model's working memory is after the last reply.")
-    }
-
-    static func short(_ n: Int) -> String {
-        n >= 1_000_000 ? String(format: "%.1fM", Double(n) / 1_000_000)
-            : n >= 1000 ? String(format: "%.1fk", Double(n) / 1000) : "\(n)"
+    private func name(_ account: CodexAccount) -> String {
+        account.email?.split(separator: "@").first.map(String.init) ?? "ChatGPT"
     }
 }
