@@ -412,26 +412,43 @@ struct CodexConversation: View {
     }
 }
 
-/// "Edited 2 files" with per-file +/- counts; click a file to see its diff, double-click to open it.
+/// "Edited 2 files +10 −3 ›": click for the files, click a file for its diff.
 struct FileChangeCard: View {
     let entry: CodexEntry
+    @State private var open = false
+    @State private var hovering = false
     @State private var expanded: Set<String> = []
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: "doc.text").font(.system(size: 10)).frame(width: 14)
-                Text(entry.files.count == 1 ? "Edited 1 file" : "Edited \(entry.files.count) files").font(.system(size: 12))
-                Spacer()
-                let total = entry.files.reduce((0, 0)) { ($0.0 + $1.counts.added, $0.1 + $1.counts.removed) }
-                DiffCounts(added: total.0, removed: total.1)
-                if !entry.finished { ProgressView().controlSize(.mini) }
-                else if entry.failed { Image(systemName: "xmark.circle.fill").foregroundStyle(.red) }
+        VStack(alignment: .leading, spacing: 5) {
+            Button { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Text(title).lineLimit(1).truncationMode(.middle)
+                    let total = entry.files.reduce((0, 0)) { ($0.0 + $1.added, $0.1 + $1.removed) }
+                    DiffCounts(added: total.0, removed: total.1)
+                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+                        .rotationEffect(.degrees(open ? 90 : 0)).opacity(hovering || open ? 0.9 : 0.4)
+                    if !entry.finished { ProgressView().controlSize(.mini) }
+                    else if entry.failed { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.red.opacity(0.85)) }
+                }
+                .font(.system(size: 12.5)).foregroundStyle(hovering ? .primary : .secondary)
+                .contentShape(Rectangle())
             }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 10).padding(.vertical, 7)
+            .buttonStyle(.plain)
+            .onPointerHover(clickable: true) { hovering = $0 }
+            if open { files }
+        }
+    }
+
+    private var title: String {
+        guard let only = entry.files.first, entry.files.count == 1 else { return "Edited \(entry.files.count) files" }
+        return (only.kind == .add ? "Created " : only.kind == .delete ? "Deleted " : "Edited ") + only.name
+    }
+
+    private var files: some View {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(entry.files) { file in
-                Divider().overlay(Color.white.opacity(0.05))
+                if file.id != entry.files.first?.id { Divider().overlay(Color.white.opacity(0.05)) }
                 Button {
                     withAnimation(.easeOut(duration: 0.15)) {
                         if expanded.contains(file.id) { expanded.remove(file.id) } else { expanded.insert(file.id) }
@@ -448,7 +465,7 @@ struct FileChangeCard: View {
                         Text(Self.folder(of: file.path)).font(.system(size: 10.5)).foregroundStyle(.tertiary)
                             .lineLimit(1).truncationMode(.head)
                         Spacer()
-                        DiffCounts(added: file.counts.added, removed: file.counts.removed)
+                        DiffCounts(added: file.added, removed: file.removed)
                         if file.kind != .delete {
                             Button { NSWorkspace.shared.open(URL(fileURLWithPath: file.path)) } label: {
                                 Image(systemName: "arrow.up.forward.square").font(.system(size: 11))
@@ -542,21 +559,30 @@ struct CodeBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !language.isEmpty {
-                Text(language).font(.system(size: 10.5)).foregroundStyle(.tertiary).padding(.horizontal, 11).padding(.top, 8)
+                HStack {
+                    Text(language).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Spacer()
+                    CopyButton(text: text).opacity(hovering ? 1 : 0.5)
+                }
+                .padding(.leading, 12).padding(.trailing, 5).padding(.vertical, 3)
+                .background(Color.white.opacity(0.04))
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(CodeHighlighter.highlight(text, language: language))
-                    .font(.system(size: 12, design: .monospaced)).lineSpacing(2)
-                    .padding(11).padding(.trailing, 24)
+                    .font(.system(size: 12.5, design: .monospaced)).lineSpacing(3)
+                    .padding(.horizontal, 12).padding(.vertical, 10).padding(.trailing, language.isEmpty ? 24 : 0)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 9).fill(Color(white: 0.075)))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.09)))
+        .background(Color(white: 0.075))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.1)))
         .overlay(alignment: .topTrailing) {
-            CopyButton(text: text)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color(white: 0.16)))
-                .padding(5).opacity(hovering ? 1 : 0)
+            if language.isEmpty {
+                CopyButton(text: text)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color(white: 0.16)))
+                    .padding(5).opacity(hovering ? 1 : 0)
+            }
         }
         .onPointerHover { hovering = $0 }
     }

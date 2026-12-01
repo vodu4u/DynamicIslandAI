@@ -88,7 +88,8 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
         web.alphaValue = 0
         web.underPageBackgroundColor = .black
         web.allowsBackForwardNavigationGestures = false
-        web.load(URLRequest(url: url))
+        web.load(URLRequest(url: LastChat.page(for: tab) ?? url))
+        if tab.id == WebTab.claude.id { web.rememberLastChat() }
         views[url] = web
         return web
     }
@@ -208,9 +209,39 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 }
 
+/// The Claude chat that was open last, so a restarted app comes back to it.
+enum LastChat {
+    private static let key = "claudeLastChat"
+
+    /// Only real chats are remembered ("/code/<id>", "/chat/<id>"), never sign-in or start pages.
+    static func isChat(_ url: URL) -> Bool {
+        let parts = url.path.split(separator: "/")
+        return url.scheme == "https" && url.host == "claude.ai" && parts.count == 2 && parts[1].count >= 8
+            && ((parts[0] == "code" && parts[1].hasPrefix("session_")) || (parts[0] == "chat" && UUID(uuidString: String(parts[1])) != nil))
+    }
+
+    static func save(_ url: URL) {
+        guard isChat(url) else { return }
+        UserDefaults.standard.set("https://claude.ai" + url.path, forKey: key)
+    }
+
+    static func page(for tab: WebTab) -> URL? {
+        guard tab.id == WebTab.claude.id, let url = UserDefaults.standard.string(forKey: key).flatMap(URL.init(string:)) else { return nil }
+        return isChat(url) ? url : nil
+    }
+}
+
 /// Reports typing/focus to the island so it doesn't auto-close while you're writing in the page.
 final class RemoteWebView: WKWebView {
     weak var model: IslandViewModel?
+    private var urlObservation: NSKeyValueObservation?
+
+    /// claude.ai switches chats without loading a page, so the address itself is watched.
+    func rememberLastChat() {
+        urlObservation = observe(\.url) { web, _ in
+            MainActor.assumeIsolated { if let url = web.url { LastChat.save(url) } }
+        }
+    }
 
     override func keyDown(with event: NSEvent) {
         model?.lastKeystroke = Date()

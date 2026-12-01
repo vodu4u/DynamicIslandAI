@@ -6,6 +6,9 @@ enum CodexTheme {
     static let background = Color(white: 0.1)
     static let field = Color(white: 0.19)
     static let fieldBorder = Color(white: 0.27)
+    /// Widest comfortable line of text; wider islands centre the conversation.
+    static let column: CGFloat = 760
+    static let text = Color(white: 0.93)
     static let accent = Color(red: 0.36, green: 0.55, blue: 0.94)
 }
 
@@ -44,7 +47,9 @@ struct CodexComposer: View {
                 }
             ComposerOptions(store: store, threadID: key)
         }
-        .padding(.horizontal, 14).padding(.bottom, 7).padding(.top, 4)
+        .frame(maxWidth: CodexTheme.column + 20)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 14).padding(.bottom, 7).padding(.top, 2)
         .onChange(of: store.selectedID, initial: true) { if active { focusToken += 1 }; images = []; matches = [] }
         .onChange(of: active) { if active { focusToken += 1 } }
         .task(id: mention) { await findFiles() }

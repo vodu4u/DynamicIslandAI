@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Markdown as Codex writes it: headings, lists, quotes, tables, rules and fenced code, with inline
 /// bold/italic/code/links. Links to files on this Mac open in their default app.
@@ -9,24 +10,16 @@ struct MiniMarkdown: View {
     var fill = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 11) {
             ForEach(Array(MarkdownBlock.parse(text).enumerated()), id: \.offset) { _, block in
                 MarkdownBlockView(block: block).equatable() // while streaming, only the last block changes
             }
         }
         .frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
-        .environment(\.openURL, OpenURLAction { url in
-            if url.isFileURL || url.scheme == nil {
-                let path = url.isFileURL ? url.path : url.absoluteString.removingPercentEncoding ?? url.absoluteString
-                let clean = path.components(separatedBy: "#").first ?? path // "file.lua#L12"
-                if FileManager.default.fileExists(atPath: clean) {
-                    NSWorkspace.shared.open(URL(fileURLWithPath: clean))
-                    return .handled
-                }
-            }
-            return .systemAction
-        })
+        .environment(\.openURL, OpenURLAction { LinkOpener.open($0, folder: folder) })
     }
+
+    @Environment(\.codexFolder) private var folder
 
     private static let cache: NSCache<NSString, Parsed> = {
         let c = NSCache<NSString, Parsed>()
@@ -34,20 +27,114 @@ struct MiniMarkdown: View {
         return c
     }()
 
-    private final class Parsed {
+    final class Parsed {
         let value: AttributedString
-        init(_ value: AttributedString) { self.value = value }
+        let hasLinks: Bool
+        init(_ value: AttributedString, hasLinks: Bool) { self.value = value; self.hasLinks = hasLinks }
     }
 
-    static func inline(_ text: String) -> Text {
-        if let hit = cache.object(forKey: text as NSString) { return Text(hit.value) }
-        var parsed = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+    static func parsed(_ text: String) -> Parsed {
+        if let hit = cache.object(forKey: text as NSString) { return hit }
+        var out = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
-        for run in parsed.runs where run.inlinePresentationIntent?.contains(.code) == true {
-            parsed[run.range].backgroundColor = Color.white.opacity(0.09)
+        var links = false
+        for run in out.runs {
+            if run.inlinePresentationIntent?.contains(.code) == true {
+                out[run.range].backgroundColor = Color.white.opacity(0.1)
+                out[run.range].font = .system(size: 12.5, design: .monospaced)
+            }
+            if run.link != nil {
+                links = true
+                out[run.range].underlineStyle = .single
+                out[run.range].foregroundColor = Color(red: 0.45, green: 0.67, blue: 1)
+            }
         }
-        cache.setObject(Parsed(parsed), forKey: text as NSString)
-        return Text(parsed)
+        let parsed = Parsed(out, hasLinks: links)
+        cache.setObject(parsed, forKey: text as NSString)
+        return parsed
+    }
+}
+
+extension EnvironmentValues {
+    /// The open chat's project folder: links to files may be relative to it.
+    var codexFolder: String {
+        get { self[CodexFolderKey.self] }
+        set { self[CodexFolderKey.self] = newValue }
+    }
+}
+
+private nonisolated struct CodexFolderKey: EnvironmentKey {
+    static let defaultValue = ""
+}
+
+/// Opens a link from a reply: web pages in the browser, files on this Mac in their app.
+enum LinkOpener {
+    static func open(_ url: URL, folder: String) -> OpenURLAction.Result {
+        if ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") { return .systemAction }
+        guard let file = file(for: url, folder: folder) else { NSSound.beep(); return .handled }
+        // A link only shows files; it never launches a program or script.
+        let type = (try? file.resourceValues(forKeys: [.contentTypeKey]))?.contentType
+        let runs = type.map { $0.conforms(to: .application) || $0.conforms(to: .executable) || $0.conforms(to: .shellScript) || $0.conforms(to: .script) } ?? false
+            || ["command", "tool", "terminal", "workflow", "scpt", "pkg", "dmg"].contains(file.pathExtension.lowercased())
+            || (!file.hasDirectoryPath && FileManager.default.isExecutableFile(atPath: file.path))
+        if runs { NSWorkspace.shared.activateFileViewerSelecting([file]) } else { NSWorkspace.shared.open(file) }
+        return .handled
+    }
+
+    /// "/a/b.lua", "file:///a/b.lua", "docs/x.md#part", "b.lua:12" → the existing file.
+    static func file(for url: URL, folder: String) -> URL? {
+        guard url.isFileURL || url.scheme == nil || !url.absoluteString.contains("://") else { return nil }
+        var path = url.isFileURL ? url.path : url.absoluteString.removingPercentEncoding ?? url.absoluteString
+        path = path.components(separatedBy: "#").first ?? path
+        let plain = path.replacingOccurrences(of: #":\d+(:\d+)?(-\d+)?$"#, with: "", options: .regularExpression)
+        for p in [path, plain] where !p.isEmpty {
+            let full = p.hasPrefix("/") ? p : p.hasPrefix("~") ? (p as NSString).expandingTildeInPath
+                : folder.isEmpty ? "" : (folder as NSString).appendingPathComponent(p)
+            if !full.isEmpty, FileManager.default.fileExists(atPath: full) { return URL(fileURLWithPath: full).standardizedFileURL }
+        }
+        return nil
+    }
+}
+
+/// Marks the parts of a Text that are links, so their place on screen can be found.
+private struct LinkAttribute: TextAttribute {}
+
+/// One run of inline Markdown. Links are underlined and get the pointing hand.
+struct InlineText: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        let parsed = MiniMarkdown.parsed(text)
+        if parsed.hasLinks {
+            parsed.value.runs.reduce(Text(verbatim: "")) { out, run in
+                let part = Text(AttributedString(parsed.value[run.range]))
+                return Text("\(out)\(run.link == nil ? part : part.customAttribute(LinkAttribute()))")
+            }
+            .overlayPreferenceValue(Text.LayoutKey.self) { layouts in
+                GeometryReader { geo in
+                    ForEach(Array(Self.linkRects(layouts, geo).enumerated()), id: \.offset) { _, rect in
+                        Color.clear.frame(width: rect.width, height: rect.height)
+                            .onPointerHover(clickable: true) { _ in }
+                            .offset(x: rect.minX, y: rect.minY)
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+        } else {
+            Text(parsed.value)
+        }
+    }
+
+    private static func linkRects(_ layouts: Text.LayoutKey.Value, _ geo: GeometryProxy) -> [CGRect] {
+        layouts.flatMap { item -> [CGRect] in
+            let origin = geo[item.origin]
+            return item.layout.flatMap { line in
+                line.compactMap { run in
+                    run[LinkAttribute.self] == nil ? nil : run.typographicBounds.rect.offsetBy(dx: origin.x, dy: origin.y)
+                }
+            }
+        }
     }
 }
 
@@ -59,29 +146,29 @@ private struct MarkdownBlockView: View, Equatable {
     var body: some View {
         switch block {
         case .heading(let level, let text):
-            MiniMarkdown.inline(text)
-                .font(.system(size: level == 1 ? 17 : level == 2 ? 15 : 13.5, weight: .semibold))
-                .padding(.top, level <= 2 ? 6 : 3)
+            InlineText(text)
+                .font(.system(size: level == 1 ? 18 : level == 2 ? 16 : 14, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.top, level <= 2 ? 8 : 5).padding(.bottom, -2)
         case .paragraph(let text):
-            MiniMarkdown.inline(text).font(.system(size: 13.5)).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            InlineText(text).font(.system(size: 14)).lineSpacing(4).foregroundStyle(CodexTheme.text).fixedSize(horizontal: false, vertical: true)
         case .list(let items):
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(item.marker).foregroundStyle(.secondary).monospacedDigit()
-                            .frame(minWidth: 12, alignment: .trailing)
-                        MiniMarkdown.inline(item.text).font(.system(size: 13.5)).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(item.marker).font(.system(size: 13.5)).foregroundStyle(.secondary).monospacedDigit()
+                            .frame(minWidth: 16, alignment: .trailing)
+                        InlineText(item.text).font(.system(size: 14)).lineSpacing(4).foregroundStyle(CodexTheme.text).fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.leading, CGFloat(item.indent) * 14)
+                    .padding(.leading, CGFloat(item.indent) * 18)
                 }
             }
         case .quote(let text):
-            HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 1).fill(Color.white.opacity(0.25)).frame(width: 3)
-                MiniMarkdown.inline(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
+            InlineText(text).font(.system(size: 14)).lineSpacing(4).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 13).padding(.vertical, 2)
+                .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 1.5).fill(Color.white.opacity(0.22)).frame(width: 3) }
         case .rule:
-            Divider().overlay(Color.white.opacity(0.12)).padding(.vertical, 2)
+            Color.white.opacity(0.1).frame(height: 1).padding(.vertical, 6)
         case .code(let text, let language):
             CodeBlock(text: text, language: language)
         case .table(let rows):
@@ -185,16 +272,19 @@ private struct MarkdownTable: View {
                 ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
                     GridRow {
                         ForEach(0..<columns, id: \.self) { c in
-                            MiniMarkdown.inline(c < row.count ? row[c] : "")
-                                .font(.system(size: 12, weight: r == 0 ? .semibold : .regular))
-                                .padding(.horizontal, 10).padding(.vertical, 5)
+                            InlineText(c < row.count ? row[c] : "")
+                                .font(.system(size: 13, weight: r == 0 ? .semibold : .regular))
+                                .foregroundStyle(r == 0 ? Color.white : CodexTheme.text)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.leading, 12).padding(.trailing, 20).padding(.vertical, 7)
+                                .background(Color.white.opacity(r == 0 ? 0.06 : 0))
+                                .overlay(alignment: .top) { if r > 0 { Color.white.opacity(0.08).frame(height: 1) } }
                         }
                     }
-                    .background(r == 0 ? Color.white.opacity(0.07) : (r % 2 == 0 ? Color.white.opacity(0.025) : .clear))
                 }
             }
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.white.opacity(0.11)))
         }
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.1)))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 }

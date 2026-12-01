@@ -25,6 +25,10 @@ enum Diagnostics {
                 print("newer:", Updater.isNewer("1.10.0", than: "1.9.9"), Updater.isNewer("2.0", than: "1.9"), Updater.isNewer("1.2.1", than: "1.2"),
                       "not newer:", Updater.isNewer("1.2.0", than: "1.2.0"), Updater.isNewer("1.2", than: "1.2.0"), Updater.isNewer("1.1.9", than: "1.2.0"),
                       Updater.isNewer("2.0-beta", than: "1.0"))
+                for u in ["https://claude.ai/code/session_01AbCdEfGh", "https://claude.ai/code/session_01AbCdEfGh?x=1", "https://claude.ai/code", "https://claude.ai/login",
+                          "https://claude.ai/code/settings", "https://evil.ai/code/session_01AbCdEfGh", "https://claude.ai/chat/5D3C9E0A-1111-2222-3333-444455556666"] {
+                    print("chat page:", u, LastChat.isChat(URL(string: u)!))
+                }
                 print("latest on GitHub:", await Updater.latest() ?? "failed")
                 exit(0)
             }
@@ -152,6 +156,8 @@ enum Diagnostics {
         let a = await stream("s1")
         print(String(format: "streaming: worst pause %.0f ms, %d over 34 ms, at most %d pt behind, ends at the end: ", a.worst, a.late, a.farthest), abs(toEnd()) < 4)
 
+        NotificationCenter.default.post(name: .aiislandScrolledUp, object: NSNumber(true)) // as if by the wheel
+        try? await Task.sleep(for: .milliseconds(50))
         scroll.contentView.scroll(to: NSPoint(x: 0, y: scroll.documentVisibleRect.minY - 600))
         scroll.reflectScrolledClipView(scroll.contentView)
         try? await Task.sleep(for: .milliseconds(300))
@@ -256,7 +262,7 @@ enum Diagnostics {
         store.simulate("item/completed", ["threadId": id, "item": ["id": "u", "type": "userMessage", "content": [["type": "text", "text": "Make the **door** open:\n1. Find `Hinge`\n2. Tween it, half a second, easing out so that it feels heavy and nice\n3. Test\n- and a bullet"]]]])
         store.simulate("turn/started", ["threadId": id, "turn": ["id": "t"]])
         store.simulate("item/completed", ["threadId": id, "item": ["id": "a", "type": "agentMessage", "text": """
-        I'll tween the hinge:
+        I'll tween the hinge. See [the door script](src/Door.luau:12) and [docs](https://create.roblox.com/docs) first, then this quite long [link that wraps onto the next line](https://example.com).
         ```luau
         -- open the door
         local TweenService = game:GetService("TweenService")
@@ -266,6 +272,9 @@ enum Diagnostics {
         end
         ```
         """]])
+        store.simulate("item/completed", ["threadId": id, "item": ["id": "f", "type": "fileChange", "status": "completed", "changes": [
+            ["path": "/tmp/Door.luau", "kind": ["type": "update"], "diff": "@@ -1 +1,2 @@\n-a\n+b\n+c"], ["path": "/tmp/New.luau", "kind": ["type": "add"], "diff": "x"]]]])
+        store.simulate("item/completed", ["threadId": id, "item": ["id": "m", "type": "mcpToolCall", "server": "Roblox_Studio", "tool": "screen_capture", "status": "completed"]])
         store.simulate("item/reasoning/summaryTextDelta", ["threadId": id, "delta": "**Checking the hinge script**"])
         store.simulate("turn/plan/updated", ["threadId": id, "plan": [["step": "Read the door script", "status": "completed"],
             ["step": "Tween the hinge", "status": "inProgress"], ["step": "Test in Play", "status": "pending"]]])
@@ -283,6 +292,20 @@ enum Diagnostics {
         }
         store.drafts[id] = "Also **please**:\n1. Add a `sound`\n2. Keep it *quiet*, this one is a long item that has to wrap onto a second line to show the indent\n- done"
         await save("plan.png")
+        func sensors(_ v: NSView) -> [HoverSensorView] { ((v as? HoverSensorView).map { [$0] } ?? []) + v.subviews.flatMap(sensors) }
+        var links: [String] = []
+        for sensor in sensors(host) where sensor.clickable {
+            let r: NSRect = sensor.convert(sensor.bounds, to: host)
+            if r.height < 22, r.minX > 20, r.minY < 140 { links.append("x \(Int(r.minX))–\(Int(r.maxX)) y \(Int(r.minY))–\(Int(r.maxY))") }
+        }
+        print("link areas near the top:", links)
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("aiisland-link-test")
+        try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        try? Data().write(to: tmp.appendingPathComponent("a b.md")); try? Data().write(to: tmp.appendingPathComponent("src.md"))
+        for link in ["a%20b.md", "a%20b.md#part", "src.md:12", "./a%20b.md", tmp.path + "/a%20b.md", "missing.md", "javascript:alert(1)"] {
+            print("link", link.replacingOccurrences(of: tmp.path, with: "…"), "→", URL(string: link).flatMap { LinkOpener.file(for: $0, folder: tmp.path) }?.lastPathComponent ?? "nothing")
+        }
+        try? FileManager.default.removeItem(at: tmp)
         store.simulateRequest(7, "mcpServer/elicitation/request", ["threadId": id, "serverName": "Roblox_Studio", "mode": "form",
             "message": "Allow Roblox_Studio to run tool “execute_luau”?", "_meta": ["persist": ["session"], "tool_params": ["code": "print(workspace.Door)"]],
             "requestedSchema": ["type": "object", "properties": [String: Any]()]])
@@ -290,6 +313,61 @@ enum Diagnostics {
         for a in store.approvals { store.answer(a, .decline) }
         store.simulate("turn/completed", ["threadId": id, "turn": ["id": "t", "status": "interrupted"]])
         await save("stopped.png")
+        // A long, varied chat at two widths, and an empty one.
+        store.simulateChat("rich")
+        func add(_ item: [String: Any]) { store.simulate("item/completed", ["threadId": "rich", "item": item]) }
+        add(["id": "u1", "type": "userMessage", "content": [["type": "text", "text": "Оформи лобби под парк: дорожка по краям, обводка, материалы получше"]]])
+        add(["id": "a1", "type": "agentMessage", "text": "Сделаю из двора парк: проложу замкнутую дорожку вдоль забора и добавлю газоны."])
+        add(["id": "c1", "type": "commandExecution", "command": "/bin/zsh -lc 'git status'", "status": "completed", "exitCode": 0])
+        add(["id": "c2", "type": "commandExecution", "command": "/bin/zsh -lc 'ls'", "status": "completed", "exitCode": 0])
+        add(["id": "f1", "type": "fileChange", "status": "completed", "changes": [["path": "/p/Park.luau", "kind": ["type": "update"], "diff": "@@ -1 +1,2 @@\n-a\n+b\n+c"]]])
+        add(["id": "m1", "type": "mcpToolCall", "server": "Roblox_Studio", "tool": "screen_capture", "status": "completed"])
+        add(["id": "c3", "type": "commandExecution", "command": "/bin/zsh -lc 'npm test'", "status": "failed", "exitCode": 1])
+        add(["id": "a2", "type": "agentMessage", "text": """
+        ## Готово
+        Вдоль забора теперь идёт **замкнутая дорожка из тёплой брусчатки**. Скрипт в `main` (`6314178`), [посмотреть парк](park.png).
+
+        ### Что изменилось
+        1. Светлый гранит обводит дорожку и клумбы
+        2. Для главной аллеи выбран сланец, вокруг глобуса круглое каменное мощение
+           - лавки у входа
+           - фонари через каждые 12 studs
+        3. Газон без повторов
+
+        > Открытие карты проверить не удалось: в плейсе нет `CityScreen`.
+
+        | Зона | Материал | Статус |
+        |---|---|---|
+        | Дорожка | Cobblestone | готово |
+        | Аллея | Slate | готово |
+        | Площадка | Granite | проверить |
+
+        ```luau
+        local park = workspace.Lobby.Park -- корень
+        for _, lamp in park.Lamps:GetChildren() do
+            lamp.Light.Brightness = 1.4
+        end
+        ```
+        """])
+        add(["id": "u2", "type": "userMessage", "content": [["type": "text", "text": "Отлично!\n1. Добавь фонтан\n2. И деревья погуще"]]])
+        add(["id": "a3", "type": "agentMessage", "text": "Добавлю фонтан в центр и уплотню деревья по краям."])
+        for (name, width, height) in [("rich.png", 640.0, 1080.0), ("wide.png", 1150.0, 900.0)] {
+            window.setContentSize(NSSize(width: width, height: height))
+            let view = NSHostingView(rootView: CodexConversation(store: store, model: IslandViewModel()).background(CodexTheme.background).environment(\.colorScheme, .dark))
+            window.contentView = view
+            try? await Task.sleep(for: .seconds(1.2))
+            if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]).appendingPathComponent(name))
+            }
+        }
+        store.simulateChat("empty")
+        window.setContentSize(NSSize(width: 640, height: 480))
+        try? await Task.sleep(for: .seconds(1))
+        if let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]).appendingPathComponent("empty.png"))
+        }
     }
 
     /// Runs inside the real app: switches Claude ↔ Codex and records whether the page reloads or redraws.
@@ -339,6 +417,17 @@ enum Diagnostics {
                     last = Date()
                 }
                 note(String(format: "switch to %@: main thread blocked %.0f ms", tab.id, worst * 1000))
+            }
+        }
+        settings.selectedTab = .codex
+        await wait(4)
+        func scrolls(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(scrolls) }
+        if let root = web.window?.contentView, let chat = scrolls(root).filter({ $0.frame.width > 300 }).max(by: { $0.frame.height < $1.frame.height }),
+           let doc = chat.documentView {
+            note("Codex history: content \(Int(doc.frame.height)) pt, \(Int(doc.frame.height - chat.documentVisibleRect.maxY)) pt from the end, overlay scroller \(chat.scrollerStyle == .overlay)")
+            if let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds) {
+                root.cacheDisplay(in: root.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path + ".png"))
             }
         }
         settings.selectedTab = original

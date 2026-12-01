@@ -93,6 +93,8 @@ struct ApprovalCard: View {
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(white: 0.15)))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.orange.opacity(0.4)))
+        .frame(maxWidth: CodexTheme.column + 20)
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, 14).padding(.top, 4)
     }
 
@@ -199,6 +201,8 @@ struct PlanCard: View {
         .padding(4)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(white: 0.13)))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.07)))
+        .frame(maxWidth: CodexTheme.column + 20)
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, 14).padding(.top, 4)
     }
 

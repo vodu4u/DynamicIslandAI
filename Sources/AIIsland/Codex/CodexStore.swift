@@ -158,7 +158,9 @@ struct CodexFileMatch: Hashable, Identifiable {
 @Observable
 final class CodexStore {
     private(set) var threads: [CodexThread] = []
-    var selectedID: String?
+    var selectedID: String? {
+        didSet { if let selectedID, selectedID != oldValue { UserDefaults.standard.set(selectedID, forKey: "codexLastChat") } }
+    }
     private(set) var entries: [String: [CodexEntry]] = [:]
     /// Thread → turn currently running.
     private(set) var activeTurns: [String: String] = [:]
@@ -319,7 +321,10 @@ final class CodexStore {
         else { return }
         let list = data.jsonObject["data"] as? [[String: Any]] ?? []
         threads = list.compactMap(Self.thread(from:))
-        if selectedID == nil { selectedID = threads.first?.id }
+        if selectedID == nil { // just started: the chat that was open last time
+            let last = UserDefaults.standard.string(forKey: "codexLastChat")
+            selectedID = threads.first { $0.id == last }?.id ?? threads.first?.id
+        }
         if let id = selectedID { await open(id) }
     }
 
