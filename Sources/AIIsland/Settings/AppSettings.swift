@@ -106,6 +106,9 @@ final class AppSettings {
     /// Roblox Studio MCP status in the island's top bar.
     var showRobloxStatus: Bool { didSet { d.set(showRobloxStatus, forKey: "showRobloxStatus"); changed() } }
 
+    /// Look for a newer release on GitHub once a day.
+    var checkForUpdates: Bool { didSet { d.set(checkForUpdates, forKey: "checkForUpdates"); changed() } }
+
     /// Keys of features that no longer exist; deleted once so nothing stale lingers.
     private static let obsoleteKeys = [
         "notificationSound", "showSystemNotifications", "sidebarWidth", "showSidebar", "fontSize",
@@ -121,7 +124,7 @@ final class AppSettings {
             "selectedWebApp": WebTab.claude.id,
             "panelWidth": 800.0, "panelHeight": 600.0, "animationSpeed": 1.0, "cornerRadius": 22.0,
             "liquidGlass": false, "compactIndicator": false, "openAnimation": "island", "closeAnimation": "island",
-            "notifyWhenDone": false, "showRobloxStatus": true,
+            "notifyWhenDone": false, "showRobloxStatus": true, "checkForUpdates": true,
         ])
         launchAtLogin = d.bool(forKey: "launchAtLogin")
         showMenuBarIcon = d.bool(forKey: "showMenuBarIcon")
@@ -141,6 +144,7 @@ final class AppSettings {
         liquidGlass = d.bool(forKey: "liquidGlass")
         compactIndicator = d.bool(forKey: "compactIndicator")
         notifyWhenDone = d.bool(forKey: "notifyWhenDone")
+        checkForUpdates = d.bool(forKey: "checkForUpdates")
         showRobloxStatus = d.bool(forKey: "showRobloxStatus")
         openAnimationRaw = d.string(forKey: "openAnimation") ?? "island"
         closeAnimationRaw = d.string(forKey: "closeAnimation") ?? "island"

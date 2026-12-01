@@ -29,6 +29,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/AIIsland"
 [[ -f Resources/AppIcon.icns ]] || swift scripts/make-icon.swift
+strip -x "$APP/Contents/MacOS/AIIsland" # local symbols: a third of the binary, unused at run time
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 cat > "$APP/Contents/Info.plist" <<PLIST

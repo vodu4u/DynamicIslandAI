@@ -12,16 +12,33 @@ struct ExpandedIslandView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Group {
-                if settings.selectedTab.isNative {
-                    CodexView(store: codex, model: model)
-                } else {
-                    RemoteChatView(tab: settings.selectedTab, model: model, visible: model.webVisible)
+            ZStack {
+                let selected = settings.selectedTab
+                ForEach(settings.visibleTabs.filter { $0 == selected || model.liveTabs.contains($0.id) }) { tab in
+                    let active = tab == selected
+                    Group {
+                        if tab.isNative {
+                            CodexView(store: codex, model: model, active: active)
+                        } else {
+                            RemoteChatView(tab: tab, model: model, active: active, visible: model.webVisible)
+                        }
+                    }
+                    // Inactive tabs wait off to the side rather than hidden: a page that's told it was hidden
+                    // and shown again refetches and redraws itself.
+                    .offset(x: active ? 0 : 20_000)
+                    .allowsHitTesting(active)
+                    .accessibilityHidden(!active)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: settings.liquidGlass ? max(settings.cornerRadius - 8, 8) : 0))
                 .padding(.horizontal, settings.liquidGlass ? 6 : 0)
                 .padding(.bottom, settings.liquidGlass ? 8 : 0)
+        }
+        .onChange(of: settings.selectedTab.id, initial: true) { _, id in model.liveTabs.insert(id) }
+        .onAppear {
+            // The main page is ready before it's first opened.
+            if settings.visibleTabs.contains(where: { $0.id == WebTab.claude.id }) { model.liveTabs.insert(WebTab.claude.id) }
         }
         .onChange(of: addingTab) { _, open in
             model.isDialogOpen = open // don't auto-close (cursor leaving, outside click) while adding a tab
@@ -59,6 +76,11 @@ struct ExpandedIslandView: View {
             }
             IconButton(symbol: model.isPinned ? "pin.fill" : "pin", help: model.isPinned ? "Unpin" : "Keep open") {
                 model.isPinned.toggle()
+            }
+            if let version = Updater.shared.available {
+                Button("Update") { Updater.shared.openPage() }
+                    .buttonStyle(SoftButtonStyle(base: 0.06)).font(.system(size: 10.5, weight: .medium))
+                    .help("AI Island \(version) is available")
             }
             IconButton(symbol: "gearshape", help: "Settings") { model.openSettings() }
         }

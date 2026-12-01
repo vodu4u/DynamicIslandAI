@@ -12,22 +12,20 @@ final class RobloxStatus {
     private(set) var mcpRunning = false
 
     func refresh() {
-        let running = Self.processNames().contains("StudioMCP")
+        let running = Self.isRunning("StudioMCP")
         if running != mcpRunning { mcpRunning = running }
     }
 
-    /// Short names of all running processes (no subprocess, no permissions needed).
-    nonisolated static func processNames() -> Set<String> {
+    /// Whether a process with this short name exists (no subprocess, no permissions needed).
+    private nonisolated static func isRunning(_ name: String) -> Bool {
         let count = proc_listallpids(nil, 0)
-        guard count > 0 else { return [] }
+        guard count > 0 else { return false }
         var pids = [pid_t](repeating: 0, count: Int(count) + 32)
         let n = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-        var names = Set<String>()
-        var buffer = [CChar](repeating: 0, count: 256)
-        for pid in pids.prefix(Int(max(n, 0))) where pid > 0 {
-            if proc_name(pid, &buffer, UInt32(buffer.count)) > 0 { names.insert(String(cString: buffer)) }
+        var buffer = [CChar](repeating: 0, count: 64)
+        return pids.prefix(Int(max(n, 0))).contains { pid in
+            pid > 0 && proc_name(pid, &buffer, UInt32(buffer.count)) > 0 && strcmp(buffer, name) == 0
         }
-        return names
     }
 }
 

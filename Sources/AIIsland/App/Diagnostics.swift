@@ -16,6 +16,20 @@ enum Diagnostics {
             Task { await island(); exit(0) }
             return true
         }
+        if CommandLine.arguments.contains("--diag-claude") {
+            Task { await claude(); exit(0) }
+            return true
+        }
+        if CommandLine.arguments.contains("--diag-update") {
+            Task {
+                print("newer:", Updater.isNewer("1.10.0", than: "1.9.9"), Updater.isNewer("2.0", than: "1.9"), Updater.isNewer("1.2.1", than: "1.2"),
+                      "not newer:", Updater.isNewer("1.2.0", than: "1.2.0"), Updater.isNewer("1.2", than: "1.2.0"), Updater.isNewer("1.1.9", than: "1.2.0"),
+                      Updater.isNewer("2.0-beta", than: "1.0"))
+                print("latest on GitHub:", await Updater.latest() ?? "failed")
+                exit(0)
+            }
+            return true
+        }
         if CommandLine.arguments.contains("--diag-chat") {
             Task { await chat(); requests(); lists(); await pictures(); exit(0) }
             return true
@@ -146,6 +160,31 @@ enum Diagnostics {
         print("scrolled up stays put:", abs(scroll.documentVisibleRect.minY - y) < 2, "(moved \(Int(scroll.documentVisibleRect.minY - y)) pt)")
     }
 
+    /// Claude's chat registry: run with CLAUDE_CONFIG_DIR set to an empty folder; writes a fake chat there.
+    private static func claude() async {
+        guard let dir = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"], dir.hasPrefix("/") else { return print("set CLAUDE_CONFIG_DIR") }
+        let folder = URL(fileURLWithPath: dir).appendingPathComponent("sessions")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("1.json")
+        func write(_ status: String, _ reason: String? = nil) async {
+            var o: [String: Any] = ["sessionId": "s", "pid": Int(getpid()), "kind": "interactive", "status": status, "name": "Test", "bridgeSessionId": "session_x"]
+            o["waitingFor"] = reason
+            try? JSONSerialization.data(withJSONObject: o).write(to: file)
+            try? await Task.sleep(for: .milliseconds(700))
+        }
+        let activity = DesktopActivity()
+        var events: [String] = []
+        activity.onWaiting = { events.append("waiting(\($0.reason ?? "-"))") }
+        activity.onCompleted = { title, _ in events.append("done(\(title ?? "-"))") }
+        await write("idle")
+        activity.start()
+        for (status, reason) in [("busy", nil), ("waiting", "permission prompt"), ("busy", nil), ("waiting", "input needed"), ("waiting", "input needed"), ("busy", nil), ("idle", nil)] as [(String, String?)] {
+            await write(status, reason)
+            print(status, "→", activity.indicator.kind)
+        }
+        print("events:", events)
+    }
+
     /// Requests from Codex → the card shown → the exact reply.
     private static func requests() {
         let store = CodexStore()
@@ -251,6 +290,59 @@ enum Diagnostics {
         for a in store.approvals { store.answer(a, .decline) }
         store.simulate("turn/completed", ["threadId": id, "turn": ["id": "t", "status": "interrupted"]])
         await save("stopped.png")
+    }
+
+    /// Runs inside the real app: switches Claude ↔ Codex and records whether the page reloads or redraws.
+    static func tabs(island: IslandController, settings: AppSettings, log path: String) async {
+        let original = settings.selectedTab
+        let start = Date()
+        var lines: [String] = []
+        func note(_ s: String) { lines.append(String(format: "%6.2f  ", Date().timeIntervalSince(start)) + s) }
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        settings.selectedTab = .claude
+        island.expand(focusComposer: false)
+        island.model.isPinned = true
+        let web = RemoteWebViewPool.shared.webView(for: .claude, model: island.model)
+        await wait(12)
+        _ = try? await web.evaluateJavaScript("""
+        window.__probe = { events: [], t: performance.now() };
+        document.addEventListener('visibilitychange', () => __probe.events.push('vis:' + document.visibilityState));
+        addEventListener('focus', () => __probe.events.push('focus'));
+        const f = window.fetch; window.fetch = (...a) => { __probe.events.push('fetch'); return f(...a); }; 0
+        """)
+        func sample(_ label: String) async {
+            let r = try? await web.evaluateJavaScript("""
+            (() => { const e = window.__probe ? __probe.events.splice(0) : ['PAGE RELOADED'];
+              const n = {}; e.forEach(x => n[x] = (n[x] || 0) + 1);
+              return JSON.stringify({ path: location.pathname.slice(0, 12), chars: document.body.innerText.length, nodes: document.querySelectorAll('*').length, vis: document.visibilityState, events: n }); })()
+            """)
+            note("\(label): inWindow \(web.window != nil) hidden \(web.isHiddenOrHasHiddenAncestor) \(r as? String ?? "no answer")")
+        }
+        await sample("start")
+        for away in CommandLine.arguments.contains("--quick") ? [] : [2.0, 20.0, 45.0] {
+            settings.selectedTab = .codex
+            await wait(away)
+            await sample("after \(Int(away)) s on Codex")
+            settings.selectedTab = .claude
+            for d in [0.03, 0.1, 0.3, 0.6, 2.0, 4.0] { await wait(d); await sample("  back") }
+        }
+        // How long switching blocks the main thread.
+        for _ in 0..<4 {
+            for tab in [WebTab.codex, .claude] {
+                let t = Date()
+                settings.selectedTab = tab
+                await wait(0.001)
+                var worst = Date().timeIntervalSince(t), last = Date()
+                while Date().timeIntervalSince(t) < 1 {
+                    await wait(0.004)
+                    worst = max(worst, Date().timeIntervalSince(last))
+                    last = Date()
+                }
+                note(String(format: "switch to %@: main thread blocked %.0f ms", tab.id, worst * 1000))
+            }
+        }
+        settings.selectedTab = original
+        try? lines.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
     }
 
     private static func activity() async {

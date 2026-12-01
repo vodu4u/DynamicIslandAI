@@ -36,8 +36,10 @@ and when it closes your keystrokes go straight back to where you were.
   formatting as you type, `@` to mention project files, image and file drops, highlighted code.
 - **Same chat as Claude Desktop** — chats with Remote Control on are the very same live chat: write in Claude
   Desktop, continue from the notch, see the answer back in Desktop.
-- **Status in the notch** — a spinner while Claude or Codex is working, a check mark when it's done; opening
-  the island jumps to the chat that finished. Optional macOS notifications.
+- **Status in the notch** — a spinner while Claude or Codex is working, an orange hand when one waits for your
+  decision, a check mark when it's done; opening the island jumps to that chat. Optional macOS notifications.
+- **Update check** — once a day AI Island asks GitHub for the latest release and offers its page (can be turned
+  off in Settings; nothing is downloaded or sent).
 - **Roblox Studio MCP status** — a small pill shows whether the Studio MCP bridge is running.
 - **Over full-screen apps** — no Space switch, no focus theft; focus returns to your app when it closes.
 - **Make it yours** — resize from the edges, pin it open, pick the open/close animation (Island, Elastic, Fade,

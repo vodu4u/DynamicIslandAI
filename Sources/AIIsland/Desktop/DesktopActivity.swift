@@ -23,19 +23,35 @@ enum IslandTarget: Equatable {
     case tab(String)
 }
 
+struct WaitingChat: Equatable, Identifiable {
+    var id: String
+    var title: String?
+    var bridgeSessionID: String?
+    /// "permission prompt" or "input needed", as Claude Code writes it.
+    var reason: String?
+}
+
 /// Live state of Claude Desktop chats, read (never written) from Claude Code's session registry
-/// (~/.claude/sessions/<pid>.json: status "busy"/"idle"). Event-driven: watches the folder, each
+/// (~/.claude/sessions/<pid>.json: status "busy"/"waiting"/"idle"…). Event-driven: watches the folder, each
 /// registry file and each owning process — no polling.
 @Observable
 final class DesktopActivity {
     private(set) var busyCount = 0
     private(set) var hasUnseenCompletion = false
+    /// Chats waiting for the user: a permission prompt or a question.
+    private(set) var waiting: [WaitingChat] = []
     /// The chat that finished last.
     private(set) var lastCompleted: (title: String?, bridgeSessionID: String?)?
     /// A chat finished (title, Remote Control session id).
     @ObservationIgnored var onCompleted: ((String?, String?) -> Void)?
 
+    /// A chat started waiting for the user.
+    @ObservationIgnored var onWaiting: ((WaitingChat) -> Void)?
+
     var indicator: IslandIndicator {
+        if let chat = waiting.first {
+            return IslandIndicator(kind: .attention, title: chat.title, target: .claude(bridgeSessionID: chat.bridgeSessionID))
+        }
         if busyCount > 0 { return IslandIndicator(kind: .running, activeCount: busyCount) }
         if hasUnseenCompletion {
             return IslandIndicator(kind: .completed, title: lastCompleted?.title,
@@ -85,6 +101,7 @@ final class DesktopActivity {
     private func refresh() {
         var latest: [String: String] = [:]
         var latestInfo: [String: (title: String?, bridge: String?)] = [:]
+        var nowWaiting: [WaitingChat] = []
         var files: [URL] = []
         var pids = Set<Int32>()
         for file in (try? FileManager.default.contentsOfDirectory(at: registry, includingPropertiesForKeys: nil)) ?? []
@@ -96,16 +113,26 @@ final class DesktopActivity {
                   kill(pid_t(pid), 0) == 0 else { continue }
             latest[sid] = obj["status"] as? String ?? "idle"
             latestInfo[sid] = ((obj["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }, obj["bridgeSessionId"] as? String)
+            if latest[sid] == "waiting" {
+                nowWaiting.append(WaitingChat(id: sid, title: latestInfo[sid]?.title, bridgeSessionID: latestInfo[sid]?.bridge,
+                                              reason: obj["waitingFor"] as? String))
+            }
             files.append(file)
             pids.insert(Int32(pid))
         }
-        // A chat that was busy and isn't any more (finished, or its process went away) = completed.
-        if let done = statuses.first(where: { sid, status in status == "busy" && latest[sid] != "busy" })?.key {
+        // A chat whose turn was running and isn't any more (finished, or its process went away) = completed.
+        // Waiting for the user is still mid-turn.
+        let midTurn: Set<String?> = ["busy", "waiting"]
+        if let done = statuses.first(where: { sid, status in midTurn.contains(status) && !midTurn.contains(latest[sid]) })?.key {
             let i = latestInfo[done] ?? info[done]
             lastCompleted = (i?.title, i?.bridge)
             hasUnseenCompletion = true
             onCompleted?(i?.title, i?.bridge)
         }
+        nowWaiting.sort { $0.id < $1.id }
+        let before = Set(waiting.map(\.id))
+        if nowWaiting != waiting { waiting = nowWaiting }
+        for chat in nowWaiting where !before.contains(chat.id) { onWaiting?(chat) }
         statuses = latest
         info.merge(latestInfo) { $1 }
         let busy = latest.values.filter { $0 == "busy" }.count

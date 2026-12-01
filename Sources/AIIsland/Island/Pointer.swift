@@ -17,6 +17,9 @@ final class Pointer {
         let types: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp, .scrollWheel]
         if let m = NSEvent.addLocalMonitorForEvents(matching: types, handler: { [weak self] event in
             self?.update()
+            if event.type == .scrollWheel, event.scrollingDeltaY > 0 {
+                NotificationCenter.default.post(name: .aiislandScrolledUp, object: nil)
+            }
             return event
         }) { monitors.append(m) }
         if let m = NSEvent.addGlobalMonitorForEvents(matching: types, handler: { [weak self] _ in
@@ -164,4 +167,9 @@ extension View {
     func softMenu(_ style: SoftButtonStyle = SoftButtonStyle()) -> some View {
         menuStyle(.button).buttonStyle(style).menuIndicator(.hidden).fixedSize()
     }
+}
+
+extension Notification.Name {
+    /// The user scrolled up with the wheel or trackpad (somewhere in the island).
+    static let aiislandScrolledUp = Notification.Name("aiislandScrolledUp")
 }

@@ -24,7 +24,7 @@ final class IslandController {
     private var phase = Phase.collapsed
     /// Bumped on every open/close; delayed steps of an older transition see a stale value and stop.
     private var generation = 0
-    /// The Codex request the island already opened on (don't jump to it every time).
+    /// The request the island already opened on (don't jump to it every time).
     private var lastRequestShown: String?
     private let resizeHandles: [ResizeHandleView] = [.left, .right, .bottom, .bottomLeft, .bottomRight].map { ResizeHandleView(edge: $0) }
     var onOpenSettings: (() -> Void)?
@@ -119,8 +119,9 @@ final class IslandController {
         model.isHovering = isMouseOverPanel
         if focusComposer { focus() }
         let shown = indicator
-        let newRequest = shown.kind == .attention && codex.approvals.first?.id != lastRequestShown
-        if shown.kind == .attention { lastRequestShown = codex.approvals.first?.id }
+        let request = codex.approvals.first?.id ?? activity.waiting.first?.id
+        let newRequest = shown.kind == .attention && request != lastRequestShown
+        lastRequestShown = request
         if shown.kind == .completed || newRequest, let target = shown.target { jump(to: target, mayReload: false) }
         activity.markSeen()
         web.markAllSeen()
@@ -209,7 +210,7 @@ final class IslandController {
         // at all if the island is reopened soon.
         webHideTask?.cancel()
         webHideTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(60))
+            try? await Task.sleep(for: .seconds(300))
             guard let self, !Task.isCancelled, self.phase == .collapsed else { return }
             self.model.webVisible = false
         }
@@ -435,6 +436,7 @@ final class IslandController {
             return IslandIndicator(kind: .attention, source: WebTab.codex.id, target: .codex(threadID: waiting.threadID))
         }
         let desktop = activity.indicator
+        if desktop.kind == .attention { return desktop }
         var busy = web.busyTabs
         // The Claude tab shows the same Desktop chats (Remote Control): don't count a running chat twice.
         if desktop.kind == .running { busy.remove(WebTab.claude.id) }

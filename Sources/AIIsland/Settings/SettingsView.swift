@@ -78,17 +78,35 @@ private struct GeneralSettings: View {
                 LabeledContent("Global shortcut") { HotKeyRecorder(spec: $settings.hotKey) }
                 Toggle("Show over full-screen apps", isOn: $settings.showInFullscreen)
                 Toggle("Show in screenshots & screen recordings", isOn: $settings.showInScreenshots)
-                Toggle("Notify me when a chat finishes", isOn: Binding(get: { settings.notifyWhenDone }, set: { on in
+                Toggle("Notify me when a chat finishes or needs me", isOn: Binding(get: { settings.notifyWhenDone }, set: { on in
                     settings.notifyWhenDone = on
                     if on { Task { if await !Notifier.shared.requestPermission() { settings.notifyWhenDone = false } } }
                 }))
-                .help("A macOS notification when Claude, Codex or a web tab finishes while the island is closed. Click it to open that chat.")
+                .help("A macOS notification when Claude, Codex or a web tab finishes, or Claude or Codex waits for your decision, while the island is closed. Click it to open that chat.")
                 Toggle("Show Roblox Studio MCP status", isOn: $settings.showRobloxStatus)
             }
             Section("System") {
                 Toggle("Launch at login", isOn: Binding(get: { settings.launchAtLogin }, set: { on in setLaunchAtLogin(on) }))
                 if let loginError { Text(loginError).font(.caption).foregroundStyle(.red) }
                 Toggle("Show menu bar icon", isOn: $settings.showMenuBarIcon)
+            }
+            Section("Updates") {
+                let updater = Updater.shared
+                LabeledContent("AI Island \(Updater.current)") {
+                    if let version = updater.available {
+                        Text("\(version) is available").foregroundStyle(.secondary)
+                        Button("Get it…") { updater.openPage() }
+                    } else {
+                        switch updater.state {
+                        case .checking: ProgressView().controlSize(.small)
+                        case .upToDate: Text("Up to date").foregroundStyle(.secondary)
+                        case .failed: Text("Couldn't reach GitHub").foregroundStyle(.secondary)
+                        case .idle: EmptyView()
+                        }
+                        Button("Check now") { Task { await updater.check() } }.disabled(updater.state == .checking)
+                    }
+                }
+                Toggle("Check once a day", isOn: $settings.checkForUpdates)
             }
             Section {
                 HStack {

@@ -38,19 +38,25 @@ nonisolated struct CodexFileChange: Hashable, Identifiable {
     var id: String { path }
     var name: String { (path as NSString).lastPathComponent }
 
-    /// Lines added / removed (an added file's diff is its content; a deleted one's, what was there).
-    var counts: (added: Int, removed: Int) {
-        let lines = diff.split(separator: "\n", omittingEmptySubsequences: false)
-        guard diff.contains("@@") else {
-            let n = diff.isEmpty ? 0 : lines.count
-            return kind == .delete ? (0, n) : (n, 0)
-        }
+    /// Lines added / removed.
+    let added: Int
+    let removed: Int
+    var counts: (added: Int, removed: Int) { (added, removed) }
+
+    /// Counted once; a huge diff (e.g. an encoded file) is kept only as far as it can be shown.
+    init(path: String, kind: Kind, diff: String) {
+        self.path = path
+        self.kind = kind
         var a = 0, r = 0
-        for l in lines {
-            if l.hasPrefix("+"), !l.hasPrefix("+++") { a += 1 }
-            if l.hasPrefix("-"), !l.hasPrefix("---") { r += 1 }
+        let unified = diff.contains("@@")
+        for l in diff.utf8.split(separator: 10, omittingEmptySubsequences: false) where !diff.isEmpty {
+            if !unified { if kind == .delete { r += 1 } else { a += 1 } }
+            else if l.starts(with: "+".utf8), !l.starts(with: "+++".utf8) { a += 1 }
+            else if l.starts(with: "-".utf8), !l.starts(with: "---".utf8) { r += 1 }
         }
-        return (a, r)
+        added = a
+        removed = r
+        self.diff = diff.utf8.count > 120_000 ? String(diff.prefix(120_000)) + "\n…" : diff
     }
 }
 
@@ -643,7 +649,7 @@ final class CodexStore {
             let status = item["status"] as? String ?? ""
             let exit = item["exitCode"] as? Int
             return CodexEntry(id: id, kind: .command, text: "", title: item["command"] as? String ?? "command",
-                              detail: item["aggregatedOutput"] as? String ?? "",
+                              detail: String((item["aggregatedOutput"] as? String ?? "").suffix(20_000)),
                               finished: status != "inProgress", failed: status == "failed" || (exit ?? 0) != 0)
         case "fileChange":
             let changes = item["changes"] as? [[String: Any]] ?? []

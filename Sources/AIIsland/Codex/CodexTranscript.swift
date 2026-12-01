@@ -40,6 +40,8 @@ struct CodexTranscript: View {
 
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var following = true
+    @State private var hovering = false
+    @State private var scrollable = false
     @State private var showCount = 60
     private let page = 60
 
@@ -54,8 +56,8 @@ struct CodexTranscript: View {
         let rows = CodexRow.rows(from: store.entries[key] ?? [])
         let running = store.isRunning(key)
         ScrollView {
-            // Not lazy: exact heights keep the scroll position steady. Long chats show the latest part.
-            VStack(alignment: .leading, spacing: 14) {
+            // Lazy: every row drawn at once exhausts the window server's surfaces and freezes tab switches.
+            LazyVStack(alignment: .leading, spacing: 14) {
                 if store.selected == nil {
                     EmptyCodexHint(folder: store.newChatFolder, connected: store.isConnected)
                 } else if rows.isEmpty, store.loading.contains(key) {
@@ -85,13 +87,18 @@ struct CodexTranscript: View {
         .onScrollGeometryChange(for: Metrics.self) { g in
             Metrics(offset: g.contentOffset.y, content: g.contentSize.height, container: g.containerSize.height)
         } action: { old, new in
-            if new.content == old.content, new.container == old.container {
-                // Only the offset moved. Up = the user is reading back; reaching the end = follow again.
-                if new.offset < old.offset - 0.5, !new.atBottom { setFollowing(false) }
-                else if new.atBottom { setFollowing(true) }
+            scrollable = new.content > new.container + 1
+            if new.offset < old.offset - 0.5, new.content >= old.content, new.container == old.container, !new.atBottom {
+                setFollowing(false) // moved up: the user is reading back
+            } else if new.content == old.content, new.container == old.container {
+                if new.atBottom { setFollowing(true) } // back at the end: follow again
             } else if following {
                 position.scrollTo(edge: .bottom)
             }
+        }
+        .onPointerHover { hovering = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: .aiislandScrolledUp)) { _ in
+            if hovering, scrollable { setFollowing(false) }
         }
         .overlay(alignment: .bottom) {
             if !following {
@@ -139,9 +146,7 @@ private struct WorkingRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "progress.indicator").font(.system(size: 12, weight: .semibold))
-                .symbolEffect(.variableColor.iterative.dimInactiveLayers, options: .repeating)
-                .foregroundStyle(CodexTheme.accent)
+            Spinner(size: 13, color: NSColor(CodexTheme.accent))
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let s = since.map { Int(context.date.timeIntervalSince($0)) } ?? 0
                 HStack(spacing: 6) {
@@ -319,7 +324,7 @@ extension CodexEntry {
     /// "Ran git status" — without the shell Codex wraps commands in.
     var stepTitle: String {
         guard kind == .command else { return title }
-        return (finished ? "Ran " : "Running ") + Self.unwrapped(title)
+        return (finished ? "Ran " : "Running ") + Self.unwrapped(String(title.prefix(400))) // one line on screen
     }
 
     static func unwrapped(_ command: String) -> String {
@@ -359,6 +364,6 @@ private struct StepRow: View {
     private var detail: String {
         let output = entry.detail.count > 8000 ? String(entry.detail.prefix(8000)) + "\n…" : entry.detail
         guard entry.kind == .command else { return output }
-        return "$ " + CodexEntry.unwrapped(entry.title) + (output.isEmpty ? "" : "\n" + output)
+        return "$ " + CodexEntry.unwrapped(String(entry.title.prefix(8000))) + (output.isEmpty ? "" : "\n" + output)
     }
 }

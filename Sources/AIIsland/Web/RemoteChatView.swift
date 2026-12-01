@@ -8,6 +8,8 @@ import WebKit
 struct RemoteChatView: NSViewRepresentable {
     let tab: WebTab
     let model: IslandViewModel
+    /// The tab on screen.
+    let active: Bool
     /// false while the island is collapsed: WebKit then treats the page like a background tab
     /// (throttled timers, no painting). Network — and so Remote Control updates — keeps flowing.
     var visible = true
@@ -22,7 +24,17 @@ struct RemoteChatView: NSViewRepresentable {
         let web = RemoteWebViewPool.shared.webView(for: tab, model: model)
         if web.superview !== container { attach(web, to: container) }
         if web.isHidden == visible { web.isHidden = !visible }
-        RemoteWebViewPool.shared.markUsed(tab.url)
+        guard active else { return }
+        RemoteWebViewPool.shared.markUsed(tab)
+        // Typing must not go on into the tab that was just left.
+        if let window = web.window, let typing = window.firstResponder as? NSView, typing !== web, !typing.isDescendant(of: web),
+           typing is ComposerTextView || Self.enclosingPage(of: typing) != nil {
+            window.makeFirstResponder(web)
+        }
+    }
+
+    private static func enclosingPage(of view: NSView) -> RemoteWebView? {
+        sequence(first: view, next: \.superview).lazy.compactMap { $0 as? RemoteWebView }.first
     }
 
     private func attach(_ web: NSView, to container: NSView) {
@@ -161,11 +173,12 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private var lastUsed: [URL: Date] = [:]
     private var purgeTask: Task<Void, Never>?
-    private let idleLimit: TimeInterval = 10 * 60
+    private let idleLimit: TimeInterval = 30 * 60
 
-    /// Called whenever a page is shown; pages of other services left unused for 10 minutes are
+    /// Called whenever a page is shown; pages of other services left unused for 30 minutes are
     /// released (they reload on the next click). The page on screen is never released.
-    func markUsed(_ url: URL) {
+    func markUsed(_ tab: WebTab) {
+        let url = tab.url
         lastUsed[url] = Date()
         purgeTask?.cancel()
         purgeTask = Task { [weak self, idleLimit] in
@@ -179,10 +192,13 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
         let now = Date()
         // Claude, the main tab, always stays loaded.
         for (url, web) in views where url != current && url != WebTab.claude.url && now.timeIntervalSince(lastUsed[url] ?? .distantPast) > idleLimit {
+            if let tab = tabsByURL[url] {
+                web.model?.liveTabs.remove(tab.id) // unmounts it
+                activity?.update(tab: tab.id, busy: false)
+            }
             web.removeFromSuperview()
             views[url] = nil
             lastUsed[url] = nil
-            if let tab = tabsByURL[url] { activity?.update(tab: tab.id, busy: false) }
         }
     }
 

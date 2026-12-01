@@ -93,18 +93,13 @@ struct CollapsedIndicatorView: View {
         case .none: EmptyView()
         case .running:
             HStack(spacing: 3) {
-                // Pure SwiftUI (an AppKit spinner ignores SwiftUI opacity/scale animations).
-                Image(systemName: "progress.indicator")
-                    .font(.system(size: compact ? 10 : 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .symbolEffect(.variableColor.iterative.dimInactiveLayers, options: .repeating)
+                Spinner(size: compact ? 11 : 13)
                 if indicator.activeCount > 1, !compact {
                     Text("\(indicator.activeCount)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
                 }
             }
         case .attention:
             Image(systemName: "hand.raised.fill").font(.system(size: compact ? 10 : 12)).foregroundStyle(.orange)
-                .symbolEffect(.pulse, options: .repeating)
         case .completed:
             Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(.green)
         }

@@ -26,8 +26,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.island?.previewAnimations() }
         }
 
+        Updater.shared.onChange = { [weak self] in self?.updateStatusItem() }
+        Updater.shared.start(settings: settings)
         updateStatusItem()
         settings.addListener { [weak self] in self?.updateStatusItem() }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-tabs"), i + 1 < CommandLine.arguments.count {
+            Task { await Diagnostics.tabs(island: island, settings: settings, log: CommandLine.arguments[i + 1]); exit(0) }
+        }
         if CommandLine.arguments.contains("--open") { // handy for testing (delayed so the animation is visible)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.openIsland() }
         }
@@ -45,6 +50,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         codex.onTurnFinished = { thread in
             if shouldNotify() { notifier.post(source: "Codex", title: thread.title, target: .codex(threadID: thread.id)) }
+        }
+        activity.onWaiting = { chat in
+            if shouldNotify() {
+                let what = chat.reason == "input needed" ? "a question for you" : "needs your permission"
+                notifier.post(source: "Claude", title: chat.title.map { "\($0): \(what)" }, target: .claude(bridgeSessionID: chat.bridgeSessionID), waiting: true)
+            }
         }
         codex.onNeedsUser = { approval, thread in
             if shouldNotify() {
@@ -88,6 +99,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSStatusBar.system.removeStatusItem(item)
             statusItem = nil
         }
+        if let update = statusItem?.menu?.item(withTag: 2) {
+            update.isHidden = Updater.shared.available == nil
+            update.title = "Update to \(Updater.shared.available ?? "")…"
+        }
         statusItem?.menu?.item(withTag: 1)?.title = "Open Island (\(settings.hotKey.displayString))"
     }
 
@@ -97,6 +112,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         open.tag = 1
         menu.addItem(open)
         menu.addItem(.separator())
+        let update = NSMenuItem(title: "", action: #selector(openUpdate), keyEquivalent: "")
+        update.tag = 2
+        update.isHidden = true
+        menu.addItem(update)
         menu.addItem(NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ","))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit AI Island", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
@@ -121,5 +140,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }()
 
     @objc private func openIsland() { island?.expand(focusComposer: true); island?.model.isPinned = true }
+    @objc private func openUpdate() { Updater.shared.openPage() }
     @objc private func openSettings() { settingsWindow.show() }
 }

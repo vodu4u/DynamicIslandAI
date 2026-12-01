@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 struct CodexView: View {
     @Bindable var store: CodexStore
     let model: IslandViewModel
+    /// The tab on screen (it stays alive in the background).
+    var active = true
 
     @AppStorage("codexSidebarHidden") private var sidebarHidden = false
 
@@ -20,13 +22,13 @@ struct CodexView: View {
             }
             VStack(spacing: 0) {
                 if sidebarHidden { compactHeader }
-                CodexConversation(store: store, model: model)
+                CodexConversation(store: store, model: model, active: active)
             }
         }
         .clipped()
         .background(CodexTheme.background) // opaque, like a web page — nothing behind shows through
         .onReceive(NotificationCenter.default.publisher(for: .aiislandNewChat)) { _ in
-            store.startNewChat(model: model)
+            if active { store.startNewChat(model: model) }
         }
         .task { await store.connect() }
     }
@@ -390,6 +392,7 @@ private struct ThreadRow: View {
 struct CodexConversation: View {
     @Bindable var store: CodexStore
     let model: IslandViewModel
+    var active = true
     @State private var sendToken = 0
 
     var body: some View {
@@ -404,7 +407,7 @@ struct CodexConversation: View {
             } else if let plan = store.plans[id], !plan.isEmpty, store.isRunning(id) {
                 PlanCard(steps: plan)
             }
-            CodexComposer(store: store, model: model) { sendToken += 1 }
+            CodexComposer(store: store, model: model, active: active) { sendToken += 1 }
         }
     }
 }

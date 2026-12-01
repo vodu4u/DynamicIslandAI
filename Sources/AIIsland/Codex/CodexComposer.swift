@@ -14,6 +14,7 @@ enum CodexTheme {
 struct CodexComposer: View {
     @Bindable var store: CodexStore
     let model: IslandViewModel
+    var active = true
     let onSent: () -> Void
 
     @State private var images: [URL] = []
@@ -44,7 +45,8 @@ struct CodexComposer: View {
             ComposerOptions(store: store, threadID: key)
         }
         .padding(.horizontal, 14).padding(.bottom, 7).padding(.top, 4)
-        .onChange(of: store.selectedID, initial: true) { focusToken += 1; images = []; matches = [] }
+        .onChange(of: store.selectedID, initial: true) { if active { focusToken += 1 }; images = []; matches = [] }
+        .onChange(of: active) { if active { focusToken += 1 } }
         .task(id: mention) { await findFiles() }
         .dropDestination(for: URL.self) { urls, _ in
             attach(urls.filter(\.isFileURL))
