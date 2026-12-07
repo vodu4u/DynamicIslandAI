@@ -35,24 +35,33 @@ func render(_ px: Int) -> Data {
     ctx.addPath(bodyPath)
     ctx.clip()
     let bg = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
-        NSColor(red: 0.17, green: 0.17, blue: 0.23, alpha: 1).cgColor,
-        NSColor(red: 0.10, green: 0.10, blue: 0.14, alpha: 1).cgColor,
+        NSColor(red: 0.11, green: 0.11, blue: 0.16, alpha: 1).cgColor,
+        NSColor(red: 0.07, green: 0.07, blue: 0.10, alpha: 1).cgColor,
     ] as CFArray, locations: [0, 1])!
     ctx.drawLinearGradient(bg, start: CGPoint(x: body.midX, y: body.maxY), end: CGPoint(x: body.midX, y: body.minY), options: [])
 
     // Glow below the island: warm (left) to cool (right), like several AIs at work.
     // The island, centred: the whole icon is about it.
-    let pillW = body.width * 0.78, pillH = body.width * 0.27
+    let pillW = body.width * 0.7, pillH = body.width * 0.27
     let pill = CGRect(x: body.midX - pillW / 2, y: body.midY - pillH / 2, width: pillW, height: pillH)
-    // Warm on the left, cool on the right, softly lighting the island from behind.
-    for (color, dx) in [(NSColor(red: 1.0, green: 0.42, blue: 0.32, alpha: 0.45), -0.27),
-                        (NSColor(red: 0.62, green: 0.45, blue: 1.0, alpha: 0.22), 0.0),
-                        (NSColor(red: 0.30, green: 0.62, blue: 1.0, alpha: 0.45), 0.27)] {
-        let c = CGPoint(x: pill.midX + body.width * dx, y: pill.midY)
-        let glow = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                              colors: [color.cgColor, color.withAlphaComponent(0).cgColor] as CFArray, locations: [0, 1])!
-        ctx.drawRadialGradient(glow, startCenter: c, startRadius: 0, endCenter: c, endRadius: body.width * 0.36, options: [])
+    // Warm light from the lower left, cool from the upper right, meeting in violet behind the island:
+    // big, soft, eased falloffs (several stops) so it reads as light, not as blobs.
+    func light(_ color: NSColor, at c: CGPoint, radius: CGFloat, strength: CGFloat) {
+        let stops: [CGFloat] = [0, 0.25, 0.5, 0.75, 1]
+        let colors = stops.map { t -> CGColor in
+            let a = strength * pow(1 - t, 2.2) // eased: bright core, long quiet tail
+            return color.withAlphaComponent(a).cgColor
+        }
+        let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: stops)!
+        ctx.saveGState()
+        ctx.setBlendMode(.screen) // light adds up, never muddies the colours
+        ctx.drawRadialGradient(g, startCenter: c, startRadius: 0, endCenter: c, endRadius: radius, options: [])
+        ctx.restoreGState()
     }
+    let bw = body.width
+    light(NSColor(red: 1.0, green: 0.38, blue: 0.5, alpha: 1), at: CGPoint(x: body.minX + bw * 0.08, y: body.minY + bw * 0.1), radius: bw * 0.95, strength: 0.75)
+    light(NSColor(red: 0.25, green: 0.58, blue: 1.0, alpha: 1), at: CGPoint(x: body.maxX - bw * 0.08, y: body.maxY - bw * 0.1), radius: bw * 0.95, strength: 0.75)
+    light(NSColor(red: 0.6, green: 0.4, blue: 1.0, alpha: 1), at: CGPoint(x: body.midX, y: body.midY), radius: bw * 0.55, strength: 0.3)
 
     // The island itself.
     ctx.setShadow(offset: CGSize(width: 0, height: -s * 0.01), blur: s * 0.025, color: NSColor.black.withAlphaComponent(0.6).cgColor)
@@ -68,7 +77,7 @@ func render(_ px: Int) -> Data {
     ctx.strokePath()
 
     // Activity dot inside the island (right side), like the live status indicator.
-    let d = pillH * 0.24
+    let d = pillH * 0.3
     let dot = CGRect(x: pill.maxX - pillH * 0.5 - d / 2, y: pill.midY - d / 2, width: d, height: d)
     let dotGrad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
         NSColor(red: 0.45, green: 0.95, blue: 0.65, alpha: 1).cgColor,
@@ -93,8 +102,8 @@ func render(_ px: Int) -> Data {
     ctx.addPath(spark)
     ctx.clip()
     let sparkGrad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
-        NSColor(red: 1.0, green: 0.55, blue: 0.45, alpha: 1).cgColor,
-        NSColor(red: 0.50, green: 0.66, blue: 1.0, alpha: 1).cgColor,
+        NSColor.white.cgColor,
+        NSColor(white: 0.86, alpha: 1).cgColor,
     ] as CFArray, locations: [0, 1])!
     ctx.drawLinearGradient(sparkGrad, start: CGPoint(x: c.x - r, y: c.y + r), end: CGPoint(x: c.x + r, y: c.y - r), options: [])
     ctx.restoreGState()
