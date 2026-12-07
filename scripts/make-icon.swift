@@ -42,16 +42,16 @@ func render(_ px: Int) -> Data {
 
     // Glow below the island: warm (left) to cool (right), like several AIs at work.
     // The island, centred: the whole icon is about it.
-    let pillW = body.width * 0.62, pillH = body.width * 0.21
+    let pillW = body.width * 0.78, pillH = body.width * 0.27
     let pill = CGRect(x: body.midX - pillW / 2, y: body.midY - pillH / 2, width: pillW, height: pillH)
     // Warm on the left, cool on the right, softly lighting the island from behind.
-    for (color, dx) in [(NSColor(red: 1.0, green: 0.42, blue: 0.32, alpha: 0.38), -0.2),
+    for (color, dx) in [(NSColor(red: 1.0, green: 0.42, blue: 0.32, alpha: 0.45), -0.27),
                         (NSColor(red: 0.62, green: 0.45, blue: 1.0, alpha: 0.22), 0.0),
-                        (NSColor(red: 0.30, green: 0.62, blue: 1.0, alpha: 0.38), 0.2)] {
+                        (NSColor(red: 0.30, green: 0.62, blue: 1.0, alpha: 0.45), 0.27)] {
         let c = CGPoint(x: pill.midX + body.width * dx, y: pill.midY)
         let glow = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
                               colors: [color.cgColor, color.withAlphaComponent(0).cgColor] as CFArray, locations: [0, 1])!
-        ctx.drawRadialGradient(glow, startCenter: c, startRadius: 0, endCenter: c, endRadius: body.width * 0.3, options: [])
+        ctx.drawRadialGradient(glow, startCenter: c, startRadius: 0, endCenter: c, endRadius: body.width * 0.36, options: [])
     }
 
     // The island itself.
