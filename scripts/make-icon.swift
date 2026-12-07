@@ -35,8 +35,8 @@ func render(_ px: Int) -> Data {
     ctx.addPath(bodyPath)
     ctx.clip()
     let bg = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
-        NSColor(red: 0.11, green: 0.11, blue: 0.16, alpha: 1).cgColor,
         NSColor(red: 0.07, green: 0.07, blue: 0.10, alpha: 1).cgColor,
+        NSColor(red: 0.04, green: 0.04, blue: 0.06, alpha: 1).cgColor,
     ] as CFArray, locations: [0, 1])!
     ctx.drawLinearGradient(bg, start: CGPoint(x: body.midX, y: body.maxY), end: CGPoint(x: body.midX, y: body.minY), options: [])
 
@@ -44,24 +44,20 @@ func render(_ px: Int) -> Data {
     // The island, centred: the whole icon is about it.
     let pillW = body.width * 0.7, pillH = body.width * 0.27
     let pill = CGRect(x: body.midX - pillW / 2, y: body.midY - pillH / 2, width: pillW, height: pillH)
-    // Warm light from the lower left, cool from the upper right, meeting in violet behind the island:
-    // big, soft, eased falloffs (several stops) so it reads as light, not as blobs.
-    func light(_ color: NSColor, at c: CGPoint, radius: CGFloat, strength: CGFloat) {
-        let stops: [CGFloat] = [0, 0.25, 0.5, 0.75, 1]
-        let colors = stops.map { t -> CGColor in
-            let a = strength * pow(1 - t, 2.2) // eased: bright core, long quiet tail
-            return color.withAlphaComponent(a).cgColor
-        }
+    // Red from the lower left, blue from the upper right: one smooth diagonal wash (no spots), dark in
+    // the middle where the island sits, added as light so the colours stay clean.
+    func wash(_ color: NSColor, from: CGPoint, to: CGPoint, strength: CGFloat) {
+        let stops: [CGFloat] = [0, 0.15, 0.3, 0.45, 0.6]
+        let colors = stops.map { t in color.withAlphaComponent(strength * pow(max(0, 1 - t / 0.6), 1.8)).cgColor }
         let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: stops)!
         ctx.saveGState()
-        ctx.setBlendMode(.screen) // light adds up, never muddies the colours
-        ctx.drawRadialGradient(g, startCenter: c, startRadius: 0, endCenter: c, endRadius: radius, options: [])
+        ctx.setBlendMode(.screen)
+        ctx.drawLinearGradient(g, start: from, end: to, options: [])
         ctx.restoreGState()
     }
-    let bw = body.width
-    light(NSColor(red: 1.0, green: 0.28, blue: 0.42, alpha: 1), at: CGPoint(x: body.minX + bw * 0.08, y: body.minY + bw * 0.1), radius: bw * 0.95, strength: 0.92)
-    light(NSColor(red: 0.18, green: 0.52, blue: 1.0, alpha: 1), at: CGPoint(x: body.maxX - bw * 0.08, y: body.maxY - bw * 0.1), radius: bw * 0.95, strength: 0.92)
-    light(NSColor(red: 0.6, green: 0.4, blue: 1.0, alpha: 1), at: CGPoint(x: body.midX, y: body.midY), radius: bw * 0.5, strength: 0.22)
+    let lowerLeft = CGPoint(x: body.minX, y: body.minY), upperRight = CGPoint(x: body.maxX, y: body.maxY)
+    wash(NSColor(red: 0.95, green: 0.22, blue: 0.38, alpha: 1), from: lowerLeft, to: upperRight, strength: 0.7)
+    wash(NSColor(red: 0.16, green: 0.46, blue: 1.0, alpha: 1), from: upperRight, to: lowerLeft, strength: 0.7)
 
     // The island itself.
     ctx.setShadow(offset: CGSize(width: 0, height: -s * 0.01), blur: s * 0.025, color: NSColor.black.withAlphaComponent(0.6).cgColor)
