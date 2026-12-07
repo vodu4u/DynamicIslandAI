@@ -40,11 +40,16 @@ and when it closes your keystrokes go straight back to where you were.
   decision, a check mark when it's done; opening the island jumps to that chat. Optional macOS notifications.
 - **Update check** — once a day AI Island asks GitHub for the latest release and offers its page (can be turned
   off in Settings; nothing is downloaded or sent).
-- **Roblox Studio MCP status** — a small pill shows whether the Studio MCP bridge is running.
+- **Notes beside the chat** — a notebook panel with checklists and pictures (click one to see it over the
+  whole island), saved as plain Markdown in Documents.
+- **Engine and MCP status** — a Roblox Studio or Unity icon appears while the engine is open; hover it for every
+  MCP server your AI apps use and who it's running for, plus Rojo.
+- **Your way to switch** — keyboard shortcuts, mouse buttons, two-finger swipes over the island; every one can
+  be changed or removed. Turn Claude or Codex off to use the island for your own tabs only.
 - **Over full-screen apps** — no Space switch, no focus theft; focus returns to your app when it closes.
 - **Make it yours** — resize from the edges, pin it open (mouse wheel button), pick the open/close animation (Island, Elastic, Fade,
   Slide, Zoom, Instant), Liquid Glass on macOS 26.
-- **Light** — about 30 MB and ~0% CPU while collapsed; idle pages are released.
+- **Light** — ~0% CPU while collapsed; tabs switch instantly and stay loaded.
 - **Private** — no telemetry, no servers of its own, no Accessibility or Full Disk Access.
 
 ## Install
