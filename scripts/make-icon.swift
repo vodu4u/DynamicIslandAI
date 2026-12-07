@@ -59,9 +59,9 @@ func render(_ px: Int) -> Data {
         ctx.restoreGState()
     }
     let bw = body.width
-    light(NSColor(red: 1.0, green: 0.38, blue: 0.5, alpha: 1), at: CGPoint(x: body.minX + bw * 0.08, y: body.minY + bw * 0.1), radius: bw * 0.95, strength: 0.75)
-    light(NSColor(red: 0.25, green: 0.58, blue: 1.0, alpha: 1), at: CGPoint(x: body.maxX - bw * 0.08, y: body.maxY - bw * 0.1), radius: bw * 0.95, strength: 0.75)
-    light(NSColor(red: 0.6, green: 0.4, blue: 1.0, alpha: 1), at: CGPoint(x: body.midX, y: body.midY), radius: bw * 0.55, strength: 0.3)
+    light(NSColor(red: 1.0, green: 0.28, blue: 0.42, alpha: 1), at: CGPoint(x: body.minX + bw * 0.08, y: body.minY + bw * 0.1), radius: bw * 0.95, strength: 0.92)
+    light(NSColor(red: 0.18, green: 0.52, blue: 1.0, alpha: 1), at: CGPoint(x: body.maxX - bw * 0.08, y: body.maxY - bw * 0.1), radius: bw * 0.95, strength: 0.92)
+    light(NSColor(red: 0.6, green: 0.4, blue: 1.0, alpha: 1), at: CGPoint(x: body.midX, y: body.midY), radius: bw * 0.5, strength: 0.22)
 
     // The island itself.
     ctx.setShadow(offset: CGSize(width: 0, height: -s * 0.01), blur: s * 0.025, color: NSColor.black.withAlphaComponent(0.6).cgColor)
