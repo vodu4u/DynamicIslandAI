@@ -8,34 +8,68 @@ struct ExpandedIslandView: View {
     let codex: CodexStore
     @Bindable var settings: AppSettings
     @State private var addingTab = false
+    @AppStorage("notesOpen") private var notesOpen = false
+    /// Shown width; the saved one only changes when a resize drag ends.
+    @State private var notesWidth = UserDefaults.standard.object(forKey: "notesWidthSaved") as? Double ?? 360
+    @State private var notesExpanded = false
+    // Switching tabs: the tab being left stays on screen while the new one comes in.
+    @State private var leavingTab: String?
+    @State private var progress: CGFloat = 1
+    @State private var direction: CGFloat = 1
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            ZStack {
-                let selected = settings.selectedTab
-                ForEach(settings.visibleTabs.filter { $0 == selected || model.liveTabs.contains($0.id) }) { tab in
-                    let active = tab == selected
-                    Group {
-                        if tab.isNative {
-                            CodexView(store: codex, model: model, active: active)
-                        } else {
-                            RemoteChatView(tab: tab, model: model, active: active, visible: model.webVisible)
+            GeometryReader { geo in
+                let total = geo.size.width
+                let limits = 240.0...max(240, Double(total) - 420)
+                let width = min(max(notesWidth, limits.lowerBound), limits.upperBound)
+                // Side by side when both fit; otherwise the notes lie over the chat.
+                let beside = notesOpen && !notesExpanded && total - width >= 420
+                ZStack(alignment: .trailing) {
+                ZStack {
+                    if settings.visibleTabs.isEmpty { EmptyIslandView(settings: settings, model: model) }
+                    let selected = settings.selectedTab
+                    ForEach(settings.visibleTabs.filter { $0 == selected || model.liveTabs.contains($0.id) }) { tab in
+                        let active = tab == selected
+                        let leaving = tab.id == leavingTab && !active
+                        Group {
+                            if tab.isNative {
+                                CodexView(store: codex, model: model, active: active)
+                            } else {
+                                RemoteChatView(tab: tab, model: model, active: active, visible: model.webVisible)
+                            }
                         }
+                        // Inactive tabs wait off to the side rather than hidden: a page that's told it was hidden
+                        // and shown again refetches and redraws itself.
+                        .modifier(TabSwitchEffect(style: settings.tabAnimation, role: active ? .entering : leaving ? .leaving : .hidden,
+                                                  progress: progress, direction: direction, width: total - (beside ? width : 0)))
+                        .allowsHitTesting(active)
+                        .accessibilityHidden(!active)
                     }
-                    // Inactive tabs wait off to the side rather than hidden: a page that's told it was hidden
-                    // and shown again refetches and redraws itself.
-                    .offset(x: active ? 0 : 20_000)
-                    .allowsHitTesting(active)
-                    .accessibilityHidden(!active)
+                }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                    .padding(.trailing, beside ? width : 0)
+                    if notesOpen {
+                        HStack(spacing: 0) {
+                            if !notesExpanded { NotesDivider(width: $notesWidth, limits: limits) }
+                            NotesPanel(model: model, expanded: notesExpanded,
+                                       toggleExpanded: { withAnimation(.easeOut(duration: 0.18)) { notesExpanded.toggle() } },
+                                       close: { withAnimation(.easeOut(duration: 0.18)) { notesOpen = false; notesExpanded = false } })
+                        }
+                        .frame(width: notesExpanded ? total : width + 7)
+                        .shadow(color: .black.opacity(beside || notesExpanded ? 0 : 0.4), radius: 12)
+                        .transition(.move(edge: .trailing))
+                    }
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: settings.liquidGlass ? max(settings.cornerRadius - 8, 8) : 0))
                 .padding(.horizontal, settings.liquidGlass ? 6 : 0)
                 .padding(.bottom, settings.liquidGlass ? 8 : 0)
         }
         .onChange(of: settings.selectedTab.id, initial: true) { _, id in model.liveTabs.insert(id) }
+        .onChange(of: settings.selectedTab.id) { old, new in animateSwitch(from: old, to: new) }
         .onAppear {
             // The main page is ready before it's first opened.
             if settings.visibleTabs.contains(where: { $0.id == WebTab.claude.id }) { model.liveTabs.insert(WebTab.claude.id) }
@@ -45,6 +79,11 @@ struct ExpandedIslandView: View {
         }
         .onChange(of: model.isExpanded) { _, expanded in
             if !expanded { addingTab = false } // closing the island (e.g. Esc) also closes the form
+        }
+        .overlay {
+            if let url = model.viewedImage {
+                ImageViewer(url: url) { withAnimation(.easeOut(duration: 0.15)) { model.viewedImage = nil } }
+            }
         }
         .overlay {
             if addingTab {
@@ -58,34 +97,55 @@ struct ExpandedIslandView: View {
         .simultaneousGesture(TapGesture().onEnded { model.makeKey() })
     }
 
+    private func animateSwitch(from old: String, to new: String) {
+        let tabs = settings.visibleTabs.map(\.id)
+        guard settings.tabAnimation != .none, model.isExpanded, model.liveTabs.contains(old), tabs.contains(old) else {
+            leavingTab = nil
+            progress = 1
+            return
+        }
+        direction = (tabs.firstIndex(of: new) ?? 0) >= (tabs.firstIndex(of: old) ?? 0) ? 1 : -1
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) { leavingTab = old; progress = 0 }
+        let duration = 0.28 / max(settings.tabAnimationSpeed, 0.1)
+        withAnimation(.easeInOut(duration: duration)) { progress = 1 } completion: {
+            if leavingTab == old, progress == 1 { leavingTab = nil }
+        }
+    }
+
     /// The strip next to the camera housing: controls sit left/right of the physical notch.
     private var header: some View {
         HStack(spacing: 10) {
             WebAppSwitcher(settings: settings, web: web) {
                 model.makeKey() // the form's text fields need keyboard focus
                 addingTab = true
-            }
-            if !settings.selectedTab.isNative {
-                IconButton(symbol: "arrow.clockwise", help: "Reload \(settings.selectedTab.title)") {
-                    RemoteWebViewPool.shared.reload(settings.selectedTab.url)
-            }
+            } onReload: { tab in
+                if tab.isNative { Task { await codex.refreshThreads() } } else { RemoteWebViewPool.shared.reload(tab.url) }
             }
             Spacer(minLength: model.geometry.notchWidth + 16)
-            if settings.showRobloxStatus {
-                RobloxStatusView(status: RobloxStatus.shared, visible: model.isExpanded)
+            // Built into the island | found on this Mac (engines, MCP).
+            HStack(spacing: 6) {
+                if model.isPinned { // pinned with the mouse wheel button; shown only then
+                    IconButton(symbol: "pin.fill", help: "Pinned open. Click (or press the wheel) to unpin") { model.isPinned = false }
+                        .transition(.opacity.combined(with: .scale(scale: 0.7)))
+                }
+                IconButton(symbol: notesOpen ? "note.text.badge.plus" : "note.text", help: notesOpen ? "Hide notes" : "Notes") {
+                    withAnimation(.easeOut(duration: 0.18)) { notesOpen.toggle(); if !notesOpen { notesExpanded = false } }
+                }
+                IconButton(symbol: "gearshape", help: Updater.shared.available.map { "Settings · AI Island \($0) is available" } ?? "Settings") {
+                    model.openSettings()
+                }
+                .overlay(alignment: .topTrailing) {
+                    if Updater.shared.available != nil { Circle().fill(Color.blue).frame(width: 6, height: 6).offset(x: -2, y: 2) }
+                }
+                if settings.showRobloxStatus { EngineBadges(visible: model.isExpanded, leadingDivider: true) }
             }
-            IconButton(symbol: model.isPinned ? "pin.fill" : "pin", help: model.isPinned ? "Unpin" : "Keep open") {
-                model.isPinned.toggle()
-            }
-            if let version = Updater.shared.available {
-                Button("Update") { Updater.shared.openPage() }
-                    .buttonStyle(SoftButtonStyle(base: 0.06)).font(.system(size: 10.5, weight: .medium))
-                    .help("AI Island \(version) is available")
-            }
-            IconButton(symbol: "gearshape", help: "Settings") { model.openSettings() }
+            .animation(.easeOut(duration: 0.15), value: model.isPinned)
         }
         .padding(.horizontal, 14)
         .frame(height: max(model.geometry.notchHeight, 30))
+        .zIndex(1) // hover cards drop over the content below
     }
 }
 
@@ -106,5 +166,25 @@ struct IconButton: View {
         .foregroundStyle(.secondary)
         .onPointerHover(clickable: true) { hovering = $0 }
         .help(help)
+    }
+}
+
+/// How a tab looks while the island switches to or from it. Hidden tabs wait off to the side rather
+/// than being hidden: a page that's told it was hidden and shown again refetches and redraws itself.
+private struct TabSwitchEffect: ViewModifier {
+    enum Role { case entering, leaving, hidden }
+    let style: TabAnimation
+    let role: Role
+    let progress: CGFloat
+    let direction: CGFloat
+    let width: CGFloat
+
+    func body(content: Content) -> some View {
+        let p = role == .entering ? progress : role == .leaving ? 1 - progress : 0 // how present it is
+        content
+            .opacity(role == .hidden ? 1 : (style == .fade || style == .zoom ? p : 1))
+            .scaleEffect(style == .zoom && role != .hidden ? (role == .entering ? 0.97 + 0.03 * p : 1 + 0.02 * (1 - p)) : 1)
+            .offset(x: role == .hidden ? 20_000 : style == .slide ? (role == .entering ? direction * (1 - p) * width : -direction * (1 - p) * width) : 0)
+            .zIndex(role == .entering ? 1 : 0)
     }
 }

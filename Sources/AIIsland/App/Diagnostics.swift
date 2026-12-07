@@ -34,6 +34,60 @@ enum Diagnostics {
             }
             return true
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-notes"), i + 1 < CommandLine.arguments.count {
+            Task { await notes(out: CommandLine.arguments[i + 1]); exit(0) }
+            return true
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-engines"), i + 1 < CommandLine.arguments.count {
+            Task {
+                let snap = await EngineSnapshot.read()
+                print("studio:", snap.studio.map { "\($0.instances) open, MCP: \($0.mcpClients), rojo: \(String(describing: $0.rojo))" } ?? "closed")
+                print("unity:", snap.unity.map { "\($0.projects)" } ?? "closed")
+                for m in snap.mcp { print("mcp:", m.name, "| in", m.configuredIn, "| running for", m.runningFor, "| remote", m.remote) }
+                let view = EngineBadges(visible: true, showCards: true).frame(width: 320, height: 230, alignment: .topTrailing).padding(8)
+                    .background(Color.black).environment(\.colorScheme, .dark)
+                let host = NSHostingView(rootView: view)
+                let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 336, height: 246), styleMask: [.borderless], backing: .buffered, defer: false)
+                window.contentView = host
+                window.orderFrontRegardless()
+                try? await Task.sleep(for: .seconds(2))
+                if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+                }
+                exit(0)
+            }
+            return true
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-settings"), i + 1 < CommandLine.arguments.count {
+            Task {
+                do { // the island with no tabs
+                    let host = NSHostingView(rootView: EmptyIslandView(settings: .shared, model: IslandViewModel())
+                        .frame(width: 700, height: 420).background(Color.black).environment(\.colorScheme, .dark))
+                    let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 700, height: 420), styleMask: [.borderless], backing: .buffered, defer: false)
+                    window.contentView = host
+                    window.orderFrontRegardless()
+                    try? await Task.sleep(for: .seconds(1))
+                    if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                        host.cacheDisplay(in: host.bounds, to: rep)
+                        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1] + "-empty.png"))
+                    }
+                }
+                for tab in [2] {
+                    let host = NSHostingView(rootView: SettingsView(settings: .shared, codex: CodexStore(), tab: tab).frame(height: 900))
+                    let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 720, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
+                    window.contentView = host
+                    window.orderFrontRegardless()
+                    try? await Task.sleep(for: .seconds(1))
+                    if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                        host.cacheDisplay(in: host.bounds, to: rep)
+                        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1] + "-\(tab).png"))
+                    }
+                }
+                exit(0)
+            }
+            return true
+        }
         if CommandLine.arguments.contains("--diag-chat") {
             Task { await chat(); requests(); lists(); await pictures(); exit(0) }
             return true
@@ -164,6 +218,52 @@ enum Diagnostics {
         let y = scroll.documentVisibleRect.minY
         _ = await stream("s2")
         print("scrolled up stays put:", abs(scroll.documentVisibleRect.minY - y) < 2, "(moved \(Int(scroll.documentVisibleRect.minY - y)) pt)")
+    }
+
+    /// The notebook, in the folder AIISLAND_NOTES_DIR names: file round trip, checklists, a picture, the panel.
+    private static func notes(out: String) async {
+        guard ProcessInfo.processInfo.environment["AIISLAND_NOTES_DIR"] != nil else { return print("set AIISLAND_NOTES_DIR") }
+        let red = NSImage(size: NSSize(width: 400, height: 240), flipped: false) { r in NSColor.systemTeal.setFill(); r.fill(); return true }
+        let path = NotesStore.shared.addImage(red) ?? "?"
+        let text = "# Lobby\n- [ ] Park path along the fence\n- [x] Trees near the paths\n\n![](\(path))\nAfter the picture **bold** and `code`."
+        NotesStore.shared.save(text, now: true)
+        let model = IslandViewModel()
+        let panel = NotesPanel(model: model, expanded: false, toggleExpanded: {}, close: {})
+        let host = NSHostingView(rootView: panel.frame(width: 340, height: 420).environment(\.colorScheme, .dark))
+        let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 340, height: 420), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+        try? await Task.sleep(for: .seconds(1))
+        func find<T: NSView>(_ v: NSView) -> T? { (v as? T) ?? v.subviews.lazy.compactMap { find($0) }.first }
+        guard let tv: NotesTextView = find(host), let storage = tv.textStorage else { return print("no editor") }
+        if let lm = tv.layoutManager, let tc = tv.textContainer {
+            var at = 0
+            storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { v, r, _ in if v != nil { at = r.location } }
+            let rect = lm.boundingRect(forGlyphRange: lm.glyphRange(forCharacterRange: NSRange(location: at, length: 1), actualCharacterRange: nil), in: tc)
+            let mid = NSPoint(x: rect.midX + tv.textContainerOrigin.x, y: rect.midY + tv.textContainerOrigin.y)
+            let screen = window.convertPoint(toScreen: tv.convert(mid, to: nil))
+            let text = window.convertPoint(toScreen: tv.convert(NSPoint(x: 30, y: 20), to: nil))
+            print("hand over picture:", tv.cursor(atScreen: screen) == .pointingHand, "| text cursor over text:", tv.cursor(atScreen: text) == .iBeam)
+        }
+        print("round trip unchanged:", NotesFormat.markdown(storage) == text, "| picture shown:", storage.containsAttachments)
+        // Enter on a checklist line → new unticked item.
+        let end = (tv.string as NSString).range(of: "fence").upperBound
+        tv.setSelectedRange(NSRange(location: end, length: 0))
+        _ = tv.delegate?.textView?(tv, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        print("new checklist item:", tv.string.contains("fence\n- [ ] \n- [x]"))
+        // Ticking.
+        let box = (tv.string as NSString).range(of: "[ ] Park")
+        if let mark = NotesStyle.checkbox(in: tv.string, at: box.location + 1) {
+            _ = tv.perform(ListEditing.Edit(range: mark, text: "[x]", selection: tv.selectedRange()))
+        }
+        print("ticked:", tv.string.contains("- [x] Park"))
+        try? await Task.sleep(for: .milliseconds(800))
+        let saved = (try? String(contentsOf: NotesStore.file, encoding: .utf8)) ?? ""
+        print("saved to file:", saved.contains("- [x] Park") && saved.contains("![](\(path))"))
+        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+        }
     }
 
     /// Claude's chat registry: run with CLAUDE_CONFIG_DIR set to an empty folder; writes a fake chat there.

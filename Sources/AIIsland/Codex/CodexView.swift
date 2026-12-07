@@ -10,6 +10,11 @@ struct CodexView: View {
     var active = true
 
     @AppStorage("codexSidebarHidden") private var sidebarHidden = false
+    /// Sidebar shown over the chat while the pointer is on its button or on it (sidebar hidden).
+    @State private var peeking = false
+    @State private var overButton = false
+    @State private var overPeek = false
+    @State private var peekTask: Task<Void, Never>?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -25,6 +30,19 @@ struct CodexView: View {
                 CodexConversation(store: store, model: model, active: active)
             }
         }
+        .overlay(alignment: .topLeading) {
+            if sidebarHidden, peeking {
+                CodexSidebar(store: store, model: model, hide: { withAnimation(.easeOut(duration: 0.15)) { peeking = false } })
+                    .frame(width: 230)
+                    .frame(maxHeight: .infinity)
+                    .background(Color(white: 0.122))
+                    .overlay(alignment: .trailing) { Color.white.opacity(0.1).frame(width: 1) }
+                    .shadow(color: .black.opacity(0.45), radius: 16, x: 4)
+                    .onPointerHover { overPeek = $0; updatePeek() }
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+        }
+        .onChange(of: store.selectedID) { if peeking { withAnimation(.easeOut(duration: 0.15)) { peeking = false } } } // picked a chat
         .clipped()
         .background(CodexTheme.background) // opaque, like a web page — nothing behind shows through
         .onReceive(NotificationCenter.default.publisher(for: .aiislandNewChat)) { _ in
@@ -37,6 +55,7 @@ struct CodexView: View {
     private var compactHeader: some View {
         HStack(spacing: 6) {
             SidebarToggle(hidden: true, action: toggleSidebar)
+                .onPointerHover { overButton = $0; updatePeek() }
             Text(store.selected?.title ?? "Codex").font(.system(size: 13, weight: .medium)).lineLimit(1)
             Spacer(minLength: 8)
             Button { store.startNewChat(model: model) } label: {
@@ -48,7 +67,23 @@ struct CodexView: View {
     }
 
     private func toggleSidebar() {
+        peeking = false
         withAnimation(.easeOut(duration: 0.2)) { sidebarHidden.toggle() }
+    }
+
+    /// Opens at once on the button; closes a moment after the pointer leaves both (so it can travel
+    /// from the button onto the list).
+    private func updatePeek() {
+        peekTask?.cancel()
+        if overButton || overPeek {
+            if !peeking { withAnimation(.easeOut(duration: 0.16)) { peeking = true } }
+            return
+        }
+        peekTask = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, !overButton, !overPeek, !model.isMenuOpen else { return }
+            withAnimation(.easeOut(duration: 0.16)) { peeking = false }
+        }
     }
 }
 

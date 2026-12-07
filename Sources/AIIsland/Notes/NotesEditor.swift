@@ -1,0 +1,330 @@
+import AppKit
+import SwiftUI
+
+/// The notebook's text: Markdown with lists, checkboxes ("- [ ] ") and pictures shown inline.
+/// Pictures are `![](images/…)` lines in the file and previews on screen.
+struct NotesEditor: NSViewRepresentable {
+    let model: IslandViewModel
+    /// Bump to reload the file (e.g. it was edited in another app).
+    var reloadToken: Int
+
+    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+
+    func makeNSView(context: Context) -> ComposerScrollView {
+        let tv = NotesTextView()
+        tv.delegate = context.coordinator
+        tv.coordinator = context.coordinator
+        tv.isRichText = false
+        tv.importsGraphics = false
+        tv.allowsUndo = true
+        tv.drawsBackground = false
+        tv.insertionPointColor = .white
+        tv.textContainerInset = NSSize(width: 14, height: 12)
+        tv.textContainer?.lineFragmentPadding = 0
+        tv.isVerticallyResizable = true
+        tv.autoresizingMask = [.width]
+        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.isAutomaticTextReplacementEnabled = false
+        tv.registerForDraggedTypes([.fileURL, .png, .tiff])
+        tv.typingAttributes = DraftStyle.base
+        let scroll = ComposerScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.documentView = tv
+        context.coordinator.lastToken = reloadToken
+        context.coordinator.load(into: tv)
+        return scroll
+    }
+
+    func updateNSView(_ scroll: ComposerScrollView, context: Context) {
+        guard context.coordinator.lastToken != reloadToken, let tv = scroll.documentView as? NotesTextView else { return }
+        context.coordinator.lastToken = reloadToken
+        context.coordinator.load(into: tv)
+    }
+
+    static func dismantleNSView(_ scroll: ComposerScrollView, coordinator: Coordinator) { NotesStore.shared.flush() }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        let model: IslandViewModel
+        var lastToken = 0
+        init(model: IslandViewModel) { self.model = model }
+
+        func load(into tv: NotesTextView) {
+            tv.textStorage?.setAttributedString(NotesFormat.attributed(NotesStore.shared.load(), width: tv.imageWidth))
+            NotesStyle.apply(to: tv)
+            tv.undoManager?.removeAllActions()
+            tv.wasEmpty = tv.string.isEmpty
+            tv.needsDisplay = true
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let tv = notification.object as? NotesTextView, let storage = tv.textStorage else { return }
+            model.lastKeystroke = Date()
+            NotesStyle.apply(to: tv)
+            NotesStore.shared.save(NotesFormat.markdown(storage))
+        }
+
+        func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard let tv = textView as? NotesTextView, !tv.hasMarkedText() else { return false }
+            switch selector {
+            case #selector(NSResponder.insertNewline(_:)):
+                // A list (or checklist) goes on with the next item; an empty item ends it.
+                return tv.perform(ListEditing.newline(tv.string, tv.selectedRange()))
+            case #selector(NSResponder.insertTab(_:)): return tv.perform(ListEditing.indent(tv.string, tv.selectedRange(), out: false))
+            case #selector(NSResponder.insertBacktab(_:)): return tv.perform(ListEditing.indent(tv.string, tv.selectedRange(), out: true))
+            case #selector(NSResponder.deleteBackward(_:)): return tv.perform(ListEditing.backspace(tv.string, tv.selectedRange()))
+            default: return false
+            }
+        }
+
+        func textView(_ textView: NSTextView, clickedOn cell: any NSTextAttachmentCellProtocol, in cellFrame: NSRect, at charIndex: Int) {
+            guard let attachment = cell.attachment as? NoteImage, let url = NotesStore.url(for: attachment.path) else { return }
+            model.viewedImage = url
+        }
+
+        func focusChanged(_ focused: Bool) {
+            model.composerFocused = focused
+            if !focused { NotesStore.shared.flush() }
+        }
+    }
+}
+
+/// Draws a notebook picture: rounded, a fine outline, a little room above and below.
+/// Draws a notebook picture as wide as the notebook allows (never enlarged), rounded with a fine outline
+/// and a little room above and below. Resizes with the panel.
+final class NoteImageCell: NSTextAttachmentCell {
+    nonisolated static let gap: CGFloat = 8
+    nonisolated static let maxHeight: CGFloat = 520
+    nonisolated private let natural: NSSize
+
+    init(image: NSImage) {
+        natural = image.size
+        super.init(imageCell: image)
+    }
+
+    required init(coder: NSCoder) { fatalError() }
+
+    nonisolated private func fitted(width available: CGFloat) -> NSSize {
+        guard natural.width > 0, natural.height > 0 else { return .zero }
+        var w = min(natural.width, max(available, 40))
+        var h = w * natural.height / natural.width
+        if h > Self.maxHeight { h = Self.maxHeight; w = h * natural.width / natural.height }
+        return NSSize(width: w.rounded(), height: h.rounded())
+    }
+
+    nonisolated override func cellSize() -> NSSize {
+        let size = fitted(width: 360)
+        return NSSize(width: size.width, height: size.height + Self.gap * 2)
+    }
+
+    nonisolated override func cellFrame(for textContainer: NSTextContainer, proposedLineFragment lineFrag: NSRect,
+                                        glyphPosition position: NSPoint, characterIndex charIndex: Int) -> NSRect {
+        let size = fitted(width: lineFrag.width - 2)
+        return NSRect(x: 0, y: -Self.gap, width: size.width, height: size.height + Self.gap * 2)
+    }
+
+    nonisolated override func cellBaselineOffset() -> NSPoint { NSPoint(x: 0, y: -Self.gap) }
+
+    override func draw(withFrame frame: NSRect, in view: NSView?) {
+        let rect = NSRect(x: frame.minX, y: frame.minY + Self.gap, width: frame.width, height: frame.height - Self.gap * 2)
+        let shape = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
+        NSGraphicsContext.saveGraphicsState()
+        shape.addClip()
+        image?.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+        NSGraphicsContext.restoreGraphicsState()
+        let outline = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 7.5, yRadius: 7.5)
+        outline.lineWidth = 1
+        NSColor.white.withAlphaComponent(0.14).setStroke()
+        outline.stroke()
+    }
+}
+
+/// A picture in the notebook (remembers its file for saving).
+nonisolated final class NoteImage: NSTextAttachment, @unchecked Sendable {
+    var path = ""
+}
+
+enum NotesFormat {
+    private static let imageLine = try! NSRegularExpression(pattern: #"^!\[[^\]\n]*\]\(([^)\n]+)\)[ \t]*$"#, options: .anchorsMatchLines)
+
+    /// File text → what the editor shows (picture lines become previews).
+    static func attributed(_ text: String, width: CGFloat) -> NSAttributedString {
+        let out = NSMutableAttributedString(string: text, attributes: DraftStyle.base)
+        let ns = text as NSString
+        for m in imageLine.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed() {
+            let path = ns.substring(with: m.range(at: 1))
+            guard let url = NotesStore.url(for: path), let image = NSImage(contentsOf: url) else { continue }
+            out.replaceCharacters(in: m.range, with: preview(image, path: path, width: width))
+        }
+        return out
+    }
+
+    static func preview(_ image: NSImage, path: String, width: CGFloat) -> NSAttributedString {
+        let attachment = NoteImage()
+        attachment.path = path
+        attachment.attachmentCell = NoteImageCell(image: image)
+        let s = NSMutableAttributedString(attachment: attachment)
+        s.addAttributes(DraftStyle.base, range: NSRange(location: 0, length: s.length))
+        return s
+    }
+
+    /// Editor → file text.
+    static func markdown(_ storage: NSAttributedString) -> String {
+        let out = NSMutableString(string: storage.string)
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: .reverse) { value, range, _ in
+            guard let image = value as? NoteImage else { return }
+            out.replaceCharacters(in: range, with: "![](\(image.path))")
+        }
+        return out as String
+    }
+}
+
+/// Draft styling plus checkboxes: ticked items fade and are struck through.
+enum NotesStyle {
+    private static let box = try! NSRegularExpression(pattern: #"^[ \t]*[-*+] +\[([ xX])\] "#, options: .anchorsMatchLines)
+    private static let heading = try! NSRegularExpression(pattern: #"^(#{1,3}) +.*$"#, options: .anchorsMatchLines)
+
+    static func apply(to view: NSTextView) {
+        guard !view.hasMarkedText(), let storage = view.textStorage else { return }
+        DraftStyle.apply(to: view)
+        let s = storage.string as NSString
+        storage.beginEditing()
+        for m in box.matches(in: s as String, range: NSRange(location: 0, length: s.length)) {
+            let done = s.substring(with: m.range(at: 1)) != " "
+            let mark = NSRange(location: m.range(at: 1).location - 1, length: 3)
+            storage.addAttribute(.foregroundColor, value: done ? NSColor.systemGreen : CodexTheme.accentNS, range: mark)
+            if done {
+                let line = s.lineRange(for: m.range)
+                let rest = NSRange(location: NSMaxRange(m.range), length: max(0, NSMaxRange(line) - NSMaxRange(m.range)))
+                storage.addAttributes([.foregroundColor: NSColor.white.withAlphaComponent(0.4), .strikethroughStyle: NSUnderlineStyle.single.rawValue], range: rest)
+            }
+        }
+        for m in heading.matches(in: s as String, range: NSRange(location: 0, length: s.length)) {
+            let level = m.range(at: 1).length
+            storage.addAttribute(.font, value: NSFont.systemFont(ofSize: level == 1 ? 18 : level == 2 ? 16 : 14.5, weight: .semibold), range: m.range)
+            storage.addAttribute(.foregroundColor, value: NSColor.white.withAlphaComponent(0.35), range: m.range(at: 1))
+        }
+        storage.endEditing()
+    }
+
+    /// The "[ ]" of a checkbox at a character, if any.
+    static func checkbox(in text: String, at index: Int) -> NSRange? {
+        let s = text as NSString
+        guard index <= s.length else { return nil }
+        let line = s.lineRange(for: NSRange(location: min(index, max(s.length - 1, 0)), length: 0))
+        guard let m = box.firstMatch(in: text, range: line) else { return nil }
+        let mark = NSRange(location: m.range(at: 1).location - 1, length: 3)
+        return NSLocationInRange(index, NSRange(location: mark.location - 1, length: mark.length + 2)) ? mark : nil
+    }
+}
+
+final class NotesTextView: NSTextView {
+    weak var coordinator: NotesEditor.Coordinator?
+    var imageWidth: CGFloat { max(160, bounds.width - textContainerInset.width * 2) }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    // The hint covers more than the typed text redraws: repaint it all when it appears or goes.
+    var wasEmpty = true
+    override func didChangeText() {
+        super.didChangeText()
+        if string.isEmpty != wasEmpty { wasEmpty = string.isEmpty; needsDisplay = true }
+    }
+
+    /// The hand over a picture (it opens on click), the text cursor elsewhere.
+    func cursor(atScreen point: NSPoint) -> NSCursor { picture(atScreen: point) == nil ? .iBeam : .pointingHand }
+
+    private func picture(atScreen point: NSPoint) -> NoteImage? {
+        guard let window, let lm = layoutManager, let tc = textContainer, let storage = textStorage, storage.length > 0 else { return nil }
+        let local = convert(window.convertPoint(fromScreen: point), from: nil)
+        let p = NSPoint(x: local.x - textContainerOrigin.x, y: local.y - textContainerOrigin.y)
+        let glyph = lm.glyphIndex(for: p, in: tc)
+        let index = lm.characterIndexForGlyph(at: glyph)
+        guard index < storage.length, let image = storage.attribute(.attachment, at: index, effectiveRange: nil) as? NoteImage,
+              lm.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: tc).contains(p) else { return nil }
+        return image
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard string.isEmpty else { return }
+        ("Tasks, ideas, screenshots…\n- [ ] starts a checkbox · paste or drop a picture" as NSString)
+            .draw(at: NSPoint(x: textContainerInset.width, y: textContainerInset.height),
+                  withAttributes: [.font: DraftStyle.font, .foregroundColor: NSColor.tertiaryLabelColor])
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeKey()
+        // Clicking a picture opens it; it isn't selected like a letter (that painted the selection to the edge).
+        if let picture = picture(atScreen: NSEvent.mouseLocation), let url = NotesStore.url(for: picture.path) {
+            window?.makeFirstResponder(self)
+            coordinator?.model.viewedImage = url
+            return
+        }
+        // Clicking a checkbox ticks it.
+        let point = convert(event.locationInWindow, from: nil)
+        if event.clickCount == 1, let lm = layoutManager, let tc = textContainer {
+            let inContainer = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+            var fraction: CGFloat = 0
+            let index = lm.characterIndex(for: inContainer, in: tc, fractionOfDistanceBetweenInsertionPoints: &fraction)
+            if let mark = NotesStyle.checkbox(in: string, at: index) {
+                let done = (string as NSString).substring(with: mark) != "[ ]"
+                if perform(ListEditing.Edit(range: mark, text: done ? "[ ]" : "[x]", selection: selectedRange())) { return }
+            }
+        }
+        super.mouseDown(with: event)
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { coordinator?.focusChanged(true) }
+        return ok
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { coordinator?.focusChanged(false) }
+        return ok
+    }
+
+    override func paste(_ sender: Any?) {
+        let pb = NSPasteboard.general
+        if !(pb.types ?? []).contains(.string), let images = pb.readObjects(forClasses: [NSImage.self]) as? [NSImage], !images.isEmpty {
+            insertImages(images.compactMap { NotesStore.shared.addImage($0) })
+            return
+        }
+        pasteAsPlainText(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let images = urls.filter(NotesStore.isImage)
+        if !images.isEmpty {
+            insertImages(images.compactMap { NotesStore.shared.addImage(file: $0) })
+            return true
+        }
+        return super.performDragOperation(sender)
+    }
+
+    /// Each picture on its own line, where the cursor is.
+    private func insertImages(_ paths: [String]) {
+        guard !paths.isEmpty else { return }
+        let out = NSMutableAttributedString()
+        let s = string as NSString
+        let at = selectedRange()
+        if at.location > 0, s.character(at: at.location - 1) != 10 { out.append(NSAttributedString(string: "\n", attributes: DraftStyle.base)) }
+        for path in paths {
+            guard let url = NotesStore.url(for: path), let image = NSImage(contentsOf: url) else { continue }
+            out.append(NotesFormat.preview(image, path: path, width: imageWidth))
+            out.append(NSAttributedString(string: "\n", attributes: DraftStyle.base))
+        }
+        guard shouldChangeText(in: at, replacementString: out.string) else { return }
+        textStorage?.replaceCharacters(in: at, with: out)
+        didChangeText()
+        setSelectedRange(NSRange(location: at.location + out.length, length: 0))
+    }
+}

@@ -9,6 +9,7 @@ enum CodexTheme {
     /// Widest comfortable line of text; wider islands centre the conversation.
     static let column: CGFloat = 760
     static let text = Color(white: 0.93)
+    static let accentNS = NSColor(red: 0.36, green: 0.55, blue: 0.94, alpha: 1)
     static let accent = Color(red: 0.36, green: 0.55, blue: 0.94)
 }
 

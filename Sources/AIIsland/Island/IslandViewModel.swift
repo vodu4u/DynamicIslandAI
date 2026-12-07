@@ -22,6 +22,8 @@ final class IslandViewModel {
     var webVisible = false
     /// Tabs kept alive: switching to one shows it exactly as it was, without loading or rebuilding.
     var liveTabs: Set<String> = []
+    /// A notebook picture shown over the whole island.
+    var viewedImage: URL?
     var isPinned = false
     var expandedSize = CGSize(width: 800, height: 600)
     var collapsedWidth: CGFloat = 190

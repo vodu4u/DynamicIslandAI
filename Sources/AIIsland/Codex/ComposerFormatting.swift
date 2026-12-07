@@ -161,8 +161,12 @@ enum DraftStyle {
         guard !view.hasMarkedText(), let storage = view.textStorage, storage.length < 20_000 else { return }
         let s = storage.string as NSString, all = NSRange(location: 0, length: s.length)
         let dim = NSColor.white.withAlphaComponent(0.35), code = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        // Pictures (in the notebook) keep their attachment through restyling.
+        var attachments: [(NSRange, Any)] = []
+        storage.enumerateAttribute(.attachment, in: all) { value, range, _ in if let value { attachments.append((range, value)) } }
         storage.beginEditing()
         storage.setAttributes(base, range: all)
+        for (range, value) in attachments { storage.addAttribute(.attachment, value: value, range: range) }
         let fences = fence.matches(in: s as String, range: all).map(\.range)
         for r in fences { storage.addAttributes([.font: code, .foregroundColor: NSColor(white: 0.85, alpha: 1)], range: r) }
         func fenced(_ r: NSRange) -> Bool { fences.contains { NSIntersectionRange($0, r).length > 0 } }
@@ -199,7 +203,10 @@ enum DraftStyle {
 extension ComposerTextView {
     /// The message box on screen (for menu and keyboard formatting).
     static weak var current: ComposerTextView?
+}
 
+/// Formatting edits, for the message box and the notebook alike.
+extension NSTextView {
     func perform(_ edit: ListEditing.Edit?) -> Bool {
         guard let edit, shouldChangeText(in: edit.range, replacementString: edit.text) else { return false }
         textStorage?.replaceCharacters(in: edit.range, with: edit.text)

@@ -116,6 +116,7 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+        if let url = action.request.url, Self.handOff(url, from: webView) { return decisionHandler(.cancel) }
         guard let url = action.request.url, let host = url.host?.lowercased() else { return decisionHandler(.allow) }
         let inApp = Self.inAppHosts.contains { host == $0 || host.hasSuffix("." + $0) }
         if action.navigationType == .linkActivated, !inApp {
@@ -125,9 +126,20 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
         decisionHandler(.allow)
     }
 
+    /// claude.ai's "Local" hands the chat to the Claude desktop app with a claude:// link, which a web view
+    /// can't open by itself. Only that one scheme, only from claude.ai itself: no other page can launch apps.
+    static func handOff(_ url: URL, from webView: WKWebView) -> Bool {
+        guard url.scheme?.lowercased() == "claude", webView.url?.host?.lowercased() == "claude.ai",
+              NSWorkspace.shared.urlForApplication(toOpen: url) != nil else { return false }
+        NSLog("AI Island: handing off to Claude desktop: %@%@", url.host ?? "", url.path)
+        NSWorkspace.shared.open(url)
+        return true
+    }
+
     /// target=_blank: sign-in popups stay in the same view; other links go to the default browser.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = action.request.url, Self.handOff(url, from: webView) { return nil }
         if let url = action.request.url {
             let host = url.host?.lowercased() ?? ""
             if Self.inAppHosts.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
@@ -139,7 +151,11 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
         return nil
     }
 
-    func reload(_ url: URL) { views[url]?.load(URLRequest(url: url)) }
+    /// Reloads the page a tab shows now (or its start page if it has none yet).
+    func reload(_ url: URL) {
+        guard let web = views[url] else { return }
+        if web.url != nil { web.reload() } else { web.load(URLRequest(url: url)) }
+    }
 
     /// Shows a specific page (e.g. one chat) in a tab's web view: nothing to do if it's already there,
     /// otherwise the page's own link to it (no reload); a full load only if `mayReload`.
@@ -226,7 +242,7 @@ enum LastChat {
     }
 
     static func page(for tab: WebTab) -> URL? {
-        guard tab.id == WebTab.claude.id, let url = UserDefaults.standard.string(forKey: key).flatMap(URL.init(string:)) else { return nil }
+        guard tab.id == WebTab.claude.id, AppSettings.shared.reopenLastChat, let url = UserDefaults.standard.string(forKey: key).flatMap(URL.init(string:)) else { return nil }
         return isChat(url) ? url : nil
     }
 }

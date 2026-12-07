@@ -7,6 +7,9 @@ final class Pointer {
     static let shared = Pointer()
 
     weak var panel: NSWindow?
+    /// The pointer went over or off the island (while it's open).
+    var onInsideChanged: ((Bool) -> Void)?
+    private(set) var isInside = false
     private var monitors: [Any] = []
     private var wasInside = false
     private var showingHand = false
@@ -32,6 +35,7 @@ final class Pointer {
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
         wasInside = false
+        if isInside { isInside = false; onInsideChanged?(false) }
         if showingHand { NSCursor.arrow.set(); showingHand = false }
         sensors.allObjects.forEach { $0.set(false) }
     }
@@ -50,6 +54,7 @@ final class Pointer {
         if inside || wasInside {
             for sensor in sensors.allObjects { sensor.update(mouse: inside ? mouse : nil) }
         }
+        if inside != wasInside { isInside = inside; onInsideChanged?(inside) }
         wasInside = inside
         updateHand(mouse, panel)
     }

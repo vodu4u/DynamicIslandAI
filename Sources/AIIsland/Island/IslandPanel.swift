@@ -5,6 +5,9 @@ import UniformTypeIdentifiers
 /// Roblox Studio stays the active application, so no app/Space switch ever happens.
 final class IslandPanel: NSPanel {
     var onEscape: (() -> Void)?
+    /// In-island shortcuts (next tab, notes…) and what to do with them.
+    var shortcuts: [IslandShortcut: HotKeySpec] = [:]
+    var onShortcut: ((IslandShortcut) -> Void)?
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -33,6 +36,10 @@ final class IslandPanel: NSPanel {
     /// An accessory app has no Edit menu, which is what normally turns ⌘C/⌘V/… into actions.
     /// Match by physical key code so it also works on non-Latin layouts (e.g. Russian).
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let hit = shortcuts.first(where: { $0.value.matches(event) })?.key {
+            onShortcut?(hit)
+            return true
+        }
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let shift = flags == [.command, .shift]
         guard flags == .command || shift else { return super.performKeyEquivalent(with: event) }
@@ -45,11 +52,7 @@ final class IslandPanel: NSPanel {
         case (6, true): Selector(("redo:"))                   // ⇧Z
         default: nil
         }
-        if flags == .command, event.keyCode == 45 { // ⌘N: new chat (Codex tab)
-            NotificationCenter.default.post(name: .aiislandNewChat, object: nil)
-            return true
-        }
-        if let field = firstResponder as? ComposerTextView {
+        if let field = firstResponder as? NSTextView, field is ComposerTextView || field is NotesTextView {
             switch (event.keyCode, shift) {
             case (11, false): field.wrap("**"); return true           // B
             case (34, false): field.wrap("*"); return true            // I

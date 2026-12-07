@@ -95,24 +95,42 @@ struct WebAppSwitcher: View {
     @Bindable var settings: AppSettings
     let web: WebActivity
     var onAdd: () -> Void = {}
+    var onReload: (WebTab) -> Void = { _ in }
 
     var body: some View {
         HStack(spacing: 4) {
             let _ = settings.iconsVersion
-            ForEach(settings.visibleTabs) { tab in
-                WebTabButton(tab: tab, selected: settings.selectedTab.id == tab.id, busy: web.busyTabs.contains(tab.id)) {
-                    settings.selectedTab = tab
-                } remove: {
-                    settings.removeCustomTab(tab)
-                }
-            }
-            AddTabButton(action: onAdd)
+            let tabs = settings.visibleTabs
+            // Built in (Claude, Codex) | added by the user, and "+".
+            ForEach(tabs.filter(\.isBuiltIn)) { button(for: $0) }
+            if tabs.contains(where: \.isBuiltIn) { HeaderDivider() }
+            ForEach(tabs.filter { !$0.isBuiltIn }) { button(for: $0) }
+            // With no tabs the island itself is the new-tab page: "+" shows as that page's tab.
+            AddTabButton(selected: tabs.isEmpty, action: { if !tabs.isEmpty { onAdd() } })
         }
+    }
+
+    private func button(for tab: WebTab) -> some View {
+        WebTabButton(tab: tab, selected: settings.selectedTab.id == tab.id, busy: web.busyTabs.contains(tab.id)) {
+            settings.selectedTab = tab
+        } reload: {
+            onReload(tab)
+        } remove: {
+            settings.removeCustomTab(tab)
+        }
+    }
+}
+
+/// Separates groups in the island's top bar.
+struct HeaderDivider: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 0.5).fill(Color.white.opacity(0.16)).frame(width: 1, height: 16).padding(.horizontal, 3)
     }
 }
 
 /// "+": just the glyph until hovered, then highlighted; the whole square is clickable either way.
 private struct AddTabButton: View {
+    var selected = false
     let action: () -> Void
     @State private var hovering = false
 
@@ -120,14 +138,14 @@ private struct AddTabButton: View {
         Button(action: action) {
             Image(systemName: "plus")
                 .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(.white.opacity(hovering ? 1 : 0.6))
+                .foregroundStyle(.white.opacity(hovering || selected ? 1 : 0.6))
                 .frame(width: 26, height: 26)
-                .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(hovering ? 0.14 : 0)))
+                .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(selected ? 0.16 : hovering ? 0.14 : 0)))
                 .contentShape(RoundedRectangle(cornerRadius: 7))
         }
         .buttonStyle(.plain)
-        .onPointerHover(clickable: true) { hovering = $0 }
-        .help("Add a web tab (e.g. Discord)")
+        .onPointerHover(clickable: !selected) { hovering = $0 }
+        .help(selected ? "New tab" : "Add a web tab (e.g. Discord)")
     }
 }
 
@@ -136,6 +154,7 @@ private struct WebTabButton: View {
     let selected: Bool
     let busy: Bool
     let action: () -> Void
+    let reload: () -> Void
     let remove: () -> Void
     @State private var hovering = false
 
@@ -167,7 +186,9 @@ private struct WebTabButton: View {
         .onPointerHover(clickable: true) { hovering = $0 }
         .help(tab.title)
         .contextMenu {
-            if !tab.isBuiltIn { Button("Remove \(tab.title)", role: .destructive, action: remove) }
+            Button("Reload", action: reload)
+            // Claude and Codex are part of the island; only added tabs can be closed.
+            Button("Close", role: .destructive, action: remove).disabled(tab.isBuiltIn)
         }
     }
 }
@@ -205,5 +226,56 @@ struct AddTabForm: View {
         guard let tab = WebTab.custom(title: name, address: address) else { invalid = true; return }
         settings.addCustomTab(tab)
         close()
+    }
+}
+
+/// The island with no tabs at all (every AI turned off): a place to add the first site.
+struct EmptyIslandView: View {
+    @Bindable var settings: AppSettings
+    let model: IslandViewModel
+    @State private var address = ""
+    @State private var name = ""
+    @State private var invalid = false
+
+    var body: some View {
+        VStack(spacing: 18) {
+            VStack(spacing: 6) {
+                Text("Start building something new").font(.system(size: 24, weight: .medium, design: .serif))
+                Text("Add any site as a tab, or turn on Claude or Codex in Settings → AI.")
+                    .font(.system(size: 12.5)).foregroundStyle(.secondary)
+            }
+            VStack(spacing: 8) {
+                field("Address, e.g. discord.com/app", text: $address)
+                field("Name (optional)", text: $name)
+                if invalid { Text("That doesn't look like a web address.").font(.caption).foregroundStyle(.orange) }
+                Button(action: add) {
+                    Text("Add tab").font(.system(size: 13, weight: .medium)).frame(maxWidth: .infinity).padding(.vertical, 3)
+                }
+                .buttonStyle(PillButtonStyle(prominent: true))
+                .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            .frame(width: 320)
+        }
+        .padding(30)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+    }
+
+    private func field(_ placeholder: String, text: Binding<String>) -> some View {
+        TextField(placeholder, text: text)
+            .textFieldStyle(.plain).font(.system(size: 13))
+            .padding(.horizontal, 11).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.07)))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.white.opacity(0.12)))
+            .simultaneousGesture(TapGesture().onEnded { model.makeKey() }) // typing needs keyboard focus
+            .onSubmit(add)
+    }
+
+    private func add() {
+        guard let tab = WebTab.custom(title: name, address: address) else { invalid = true; return }
+        settings.addCustomTab(tab)
+        address = ""
+        name = ""
+        invalid = false
     }
 }

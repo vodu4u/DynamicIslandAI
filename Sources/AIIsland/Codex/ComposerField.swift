@@ -140,6 +140,18 @@ struct ComposerField: NSViewRepresentable {
 /// Tracking areas don't fire reliably inside the island's masked, non-activating panel, so the
 /// pointer is followed with event monitors instead (BackgroundCursor lets an inactive app set it).
 final class ComposerScrollView: NSScrollView {
+    private var measuredWidth: CGFloat = 0
+
+    /// The height is measured against the field's width, which is only known after layout: measured
+    /// earlier, text wraps at a too-narrow width and the box starts out too tall.
+    override func layout() {
+        super.layout()
+        let width = contentView.bounds.width
+        guard width > 0, abs(width - measuredWidth) > 0.5, let tv = documentView as? ComposerTextView else { return }
+        measuredWidth = width
+        DispatchQueue.main.async { tv.coordinator?.recalcHeight(tv) } // not from inside layout
+    }
+
     private var monitors: [Any] = []
     private var showingIBeam = false
 
@@ -163,7 +175,8 @@ final class ComposerScrollView: NSScrollView {
         let inside = window.convertToScreen(convert(bounds, to: nil)).contains(NSEvent.mouseLocation)
             && NSEvent.pressedMouseButtons == 0
         if inside {
-            NSCursor.iBeam.set()
+            // Over a picture in the notebook: it opens on click.
+            ((documentView as? NotesTextView)?.cursor(atScreen: NSEvent.mouseLocation) ?? .iBeam).set()
             showingIBeam = true
         } else if showingIBeam {
             NSCursor.arrow.set()
@@ -174,7 +187,10 @@ final class ComposerScrollView: NSScrollView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
-        (documentView as? ComposerTextView)?.focus()
+        if let tv = documentView as? NSTextView { // the composer or the notebook
+            window?.makeKey()
+            window?.makeFirstResponder(tv)
+        }
         super.mouseDown(with: event)
     }
 }

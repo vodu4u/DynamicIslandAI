@@ -6,19 +6,21 @@ import WebKit
 final class SettingsWindowController {
     private var window: NSWindow?
     private let settings: AppSettings
+    private let codex: CodexStore
 
-    init(settings: AppSettings) {
+    init(settings: AppSettings, codex: CodexStore) {
         self.settings = settings
+        self.codex = codex
     }
 
     /// The settings window is a normal window, so opening it (explicitly) activates the app.
     func show() {
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 500),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 560),
                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
             w.title = "AI Island Settings"
             w.isReleasedWhenClosed = false
-            w.contentViewController = NSHostingController(rootView: SettingsView(settings: settings))
+            w.contentViewController = NSHostingController(rootView: SettingsView(settings: settings, codex: codex))
             w.center()
             window = w
         }
@@ -29,15 +31,130 @@ final class SettingsWindowController {
 
 struct SettingsView: View {
     @Bindable var settings: AppSettings
+    let codex: CodexStore
+    @State var tab = 0
+
+    private static let sections: [(title: String, symbol: String)] = [
+        ("General", "gearshape"), ("AI", "sparkles"), ("Shortcuts", "keyboard"), ("Appearance", "paintbrush"), ("Privacy", "lock"),
+    ]
+
+    /// Sections in a sidebar, like System Settings: room for more without a crowded tab bar.
+    var body: some View {
+        HStack(spacing: 0) {
+            List(selection: Binding(get: { tab }, set: { if let v = $0 { tab = v } })) {
+                ForEach(Array(Self.sections.enumerated()), id: \.offset) { i, section in
+                    Label(section.title, systemImage: section.symbol).tag(i)
+                }
+            }
+            .listStyle(.sidebar)
+            .frame(width: 180)
+            Divider()
+            Group {
+                switch tab {
+                case 1: AISettings(settings: settings, codex: codex)
+                case 2: ShortcutSettings(settings: settings)
+                case 3: AppearanceSettings(settings: settings)
+                case 4: PrivacySettings()
+                default: GeneralSettings(settings: settings)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(minWidth: 720, minHeight: 560)
+    }
+}
+
+/// Which AI services the island has, and each one's options (shown only while it's on).
+private struct AISettings: View {
+    @Bindable var settings: AppSettings
+    @Bindable var codex: CodexStore
 
     var body: some View {
-        TabView {
-            GeneralSettings(settings: settings).tabItem { Label("General", systemImage: "gearshape") }
-            AppearanceSettings(settings: settings).tabItem { Label("Appearance", systemImage: "paintbrush") }
-            PrivacySettings().tabItem { Label("Privacy", systemImage: "lock") }
+        Form {
+            Section {
+                toggle(.claude, detail: "claude.ai/code — the same chats as Claude Desktop (Remote Control)")
+                if settings.isEnabled(.claude) {
+                    Toggle("Show Claude Desktop chats' status in the notch", isOn: $settings.claudeStatus)
+                        .help("Working, done, or waiting for you — read from Claude Code's own session list, never changed.")
+                }
+            }
+            Section {
+                toggle(.codex, detail: CodexClient.executable() == nil ? "Needs the ChatGPT app or the Codex CLI" : "Runs Codex on this Mac with your ChatGPT account")
+                if settings.isEnabled(.codex) {
+                    Picker("Permissions for new messages", selection: $codex.permissions) {
+                        ForEach(CodexPermissions.allCases) { Text($0.label).tag($0) }
+                    }
+                    Text(codex.permissions.detail).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            SessionImportSection()
         }
-        .padding(20)
-        .frame(width: 520, height: 500)
+        .formStyle(.grouped)
+    }
+
+    private func toggle(_ tab: WebTab, detail: String) -> some View {
+        Toggle(isOn: Binding(get: { settings.isEnabled(tab) }, set: { settings.setEnabled(tab, $0) })) {
+            Text(tab.title)
+            Text(detail)
+        }
+    }
+}
+
+/// Shortcuts: click one and press the new keys; × clears it.
+private struct ShortcutSettings: View {
+    @Bindable var settings: AppSettings
+
+    var body: some View {
+        Form {
+            Section("Keyboard · anywhere") {
+                ShortcutRow(title: "Open / close the island", spec: $settings.hotKey, fallback: .default)
+                row(.pin)
+            }
+            Section("Keyboard · while the island is open") {
+                ForEach(IslandShortcut.allCases.filter { !$0.global }) { row($0) }
+            }
+            Section("Mouse · over the island") {
+                ForEach(MouseButton.allCases) { button in
+                    Picker(button.title, selection: Binding(get: { settings.action(for: button) }, set: { settings.setAction($0, for: button) })) {
+                        ForEach(IslandAction.allCases) { Text($0.title).tag($0) }
+                    }
+                }
+                Picker(selection: $settings.mouseSwipeButton) {
+                    Text("Off").tag("")
+                    ForEach(MouseButton.allCases) { Text($0.title.replacingOccurrences(of: " (click)", with: "")).tag($0.rawValue) }
+                } label: {
+                    Text("Hold and move left or right to switch tabs")
+                    Text("A click without moving still does the button's action above. Another app that already uses this button (e.g. LinearMouse) may catch it first.")
+                }
+                LabeledContent("Right click on a tab", value: "Reload · Close")
+            }
+            Section {
+                Toggle(isOn: $settings.swipeTabs) {
+                    Text("Swipe left or right on the top bar to switch tabs")
+                    Text("Only on the top bar, so pages and chats scroll as usual")
+                }
+                Toggle(isOn: $settings.swipeOpen) {
+                    Text("Swipe down on the notch to open the island")
+                    Text("Off by default: easy to do by accident while scrolling near the top of the screen")
+                }
+                Toggle("Swipe up on the top bar to close the island", isOn: $settings.swipeClose)
+            } header: { Text("Trackpad · two fingers") }
+            Button("Restore defaults") {
+                settings.shortcuts = IslandShortcut.defaults
+                settings.hotKey = .default
+                settings.mouseActions = [:]
+                settings.mouseSwipeButton = "wheel"
+                settings.swipeTabs = true
+                settings.swipeOpen = false
+                settings.swipeClose = false
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func row(_ shortcut: IslandShortcut) -> some View {
+        ShortcutRow(title: shortcut.title, spec: Binding(get: { settings.shortcuts[shortcut] }, set: { settings.shortcuts[shortcut] = $0 }),
+                    fallback: IslandShortcut.defaults[shortcut] ?? .default)
     }
 }
 
@@ -47,22 +164,15 @@ private struct GeneralSettings: View {
 
     var body: some View {
         Form {
-            Section("Tabs in the island") {
-                ForEach(WebTab.builtIns) { tab in
-                    Toggle(tab.title, isOn: Binding(
-                        get: { !settings.hiddenWebAppsRaw.contains(tab.id) },
-                        set: { on in
-                            if on { settings.hiddenWebAppsRaw.removeAll { $0 == tab.id } }
-                            else { settings.hiddenWebAppsRaw.append(tab.id) }
-                        }))
-                }
+            Section("Your tabs") {
+                if settings.customTabs.isEmpty { Text("None yet").foregroundStyle(.secondary) }
                 ForEach(settings.customTabs) { tab in
                     LabeledContent(tab.title) {
                         Text(tab.host).foregroundStyle(.secondary)
                         Button("Remove", role: .destructive) { settings.removeCustomTab(tab) }
                     }
                 }
-                Text("Add your own tabs (e.g. Discord) with + in the island's top bar. Claude Desktop chats appear in Claude Code when Remote Control is on for them.")
+                Text("Add your own tabs (e.g. Discord) with + in the island's top bar. Claude and Codex are turned on or off under AI.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Section("Behaviour") {
@@ -75,7 +185,8 @@ private struct GeneralSettings: View {
                     Slider(value: $settings.closingDelayMs, in: 0...2000, step: 50)
                     Text("\(Int(settings.closingDelayMs)) ms").monospacedDigit().frame(width: 64, alignment: .trailing)
                 }
-                LabeledContent("Global shortcut") { HotKeyRecorder(spec: $settings.hotKey) }
+                Toggle("Reopen the last chat when AI Island starts", isOn: $settings.reopenLastChat)
+                    .help("In every AI tab: Claude, Codex.")
                 Toggle("Show over full-screen apps", isOn: $settings.showInFullscreen)
                 Toggle("Show in screenshots & screen recordings", isOn: $settings.showInScreenshots)
                 Toggle("Notify me when a chat finishes or needs me", isOn: Binding(get: { settings.notifyWhenDone }, set: { on in
@@ -83,7 +194,7 @@ private struct GeneralSettings: View {
                     if on { Task { if await !Notifier.shared.requestPermission() { settings.notifyWhenDone = false } } }
                 }))
                 .help("A macOS notification when Claude, Codex or a web tab finishes, or Claude or Codex waits for your decision, while the island is closed. Click it to open that chat.")
-                Toggle("Show Roblox Studio MCP status", isOn: $settings.showRobloxStatus)
+                Toggle("Show game engine status (Roblox Studio, Unity)", isOn: $settings.showRobloxStatus)
             }
             Section("System") {
                 Toggle("Launch at login", isOn: Binding(get: { settings.launchAtLogin }, set: { on in setLaunchAtLogin(on) }))
@@ -135,9 +246,7 @@ private struct AppearanceSettings: View {
 
     var body: some View {
         Form {
-            slider("Panel width", $settings.panelWidth, 520...1600, "pt")
-            slider("Panel height", $settings.panelHeight, 360...1200, "pt")
-            Section("Animation") {
+            Section("Opening and closing") {
                 Picker("Opening", selection: $settings.openAnimationRaw) {
                     ForEach(IslandAnimation.allCases) { Text($0.title).tag($0.rawValue) }
                 }
@@ -147,10 +256,18 @@ private struct AppearanceSettings: View {
                 slider("Speed", $settings.animationSpeed, 0.5...2, "×", step: 0.1)
                 Button("Preview") { NotificationCenter.default.post(name: .previewIslandAnimation, object: nil) }
             }
+            Section("Switching tabs") {
+                Picker("Animation", selection: $settings.tabAnimationRaw) {
+                    ForEach(TabAnimation.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                if settings.tabAnimation != .none {
+                    slider("Speed", $settings.tabAnimationSpeed, 0.5...2, "×", step: 0.1)
+                }
+            }
             slider("Corner radius", $settings.cornerRadius, 8...36, "pt")
             Toggle("Liquid Glass panel (macOS 26)", isOn: $settings.liquidGlass)
             Toggle("Compact status indicator", isOn: $settings.compactIndicator)
-            Text("Tip: drag the panel's left, right or bottom edge to resize it.")
+            Text("Resize the island by dragging its left, right or bottom edge.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
@@ -169,34 +286,9 @@ private struct AppearanceSettings: View {
 private struct PrivacySettings: View {
     @State private var confirmSignOut = false
     @State private var done = false
-    @State private var importService: SessionImport.Service = .chatGPT
-    @State private var cookieHeader = ""
-    @State private var importResult: String?
 
     var body: some View {
         Form {
-            Section("Import session from your browser") {
-                Text("For services whose sign-in can't run inside the island (passkeys, Google): sign in in your browser, open DevTools → Network → any request to the site → Request Headers, copy the value of “cookie”, and paste it here. It works like a normal sign-in and is stored only in AI Island's web storage. Never share this text — it gives access to your account.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Picker("Service", selection: $importService) {
-                    ForEach(SessionImport.Service.allCases) { Text($0.title).tag($0) }
-                }
-                SecureField("Paste the cookie header", text: $cookieHeader)
-                HStack {
-                    if let importResult { Text(importResult).font(.caption).foregroundStyle(.secondary) }
-                    Spacer()
-                    Button("Import") {
-                        let header = cookieHeader
-                        cookieHeader = "" // don't keep it around
-                        Task {
-                            let n = await SessionImport.importSession(header, for: importService)
-                            importResult = n > 0 ? "Imported \(n) cookies — the page reloaded." : "Nothing to import — check the copied text."
-                        }
-                    }
-                    .disabled(cookieHeader.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-            }
             Section("Sign-ins") {
                 Text("AI Island hosts the official web apps (claude.ai, chatgpt.com). Their sign-ins and site data live in AI Island's own web storage, separate from your browsers.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -218,6 +310,59 @@ private struct PrivacySettings: View {
                 RemoteWebViewPool.shared.clearAll()
                 WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
                                                         modifiedSince: .distantPast) { done = true }
+            }
+        }
+    }
+}
+
+/// Sign-in carried over from the user's browser, for sites whose sign-in can't run inside the island.
+private struct SessionImportSection: View {
+    @State private var importService: SessionImport.Service = .claude
+    @State private var cookieHeader = ""
+    @State private var importResult: String?
+
+    var body: some View {
+        Section("Import session from your browser") {
+            Text("For services whose sign-in can't run inside the island (passkeys, Google): sign in in your browser, open DevTools → Network → any request to the site → Request Headers, copy the value of “cookie”, and paste it here. It works like a normal sign-in and is stored only in AI Island's web storage. Never share this text — it gives access to your account.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Picker("Service", selection: $importService) {
+                ForEach(SessionImport.Service.allCases) { Text($0.title).tag($0) }
+            }
+            SecureField("Paste the cookie header", text: $cookieHeader)
+            HStack {
+                if let importResult { Text(importResult).font(.caption).foregroundStyle(.secondary) }
+                Spacer()
+                Button("Import") {
+                    let header = cookieHeader
+                    cookieHeader = "" // don't keep it around
+                    Task {
+                        let n = await SessionImport.importSession(header, for: importService)
+                        importResult = n > 0 ? "Imported \(n) cookies — the page reloaded." : "Nothing to import — check the copied text."
+                    }
+                }
+                .disabled(cookieHeader.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+    }
+}
+
+/// One shortcut: click to record new keys, × to have none, "Set shortcut" to bring one back.
+private struct ShortcutRow: View {
+    let title: String
+    @Binding var spec: HotKeySpec?
+    let fallback: HotKeySpec
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack(spacing: 6) {
+                if let current = spec {
+                    HotKeyRecorder(spec: Binding(get: { current }, set: { spec = $0 }))
+                    Button { spec = nil } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).help("No shortcut")
+                } else {
+                    Button("Set shortcut") { spec = fallback }
+                }
             }
         }
     }

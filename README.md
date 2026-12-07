@@ -42,7 +42,7 @@ and when it closes your keystrokes go straight back to where you were.
   off in Settings; nothing is downloaded or sent).
 - **Roblox Studio MCP status** — a small pill shows whether the Studio MCP bridge is running.
 - **Over full-screen apps** — no Space switch, no focus theft; focus returns to your app when it closes.
-- **Make it yours** — resize from the edges, pin it open, pick the open/close animation (Island, Elastic, Fade,
+- **Make it yours** — resize from the edges, pin it open (mouse wheel button), pick the open/close animation (Island, Elastic, Fade,
   Slide, Zoom, Instant), Liquid Glass on macOS 26.
 - **Light** — about 30 MB and ~0% CPU while collapsed; idle pages are released.
 - **Private** — no telemetry, no servers of its own, no Accessibility or Full Disk Access.

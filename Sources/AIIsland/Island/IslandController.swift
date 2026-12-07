@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 import SwiftUI
 
 /// Owns the panel and all open/close behaviour. Desktop chat state reaches it only as `IslandIndicator`.
@@ -11,17 +12,30 @@ final class IslandController {
     private let panel = IslandPanel()
     private let container = IslandContainerView()
     private var hotKey: HotKey?
+    private var pinHotKey: HotKey?
+    /// Tab keys taken from the system only while the pointer is over the open island, so they work there
+    /// even when another app is focused (and keystrokes sent by mouse tools reach the island).
+    private var nextTabHotKey: HotKey?
+    private var previousTabHotKey: HotKey?
+    private var hoverKeysOn = false
     private var openTask: Task<Void, Never>?
     private var closeTask: Task<Void, Never>?
     private var closeFallback: Task<Void, Never>?
     private var webHideTask: Task<Void, Never>?
     private var outsideClickMonitor: Any?
+    private var sideButtonMonitor: Any?
+    private var swipeMonitor: Any?
+    /// The trackpad gesture in progress: where it started, how far the fingers went, whether it acted.
+    private var swipe: Swipe?
+    private var swallowMomentum = false
+    /// A mouse-button swipe in progress: where the pointer was at the last tab switch, and whether it moved.
+    private var mouseSwipe: (start: NSPoint, moved: Bool)?
     private var observers: [NSObjectProtocol] = []
     private var hostingView: NSView?
     /// Where the island is in its open/close cycle. The window frame depends only on this, so nothing
     /// that happens mid-animation (a setting, a status change, a screen event) can resize it early.
     private enum Phase { case collapsed, opening, expanded, closing }
-    private var phase = Phase.collapsed
+    private var phase = Phase.collapsed { didSet { if phase != oldValue { updateHoverKeys() } } }
     /// Bumped on every open/close; delayed steps of an older transition see a stale value and stop.
     private var generation = 0
     /// The request the island already opened on (don't jump to it every time).
@@ -57,16 +71,35 @@ final class IslandController {
         hosting.frame = container.bounds
         panel.contentView = container
         Pointer.shared.panel = panel
+        Pointer.shared.onInsideChanged = { [weak self] _ in self?.updateHoverKeys() }
 
         container.onHoverChanged = { [weak self] inside in self?.hoverChanged(inside) }
         container.onDragStateChanged = { [weak self] dragging in self?.dragChanged(dragging) }
-        panel.onEscape = { [weak self] in self?.collapse() }
+        panel.onEscape = { [weak self] in
+            guard let self else { return }
+            if self.model.viewedImage != nil { withAnimation(.easeOut(duration: 0.15)) { self.model.viewedImage = nil } } else { self.collapse() }
+        }
 
         model.collapse = { [weak self] in self?.collapse() }
         model.openSettings = { [weak self] in self?.collapse(); self?.onOpenSettings?() }
         model.makeKey = { [weak self] in self?.panel.makeKey() }
 
         hotKey = HotKey { [weak self] in self?.toggle() }
+        pinHotKey = HotKey(number: 2) { [weak self] in self?.togglePinnedOpen() }
+        nextTabHotKey = HotKey(number: 3) { [weak self] in self?.switchTab(by: 1) }
+        previousTabHotKey = HotKey(number: 4) { [weak self] in self?.switchTab(by: -1) }
+        panel.onShortcut = { [weak self] shortcut in self?.run(shortcut) }
+        // Mouse side buttons over the open island: back = previous tab, forward = next tab.
+        // Mouse buttons over the island: the wheel button pins it open (and unpins); the side buttons
+        // switch to the previous / next tab.
+        sideButtonMonitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseDown, .otherMouseDragged, .otherMouseUp]) { [weak self] event in
+            guard let self else { return event }
+            return self.handleMouseButton(event) ? nil : event // nil: not also a page's own action ("back", open link)
+        }
+        swipeMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self else { return event }
+            return self.handleSwipe(event) ? nil : event
+        }
         applySettings()
         settings.addListener { [weak self] in self?.applySettings() }
         trackIndicator()
@@ -83,6 +116,159 @@ final class IslandController {
     }
 
     func togglePin() { model.isPinned.toggle() }
+
+    /// Opens and pins the island, or unpins it (mouse wheel button, shortcut).
+    func togglePinnedOpen() {
+        if phase == .expanded, model.isPinned {
+            model.isPinned = false
+            if !isMouseOverPanel { scheduleAutoCollapse() }
+        } else {
+            expand(focusComposer: false)
+            model.isPinned = true
+        }
+    }
+
+    private func run(_ shortcut: IslandShortcut) {
+        let action: IslandAction = switch shortcut {
+        case .pin: .pin
+        case .nextTab: .nextTab
+        case .previousTab: .previousTab
+        case .notes: .notes
+        case .newChat: .newChat
+        }
+        run(action)
+    }
+
+    /// Does an action; false if it doesn't apply right now (e.g. switching tabs while closed).
+    @discardableResult
+    private func run(_ action: IslandAction) -> Bool {
+        let open = phase == .expanded
+        switch action {
+        case .none: return false
+        case .openClose: toggle()
+        case .pin: togglePinnedOpen()
+        case .nextTab, .previousTab:
+            guard open else { return false }
+            switchTab(by: action == .nextTab ? 1 : -1)
+        case .newChat:
+            guard open else { return false }
+            NotificationCenter.default.post(name: .aiislandNewChat, object: nil)
+        case .notes:
+            guard open else { return false }
+            let d = UserDefaults.standard
+            withAnimation(.easeOut(duration: 0.18)) { d.set(!d.bool(forKey: "notesOpen"), forKey: "notesOpen") }
+        }
+        return true
+    }
+
+    /// Two-finger trackpad swipes, only where they can't get in a page's way: left/right on the top bar
+    /// or over island content that doesn't scroll sideways (not inside web pages) switch tabs; down on the
+    /// closed notch opens; up on the top bar closes. A gesture is only taken once it's clearly sideways
+    /// (or on the bar/notch), so ordinary vertical scrolling is untouched. One action per gesture.
+    private func handleSwipe(_ event: NSEvent) -> Bool {
+        guard event.window === panel, event.hasPreciseScrollingDeltas else { return false }
+        // The coasting after a swipe the island took belongs to it too (not to the tab it switched to).
+        if event.momentumPhase != [] {
+            if event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) { defer { swallowMomentum = false } }
+            return swallowMomentum
+        }
+        if event.phase.contains(.began) {
+            let mouse = NSEvent.mouseLocation
+            let barHeight = max(model.geometry.notchHeight, 30)
+            let onBar = phase == .expanded && mouse.y >= panel.frame.maxY - barHeight
+            let under = phase == .expanded && !onBar ? contentKind(at: mouse) : .other
+            swipe = Swipe(onBar: onBar, onNotch: phase == .collapsed, inContent: under != .scrollsSideways, inPage: under == .page)
+        }
+        guard var s = swipe else { return false }
+        let ended = event.phase.contains(.ended) || event.phase.contains(.cancelled)
+        if ended { swipe = nil }
+        guard s.onBar || s.onNotch || s.inContent else { return false }
+        // Fingers' own direction, whatever "natural scrolling" is set to.
+        let sign: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
+        s.dx += event.scrollingDeltaX * sign
+        s.dy += event.scrollingDeltaY * sign
+        if s.inContent, !s.taken, !s.released {
+            // Decide early: sideways → ours; up/down → the content scrolls as usual. In a web page (which may
+            // scroll sideways itself, e.g. wide code) only a long sideways swipe is taken.
+            if abs(s.dx) > (s.inPage ? 60 : 10), abs(s.dx) > abs(s.dy) * 1.5 { s.taken = true }
+            else if abs(s.dy) > 6, abs(s.dy) > abs(s.dx) { s.released = true }
+        }
+        if s.onBar || s.onNotch { s.taken = true }
+        if s.taken, !s.done {
+            if (s.onBar || s.inContent), settings.swipeTabs, abs(s.dx) > 50, abs(s.dx) > abs(s.dy) * 1.5 {
+                switchTab(by: s.dx < 0 ? 1 : -1) // fingers to the left: the next tab comes in from the right
+                s.done = true
+            } else if s.onBar, settings.swipeClose, s.dy < -40, abs(s.dy) > abs(s.dx) * 1.5 {
+                collapse()
+                s.done = true
+            } else if s.onNotch, settings.swipeOpen, s.dy > 30, abs(s.dy) > abs(s.dx) * 1.5 {
+                expand(focusComposer: false)
+                s.done = true
+            }
+        }
+        if ended { swallowMomentum = s.taken } else { swipe = s }
+        return s.taken
+    }
+
+    /// Mouse buttons over the island. The button chosen for swiping: hold it and move sideways to switch
+    /// tabs (again every 120 pt); released without moving, it does its click action instead.
+    private func handleMouseButton(_ event: NSEvent) -> Bool {
+        guard let button = MouseButton.allCases.first(where: { $0.number == event.buttonNumber }) else { return false }
+        let swipeButton = settings.mouseSwipeButton == button.rawValue
+        switch event.type {
+        case .otherMouseDown:
+            guard event.window === panel else { return false }
+            if swipeButton, phase == .expanded {
+                mouseSwipe = (NSEvent.mouseLocation, false)
+                return true
+            }
+            let action = settings.action(for: button)
+            return action != .none && run(action)
+        case .otherMouseDragged:
+            guard swipeButton, var drag = mouseSwipe else { return false }
+            let now = NSEvent.mouseLocation
+            let dx = now.x - drag.start.x, dy = now.y - drag.start.y
+            if abs(dx) > (drag.moved ? 120 : 40), abs(dx) > abs(dy) * 1.5 {
+                switchTab(by: dx < 0 ? 1 : -1) // moved left: the next tab, as with a trackpad swipe
+                drag = (now, true)
+            }
+            mouseSwipe = drag
+            return true
+        case .otherMouseUp:
+            guard swipeButton, let drag = mouseSwipe else { return false }
+            mouseSwipe = nil
+            if !drag.moved { // a plain click
+                let action = settings.action(for: button)
+                if action != .none { run(action) }
+            }
+            return true
+        default:
+            return false
+        }
+    }
+
+    private struct Swipe {
+        var onBar = false, onNotch = false, inContent = false, inPage = false
+        var dx: CGFloat = 0, dy: CGFloat = 0
+        var taken = false, released = false, done = false
+    }
+
+    private enum ContentKind { case page, scrollsSideways, other }
+
+    /// What's under the pointer: a web page, island content that scrolls sideways (a wide code block or
+    /// table in Codex), or anything else.
+    private func contentKind(at screenPoint: NSPoint) -> ContentKind {
+        guard let root = panel.contentView else { return .other }
+        var view = root.hitTest(root.convert(panel.convertPoint(fromScreen: screenPoint), from: nil))
+        while let v = view {
+            if v is WKWebView { return .page }
+            if let scroll = v as? NSScrollView, let doc = scroll.documentView, doc.frame.width > scroll.contentView.bounds.width + 1 {
+                return .scrollsSideways
+            }
+            view = v.superview
+        }
+        return .other
+    }
 
     func expand(focusComposer: Bool) {
         openTask?.cancel()
@@ -119,7 +305,7 @@ final class IslandController {
         model.isHovering = isMouseOverPanel
         if focusComposer { focus() }
         let shown = indicator
-        let request = codex.approvals.first?.id ?? activity.waiting.first?.id
+        let request = codex.approvals.first?.id ?? (settings.claudeStatus && settings.isEnabled(.claude) ? activity.waiting.first?.id : nil)
         let newRequest = shown.kind == .attention && request != lastRequestShown
         lastRequestShown = request
         if shown.kind == .completed || newRequest, let target = shown.target { jump(to: target, mayReload: false) }
@@ -150,6 +336,14 @@ final class IslandController {
         case .tab(let id):
             if let tab = settings.visibleTabs.first(where: { $0.id == id }) { select(tab) }
         }
+    }
+
+    /// Next / previous tab, wrapping around.
+    private func switchTab(by step: Int) {
+        let tabs = settings.visibleTabs
+        guard tabs.count > 1, let i = tabs.firstIndex(where: { $0.id == settings.selectedTab.id }) else { return }
+        select(tabs[(i + step + tabs.count) % tabs.count])
+        if !settings.selectedTab.isNative { focus() }
     }
 
     private func select(_ tab: WebTab) {
@@ -301,6 +495,15 @@ final class IslandController {
         return p.x >= f.minX - 1 && p.x <= f.maxX + 1 && p.y >= f.minY - 1 && p.y <= f.maxY + slack
     }
 
+    /// Takes the tab keys while the pointer is over the open island; gives them back when it leaves.
+    private func updateHoverKeys() {
+        let want = phase == .expanded && Pointer.shared.isInside
+        guard want != hoverKeysOn else { return }
+        hoverKeysOn = want
+        nextTabHotKey?.register(want ? settings.shortcuts[.nextTab] : nil)
+        previousTabHotKey?.register(want ? settings.shortcuts[.previousTab] : nil)
+    }
+
     private func hoverChanged(_ inside: Bool) {
         // Ignore an "exit" while the cursor is in fact still over the panel (e.g. at the very top edge).
         var inside = inside || isMouseOverPanel
@@ -386,7 +589,7 @@ final class IslandController {
     private func focus() {
         panel.makeKey()
         // Put the cursor straight into the service's own message box.
-        guard !settings.selectedTab.isNative else { return } // Codex: its own field takes focus on click
+        guard !settings.selectedTab.isNative, settings.visibleTabs.contains(settings.selectedTab) else { return } // Codex focuses itself
         let web = RemoteWebViewPool.shared.webView(for: settings.selectedTab, model: model)
         web.isHidden = false // it's hidden while collapsed; a hidden view can't take focus
         panel.makeFirstResponder(web)
@@ -435,7 +638,8 @@ final class IslandController {
         if let waiting = codex.approvals.first {
             return IslandIndicator(kind: .attention, source: WebTab.codex.id, target: .codex(threadID: waiting.threadID))
         }
-        let desktop = activity.indicator
+        let claudeOn = settings.claudeStatus && settings.isEnabled(.claude)
+        let desktop = claudeOn ? activity.indicator : IslandIndicator()
         if desktop.kind == .attention { return desktop }
         var busy = web.busyTabs
         // The Claude tab shows the same Desktop chats (Remote Control): don't count a running chat twice.
@@ -563,6 +767,9 @@ final class IslandController {
         panel.collectionBehavior = behavior
         panel.sharingType = settings.showInScreenshots ? .readOnly : .none
         hotKey?.register(settings.hotKey)
+        if hoverKeysOn { hoverKeysOn = false; updateHoverKeys() } // pick up changed keys
+        pinHotKey?.register(settings.shortcuts[.pin])
+        panel.shortcuts = settings.shortcuts.filter { !$0.key.global }
         let wasExpanded = model.isExpanded
         layoutPanel()
         if wasExpanded { model.isHovering = isMouseOverPanel || model.isHovering }

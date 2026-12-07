@@ -322,7 +322,7 @@ final class CodexStore {
         let list = data.jsonObject["data"] as? [[String: Any]] ?? []
         threads = list.compactMap(Self.thread(from:))
         if selectedID == nil { // just started: the chat that was open last time
-            let last = UserDefaults.standard.string(forKey: "codexLastChat")
+            let last = AppSettings.shared.reopenLastChat ? UserDefaults.standard.string(forKey: "codexLastChat") : nil
             selectedID = threads.first { $0.id == last }?.id ?? threads.first?.id
         }
         if let id = selectedID { await open(id) }

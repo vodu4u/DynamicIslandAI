@@ -5,7 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let activity = DesktopActivity()
     private let webActivity = WebActivity()
     private let codex = CodexStore()
-    private lazy var settingsWindow = SettingsWindowController(settings: settings)
+    private lazy var settingsWindow = SettingsWindowController(settings: settings, codex: codex)
     private var island: IslandController?
     private var statusItem: NSStatusItem?
     /// Keeps App Nap from delaying hover and open/close timing (the Mac can still sleep).
@@ -46,13 +46,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let settings = self.settings
         let shouldNotify = { [weak island] in settings.notifyWhenDone && island?.model.isExpanded == false }
         activity.onCompleted = { title, bridge in
-            if shouldNotify() { notifier.post(source: "Claude", title: title, target: .claude(bridgeSessionID: bridge)) }
+            if shouldNotify(), settings.claudeStatus, settings.isEnabled(.claude) { notifier.post(source: "Claude", title: title, target: .claude(bridgeSessionID: bridge)) }
         }
         codex.onTurnFinished = { thread in
             if shouldNotify() { notifier.post(source: "Codex", title: thread.title, target: .codex(threadID: thread.id)) }
         }
         activity.onWaiting = { chat in
-            if shouldNotify() {
+            if shouldNotify(), settings.claudeStatus, settings.isEnabled(.claude) {
                 let what = chat.reason == "input needed" ? "a question for you" : "needs your permission"
                 notifier.post(source: "Claude", title: chat.title.map { "\($0): \(what)" }, target: .claude(bridgeSessionID: chat.bridgeSessionID), waiting: true)
             }
@@ -103,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             update.isHidden = Updater.shared.available == nil
             update.title = "Update to \(Updater.shared.available ?? "")…"
         }
-        statusItem?.menu?.item(withTag: 1)?.title = "Open Island (\(settings.hotKey.displayString))"
+        statusItem?.menu?.item(withTag: 1)?.title = settings.hotKey.map { "Open Island (\($0.displayString))" } ?? "Open Island"
     }
 
     private func makeMenu() -> NSMenu {

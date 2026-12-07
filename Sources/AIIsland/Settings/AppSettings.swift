@@ -1,7 +1,7 @@
 import AppKit
 import Observation
 
-struct HotKeySpec: Codable, Equatable {
+struct HotKeySpec: Codable, Equatable, Hashable {
     var keyCode: UInt32
     /// NSEvent.ModifierFlags raw value (command/option/control/shift only).
     var modifiers: UInt
@@ -24,11 +24,90 @@ enum KeyNames {
         let map: [UInt32: String] = [
             0: "A", 11: "B", 8: "C", 2: "D", 14: "E", 3: "F", 5: "G", 4: "H", 34: "I", 38: "J", 40: "K", 37: "L",
             46: "M", 45: "N", 31: "O", 35: "P", 12: "Q", 15: "R", 1: "S", 17: "T", 32: "U", 9: "V", 13: "W",
-            7: "X", 16: "Y", 6: "Z", 49: "Space", 36: "↩", 50: "`", 18: "1", 19: "2", 20: "3", 21: "4", 23: "5",
+            7: "X", 16: "Y", 6: "Z", 30: "]", 33: "[", 123: "←", 124: "→", 125: "↓", 126: "↑", 49: "Space", 36: "↩", 50: "`", 18: "1", 19: "2", 20: "3", 21: "4", 23: "5",
             22: "6", 26: "7", 28: "8", 25: "9", 29: "0", 122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5",
             97: "F6", 98: "F7", 100: "F8", 101: "F9", 109: "F10", 103: "F11", 111: "F12",
         ]
         return map[keyCode] ?? "#\(keyCode)"
+    }
+}
+
+/// Shortcuts the user can set. "Global" ones work everywhere; the others while the island is open.
+enum IslandShortcut: String, CaseIterable, Identifiable, Codable {
+    case pin, nextTab, previousTab, notes, newChat
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .pin: "Pin / unpin the island"
+        case .nextTab: "Next tab"
+        case .previousTab: "Previous tab"
+        case .notes: "Show / hide notes"
+        case .newChat: "New Codex chat"
+        }
+    }
+
+    var global: Bool { self == .pin }
+
+    static let defaults: [IslandShortcut: HotKeySpec] = [
+        .pin: HotKeySpec(keyCode: 35 /* P */, modifiers: NSEvent.ModifierFlags([.control, .option]).rawValue),
+        // ⌥⌘→ / ⌥⌘←: the browsers' tab keys (and what mouse tools like LinearMouse send for a swipe).
+        .nextTab: HotKeySpec(keyCode: 124 /* → */, modifiers: NSEvent.ModifierFlags([.command, .option]).rawValue),
+        .previousTab: HotKeySpec(keyCode: 123 /* ← */, modifiers: NSEvent.ModifierFlags([.command, .option]).rawValue),
+        .notes: HotKeySpec(keyCode: 45 /* N */, modifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue),
+        .newChat: HotKeySpec(keyCode: 45 /* N */, modifiers: NSEvent.ModifierFlags([.command]).rawValue),
+    ]
+}
+
+extension HotKeySpec {
+    func matches(_ event: NSEvent) -> Bool {
+        UInt32(event.keyCode) == keyCode
+            && event.modifierFlags.intersection([.command, .option, .control, .shift]).rawValue == modifiers
+    }
+}
+
+/// Something the island can do, whatever triggers it (keys, a mouse button, a swipe).
+enum IslandAction: String, CaseIterable, Identifiable {
+    case none, openClose, pin, nextTab, previousTab, notes, newChat
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .none: "Nothing"
+        case .openClose: "Open / close the island"
+        case .pin: "Pin / unpin the island"
+        case .nextTab: "Next tab"
+        case .previousTab: "Previous tab"
+        case .notes: "Show / hide notes"
+        case .newChat: "New Codex chat"
+        }
+    }
+}
+
+enum MouseButton: String, CaseIterable, Identifiable {
+    case wheel, back, forward
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .wheel: "Wheel button (click)"
+        case .back: "Back button"
+        case .forward: "Forward button"
+        }
+    }
+    var number: Int { self == .wheel ? 2 : self == .back ? 3 : 4 }
+    var defaultAction: IslandAction { self == .wheel ? .pin : self == .back ? .previousTab : .nextTab }
+}
+
+/// How the island moves from one tab to the next.
+enum TabAnimation: String, CaseIterable, Identifiable {
+    case slide, fade, zoom, none
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .slide: "Slide"
+        case .fade: "Fade"
+        case .zoom: "Zoom"
+        case .none: "None"
+        }
     }
 }
 
@@ -49,7 +128,14 @@ final class AppSettings {
     var openOnHover: Bool { didSet { d.set(openOnHover, forKey: "openOnHover"); changed() } }
     var activationDelayMs: Double { didSet { d.set(activationDelayMs, forKey: "activationDelayMs"); changed() } }
     var closingDelayMs: Double { didSet { d.set(closingDelayMs, forKey: "closingDelayMs"); changed() } }
-    var hotKey: HotKeySpec { didSet { d.set(try? JSONEncoder().encode(hotKey), forKey: "hotKey"); changed() } }
+    /// Opens and closes the island from anywhere (nil = no shortcut).
+    var hotKey: HotKeySpec? {
+        didSet {
+            if let hotKey { d.set(try? JSONEncoder().encode(hotKey), forKey: "hotKey") }
+            d.set(hotKey == nil, forKey: "hotKeyRemoved")
+            changed()
+        }
+    }
     var showInFullscreen: Bool { didSet { d.set(showInFullscreen, forKey: "showInFullscreen"); changed() } }
     var showInScreenshots: Bool { didSet { d.set(showInScreenshots, forKey: "showInScreenshots"); changed() } }
     var selectedWebAppRaw: String { didSet { d.set(selectedWebAppRaw, forKey: "selectedWebApp"); changed() } }
@@ -103,11 +189,41 @@ final class AppSettings {
     var compactIndicator: Bool { didSet { d.set(compactIndicator, forKey: "compactIndicator"); changed() } }
     /// macOS notification when a chat finishes while the island is closed.
     var notifyWhenDone: Bool { didSet { d.set(notifyWhenDone, forKey: "notifyWhenDone"); changed() } }
-    /// Roblox Studio MCP status in the island's top bar.
+    /// Roblox Studio / Unity status in the island's top bar.
     var showRobloxStatus: Bool { didSet { d.set(showRobloxStatus, forKey: "showRobloxStatus"); changed() } }
 
     /// Look for a newer release on GitHub once a day.
     var checkForUpdates: Bool { didSet { d.set(checkForUpdates, forKey: "checkForUpdates"); changed() } }
+
+    /// Claude Desktop chats' status (working / done / waiting) in the notch.
+    var claudeStatus: Bool { didSet { d.set(claudeStatus, forKey: "claudeStatus"); changed() } }
+    /// Open the chat that was open last time (in every AI tab) when the app starts.
+    var reopenLastChat: Bool { didSet { d.set(reopenLastChat, forKey: "reopenLastChat"); changed() } }
+    /// What each mouse button does over the island.
+    var mouseActions: [String: String] { didSet { d.set(mouseActions, forKey: "mouseActions"); changed() } }
+    func action(for button: MouseButton) -> IslandAction { mouseActions[button.rawValue].flatMap(IslandAction.init) ?? button.defaultAction }
+    func setAction(_ action: IslandAction, for button: MouseButton) { mouseActions[button.rawValue] = action.rawValue }
+    /// Hold this mouse button and move sideways over the island to switch tabs ("" = off).
+    var mouseSwipeButton: String { didSet { d.set(mouseSwipeButton, forKey: "mouseSwipeButton"); changed() } }
+    /// Two-finger swipes: left/right on the top bar switch tabs; down on the notch opens; up on the top bar closes.
+    var swipeTabs: Bool { didSet { d.set(swipeTabs, forKey: "swipeTabs"); changed() } }
+    var swipeOpen: Bool { didSet { d.set(swipeOpen, forKey: "swipeOpen"); changed() } }
+    var swipeClose: Bool { didSet { d.set(swipeClose, forKey: "swipeClose"); changed() } }
+    /// How switching tabs looks, and its speed (1 = normal).
+    var tabAnimationRaw: String { didSet { d.set(tabAnimationRaw, forKey: "tabAnimation"); changed() } }
+    var tabAnimationSpeed: Double { didSet { d.set(tabAnimationSpeed, forKey: "tabAnimationSpeed"); changed() } }
+    var tabAnimation: TabAnimation { TabAnimation(rawValue: tabAnimationRaw) ?? .slide }
+    /// Shortcuts besides the one that opens the island (nil = not set).
+    var shortcuts: [IslandShortcut: HotKeySpec] {
+        didSet { d.set(try? JSONEncoder().encode(Dictionary(uniqueKeysWithValues: shortcuts.map { ($0.key.rawValue, $0.value) })), forKey: "shortcuts"); changed() }
+    }
+
+    func isEnabled(_ tab: WebTab) -> Bool { !hiddenWebAppsRaw.contains(tab.id) }
+
+    func setEnabled(_ tab: WebTab, _ on: Bool) {
+        if on { hiddenWebAppsRaw.removeAll { $0 == tab.id } }
+        else if !hiddenWebAppsRaw.contains(tab.id) { hiddenWebAppsRaw.append(tab.id) }
+    }
 
     /// Keys of features that no longer exist; deleted once so nothing stale lingers.
     private static let obsoleteKeys = [
@@ -124,14 +240,15 @@ final class AppSettings {
             "selectedWebApp": WebTab.claude.id,
             "panelWidth": 800.0, "panelHeight": 600.0, "animationSpeed": 1.0, "cornerRadius": 22.0,
             "liquidGlass": false, "compactIndicator": false, "openAnimation": "island", "closeAnimation": "island",
-            "notifyWhenDone": false, "showRobloxStatus": true, "checkForUpdates": true,
+            "notifyWhenDone": false, "showRobloxStatus": true, "checkForUpdates": true, "claudeStatus": true, "reopenLastChat": true, "swipeTabs": true, "mouseSwipeButton": "wheel", "swipeOpen": false, "swipeClose": false, "tabAnimation": "slide", "tabAnimationSpeed": 1.0,
         ])
         launchAtLogin = d.bool(forKey: "launchAtLogin")
         showMenuBarIcon = d.bool(forKey: "showMenuBarIcon")
         openOnHover = d.bool(forKey: "openOnHover")
         activationDelayMs = d.double(forKey: "activationDelayMs")
         closingDelayMs = d.double(forKey: "closingDelayMs")
-        hotKey = d.data(forKey: "hotKey").flatMap { try? JSONDecoder().decode(HotKeySpec.self, from: $0) } ?? .default
+        hotKey = d.bool(forKey: "hotKeyRemoved") ? nil
+            : d.data(forKey: "hotKey").flatMap { try? JSONDecoder().decode(HotKeySpec.self, from: $0) } ?? .default
         showInFullscreen = d.bool(forKey: "showInFullscreen")
         showInScreenshots = d.bool(forKey: "showInScreenshots")
         selectedWebAppRaw = d.string(forKey: "selectedWebApp") ?? WebTab.claude.id
@@ -145,8 +262,34 @@ final class AppSettings {
         compactIndicator = d.bool(forKey: "compactIndicator")
         notifyWhenDone = d.bool(forKey: "notifyWhenDone")
         checkForUpdates = d.bool(forKey: "checkForUpdates")
+        claudeStatus = d.bool(forKey: "claudeStatus")
+        reopenLastChat = d.object(forKey: "claudeReopenLast") as? Bool ?? d.bool(forKey: "reopenLastChat")
+        d.removeObject(forKey: "claudeReopenLast")
+        tabAnimationRaw = d.string(forKey: "tabAnimation") ?? "slide"
+        tabAnimationSpeed = d.double(forKey: "tabAnimationSpeed")
+        mouseActions = d.dictionary(forKey: "mouseActions") as? [String: String] ?? [:]
+        swipeTabs = d.bool(forKey: "swipeTabs")
+        mouseSwipeButton = d.string(forKey: "mouseSwipeButton") ?? "wheel"
+        swipeOpen = d.bool(forKey: "swipeOpen")
+        swipeClose = d.bool(forKey: "swipeClose")
+        let saved = d.data(forKey: "shortcuts").flatMap { try? JSONDecoder().decode([String: HotKeySpec].self, from: $0) }
+        shortcuts = saved.map { Dictionary(uniqueKeysWithValues: $0.compactMap { k, v in IslandShortcut(rawValue: k).map { ($0, v) } }) }
+            ?? IslandShortcut.defaults
         showRobloxStatus = d.bool(forKey: "showRobloxStatus")
         openAnimationRaw = d.string(forKey: "openAnimation") ?? "island"
         closeAnimationRaw = d.string(forKey: "closeAnimation") ?? "island"
+        if d.data(forKey: "shortcuts") != nil, !d.bool(forKey: "shortcutsNewChatAdded") { // added later: keep ⌘N working
+            shortcuts[.newChat] = IslandShortcut.defaults[.newChat]
+        }
+        d.set(true, forKey: "shortcutsNewChatAdded")
+        // The old tab keys (⇧⌘] / ⇧⌘[) move to ⌥⌘→ / ⌥⌘← unless the user chose their own.
+        if !d.bool(forKey: "shortcutsArrowTabs") {
+            let old: [IslandShortcut: UInt32] = [.nextTab: 30, .previousTab: 33]
+            for (key, code) in old where shortcuts[key]?.keyCode == code
+                && shortcuts[key]?.modifiers == NSEvent.ModifierFlags([.command, .shift]).rawValue {
+                shortcuts[key] = IslandShortcut.defaults[key]
+            }
+            d.set(true, forKey: "shortcutsArrowTabs")
+        }
     }
 }
