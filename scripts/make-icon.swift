@@ -35,21 +35,23 @@ func render(_ px: Int) -> Data {
     ctx.addPath(bodyPath)
     ctx.clip()
     let bg = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
-        NSColor(red: 0.16, green: 0.17, blue: 0.24, alpha: 1).cgColor,
-        NSColor(red: 0.05, green: 0.05, blue: 0.08, alpha: 1).cgColor,
+        NSColor(red: 0.17, green: 0.17, blue: 0.23, alpha: 1).cgColor,
+        NSColor(red: 0.10, green: 0.10, blue: 0.14, alpha: 1).cgColor,
     ] as CFArray, locations: [0, 1])!
     ctx.drawLinearGradient(bg, start: CGPoint(x: body.midX, y: body.maxY), end: CGPoint(x: body.midX, y: body.minY), options: [])
 
     // Glow below the island: warm (left) to cool (right), like several AIs at work.
-    let pillW = body.width * 0.56, pillH = body.width * 0.17
-    let pill = CGRect(x: body.midX - pillW / 2, y: body.maxY - body.height * 0.24 - pillH / 2, width: pillW, height: pillH)
-    for (color, dx) in [(NSColor(red: 1.0, green: 0.55, blue: 0.30, alpha: 0.55), -0.16),
-                        (NSColor(red: 0.62, green: 0.45, blue: 1.0, alpha: 0.45), 0.0),
-                        (NSColor(red: 0.30, green: 0.70, blue: 1.0, alpha: 0.55), 0.16)] {
-        let c = CGPoint(x: pill.midX + body.width * dx, y: pill.minY - pillH * 0.35)
+    // The island, centred: the whole icon is about it.
+    let pillW = body.width * 0.62, pillH = body.width * 0.21
+    let pill = CGRect(x: body.midX - pillW / 2, y: body.midY - pillH / 2, width: pillW, height: pillH)
+    // Warm on the left, cool on the right, softly lighting the island from behind.
+    for (color, dx) in [(NSColor(red: 1.0, green: 0.42, blue: 0.32, alpha: 0.38), -0.2),
+                        (NSColor(red: 0.62, green: 0.45, blue: 1.0, alpha: 0.22), 0.0),
+                        (NSColor(red: 0.30, green: 0.62, blue: 1.0, alpha: 0.38), 0.2)] {
+        let c = CGPoint(x: pill.midX + body.width * dx, y: pill.midY)
         let glow = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
                               colors: [color.cgColor, color.withAlphaComponent(0).cgColor] as CFArray, locations: [0, 1])!
-        ctx.drawRadialGradient(glow, startCenter: c, startRadius: 0, endCenter: c, endRadius: body.width * 0.36, options: [])
+        ctx.drawRadialGradient(glow, startCenter: c, startRadius: 0, endCenter: c, endRadius: body.width * 0.3, options: [])
     }
 
     // The island itself.
@@ -66,7 +68,7 @@ func render(_ px: Int) -> Data {
     ctx.strokePath()
 
     // Activity dot inside the island (right side), like the live status indicator.
-    let d = pillH * 0.26
+    let d = pillH * 0.24
     let dot = CGRect(x: pill.maxX - pillH * 0.5 - d / 2, y: pill.midY - d / 2, width: d, height: d)
     let dotGrad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
         NSColor(red: 0.45, green: 0.95, blue: 0.65, alpha: 1).cgColor,
@@ -79,8 +81,8 @@ func render(_ px: Int) -> Data {
     ctx.restoreGState()
 
     // Four-point spark on the left: the agent working inside the island.
-    let c = CGPoint(x: pill.minX + pillH * 0.55, y: pill.midY)
-    let r = pillH * 0.30, w = r * 0.28
+    let c = CGPoint(x: pill.minX + pillH * 0.6, y: pill.midY)
+    let r = pillH * 0.34, w = r * 0.16
     let spark = CGMutablePath()
     spark.move(to: CGPoint(x: c.x, y: c.y + r))
     spark.addQuadCurve(to: CGPoint(x: c.x + r, y: c.y), control: CGPoint(x: c.x + w, y: c.y + w))
@@ -91,8 +93,8 @@ func render(_ px: Int) -> Data {
     ctx.addPath(spark)
     ctx.clip()
     let sparkGrad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
-        NSColor(red: 1.0, green: 0.78, blue: 0.55, alpha: 1).cgColor,
-        NSColor(red: 0.62, green: 0.70, blue: 1.0, alpha: 1).cgColor,
+        NSColor(red: 1.0, green: 0.55, blue: 0.45, alpha: 1).cgColor,
+        NSColor(red: 0.50, green: 0.66, blue: 1.0, alpha: 1).cgColor,
     ] as CFArray, locations: [0, 1])!
     ctx.drawLinearGradient(sparkGrad, start: CGPoint(x: c.x - r, y: c.y + r), end: CGPoint(x: c.x + r, y: c.y - r), options: [])
     ctx.restoreGState()
