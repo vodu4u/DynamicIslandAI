@@ -144,6 +144,51 @@ enum ListEditing {
         return Edit(range: selection, text: mark + s.substring(with: selection) + mark,
                     selection: NSRange(location: selection.location + n, length: selection.length))
     }
+
+    /// ~~Strikethrough~~ on or off. A selection inside one line is struck as it is; with nothing selected
+    /// (or across lines) each line's text is, after its bullet or checkbox — handy for marking tasks done.
+    static func strike(_ text: String, _ selection: NSRange) -> Edit {
+        let s = text as NSString
+        let first = lineRange(s, at: selection.location), last = lineRange(s, at: max(selection.location, NSMaxRange(selection) - 1))
+        if selection.length > 0, first == last {
+            let picked = s.substring(with: selection)
+            if picked.count >= 4, picked.hasPrefix("~~"), picked.hasSuffix("~~") { // the marks were selected too
+                let inner = String(picked.dropFirst(2).dropLast(2))
+                return Edit(range: selection, text: inner, selection: NSRange(location: selection.location, length: (inner as NSString).length))
+            }
+            return wrap(text, selection, with: "~~")
+        }
+        // Whole lines: the text after any indent, bullet or checkbox.
+        var pieces: [NSRange] = []
+        var position = first.location
+        while position <= last.location {
+            let line = lineRange(s, at: position)
+            var start = item(s, at: line.location)?.contentStart ?? line.location
+            while start < NSMaxRange(line), s.character(at: start) == 32 || s.character(at: start) == 9 { start += 1 }
+            if start < NSMaxRange(line) { pieces.append(NSRange(location: start, length: NSMaxRange(line) - start)) }
+            let next = s.lineRange(for: NSRange(location: line.location, length: 0))
+            guard NSMaxRange(next) > position else { break }
+            position = NSMaxRange(next)
+        }
+        guard !pieces.isEmpty else { return Edit(range: selection, text: s.substring(with: selection), selection: selection) }
+        func struck(_ r: NSRange) -> Bool { let t = s.substring(with: r); return t.count >= 4 && t.hasPrefix("~~") && t.hasSuffix("~~") }
+        let unstrike = pieces.allSatisfy(struck)
+        let block = NSRange(location: first.location, length: NSMaxRange(last) - first.location)
+        let out = NSMutableString(string: s.substring(with: block))
+        for r in pieces.reversed() {
+            let local = NSRange(location: r.location - block.location, length: r.length)
+            if unstrike {
+                out.replaceCharacters(in: NSRange(location: local.location + local.length - 2, length: 2), with: "")
+                out.replaceCharacters(in: NSRange(location: local.location, length: 2), with: "")
+            } else if !struck(r) {
+                out.insert("~~", at: local.location + local.length)
+                out.insert("~~", at: local.location)
+            }
+        }
+        let caret = block.location + out.length
+        return Edit(range: block, text: out as String,
+                    selection: selection.length == 0 ? NSRange(location: caret, length: 0) : NSRange(location: block.location, length: out.length))
+    }
 }
 
 /// How the draft looks while typing: bold is bold, code is code, list items hang under their text.
@@ -218,4 +263,5 @@ extension NSTextView {
 
     func toggleList(numbered: Bool) { _ = perform(ListEditing.toggleList(string, selectedRange(), numbered: numbered)) }
     func wrap(_ mark: String) { _ = perform(ListEditing.wrap(string, selectedRange(), with: mark)) }
+    @objc func toggleStrikethroughMarkdown(_ sender: Any?) { _ = perform(ListEditing.strike(string, selectedRange())) }
 }

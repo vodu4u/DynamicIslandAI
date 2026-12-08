@@ -191,6 +191,7 @@ enum NotesFormat {
 enum NotesStyle {
     private static let box = try! NSRegularExpression(pattern: #"^[ \t]*[-*+] +\[([ xX])\] "#, options: .anchorsMatchLines)
     private static let heading = try! NSRegularExpression(pattern: #"^(#{1,3}) +.*$"#, options: .anchorsMatchLines)
+    private static let struck = try! NSRegularExpression(pattern: #"(~~)(?=\S)([^\n]+?)(?<=\S)(~~)"#)
 
     static func apply(to view: NSTextView) {
         guard !view.hasMarkedText(), let storage = view.textStorage else { return }
@@ -206,6 +207,11 @@ enum NotesStyle {
                 let rest = NSRange(location: NSMaxRange(m.range), length: max(0, NSMaxRange(line) - NSMaxRange(m.range)))
                 storage.addAttributes([.foregroundColor: NSColor.white.withAlphaComponent(0.4), .strikethroughStyle: NSUnderlineStyle.single.rawValue], range: rest)
             }
+        }
+        // ~~Done~~: faded and struck through, the marks themselves barely visible.
+        for m in struck.matches(in: s as String, range: NSRange(location: 0, length: s.length)) {
+            storage.addAttributes([.foregroundColor: NSColor.white.withAlphaComponent(0.4), .strikethroughStyle: NSUnderlineStyle.single.rawValue], range: m.range(at: 2))
+            for i in [1, 3] { storage.addAttribute(.foregroundColor, value: NSColor.white.withAlphaComponent(0.18), range: m.range(at: i)) }
         }
         for m in heading.matches(in: s as String, range: NSRange(location: 0, length: s.length)) {
             let level = m.range(at: 1).length
@@ -281,6 +287,17 @@ final class NotesTextView: NSTextView {
             }
         }
         super.mouseDown(with: event)
+    }
+
+    /// Right-click: Strikethrough first (to mark a task done), then the usual text menu.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event) ?? NSMenu()
+        let item = NSMenuItem(title: "Strikethrough", action: #selector(toggleStrikethroughMarkdown(_:)), keyEquivalent: "x")
+        item.keyEquivalentModifierMask = [.command, .shift]
+        item.target = self
+        menu.insertItem(item, at: 0)
+        menu.insertItem(.separator(), at: 1)
+        return menu
     }
 
     override func becomeFirstResponder() -> Bool {

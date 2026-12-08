@@ -59,6 +59,7 @@ final class IslandPanel: NSPanel {
             case (14, false): field.wrap("`"); return true            // E
             case (26, true): field.toggleList(numbered: true); return true  // ⇧7
             case (28, true): field.toggleList(numbered: false); return true // ⇧8
+            case (7, true) where field is NotesTextView: field.toggleStrikethroughMarkdown(nil); return true // ⇧X
             default: break
             }
         }
