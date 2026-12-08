@@ -189,12 +189,38 @@ private struct GeneralSettings: View {
                     .help("In every AI tab: Claude, Codex.")
                 Toggle("Show over full-screen apps", isOn: $settings.showInFullscreen)
                 Toggle("Show in screenshots & screen recordings", isOn: $settings.showInScreenshots)
+                Toggle("Show game engine status (Roblox Studio, Unity)", isOn: $settings.showRobloxStatus)
+            }
+            Section("When a chat finishes") {
+                Toggle("Play a sound", isOn: $settings.finishSound)
+                if settings.finishSound {
+                    Picker("Sound", selection: $settings.finishSoundName) {
+                        ForEach(FinishSound.names, id: \.self) { Text($0).tag($0) }
+                    }
+                    .onChange(of: settings.finishSoundName) { _, name in FinishSound.play(name) } // hear it while choosing
+                }
+                Toggle("Move the notch", isOn: $settings.finishAnimation)
+                if settings.finishAnimation {
+                    Picker("Move", selection: $settings.finishAnimationStyle) {
+                        ForEach(FinishAnimation.allCases) { Text($0.title).tag($0.rawValue) }
+                    }
+                    LabeledContent("Duration") {
+                        Slider(value: $settings.finishAnimationDuration, in: 0.3...3, step: 0.1)
+                        Text(String(format: "%.1f s", settings.finishAnimationDuration)).monospacedDigit().frame(width: 64, alignment: .trailing)
+                    }
+                    LabeledContent("Speed") {
+                        Slider(value: $settings.finishAnimationSpeed, in: 0.5...6, step: 0.5)
+                        Text(String(format: "%.1f / s", settings.finishAnimationSpeed)).monospacedDigit().frame(width: 64, alignment: .trailing)
+                    }
+                }
+                Toggle("Also while the island is open", isOn: $settings.finishFeedbackWhenOpen)
+                Button("Try it") { NotificationCenter.default.post(name: .previewFinishFeedback, object: nil) }
+                    .help("Plays the sound and the notch move now (the move shows while the island is closed)")
                 Toggle("Notify me when a chat finishes or needs me", isOn: Binding(get: { settings.notifyWhenDone }, set: { on in
                     settings.notifyWhenDone = on
                     if on { Task { if await !Notifier.shared.requestPermission() { settings.notifyWhenDone = false } } }
                 }))
                 .help("A macOS notification when Claude, Codex or a web tab finishes, or Claude or Codex waits for your decision, while the island is closed. Click it to open that chat.")
-                Toggle("Show game engine status (Roblox Studio, Unity)", isOn: $settings.showRobloxStatus)
             }
             Section("System") {
                 Toggle("Launch at login", isOn: Binding(get: { settings.launchAtLogin }, set: { on in setLaunchAtLogin(on) }))
@@ -405,6 +431,7 @@ struct HotKeyRecorder: View {
 
 extension Notification.Name {
     static let previewIslandAnimation = Notification.Name("AIIslandPreviewAnimation")
+    static let previewFinishFeedback = Notification.Name("AIIslandPreviewFinishFeedback")
 }
 
 enum AppLifecycle {

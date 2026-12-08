@@ -22,6 +22,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         island.start()
         self.island = island
         wireCompletions(island)
+        NotificationCenter.default.addObserver(forName: .previewFinishFeedback, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.island?.playFinishFeedback(preview: true) }
+        }
         NotificationCenter.default.addObserver(forName: .previewIslandAnimation, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.island?.previewAnimations() }
         }
@@ -32,6 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.addListener { [weak self] in self?.updateStatusItem() }
         if let i = CommandLine.arguments.firstIndex(of: "--diag-tabs"), i + 1 < CommandLine.arguments.count {
             Task { await Diagnostics.tabs(island: island, settings: settings, log: CommandLine.arguments[i + 1]); exit(0) }
+        }
+        if CommandLine.arguments.contains("--try-finish") { // self-check: the "done" feedback a few seconds after launch
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.island?.playFinishFeedback(preview: true) }
         }
         if CommandLine.arguments.contains("--open") { // handy for testing (delayed so the animation is visible)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.openIsland() }
@@ -45,10 +51,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notifier.open = { [weak island] target in island?.open(target) }
         let settings = self.settings
         let shouldNotify = { [weak island] in settings.notifyWhenDone && island?.model.isExpanded == false }
-        activity.onCompleted = { title, bridge in
+        let claudeOn = { settings.claudeStatus && settings.isEnabled(.claude) }
+        activity.onCompleted = { [weak island] title, bridge in
+            if claudeOn() { island?.playFinishFeedback() }
             if shouldNotify(), settings.claudeStatus, settings.isEnabled(.claude) { notifier.post(source: "Claude", title: title, target: .claude(bridgeSessionID: bridge)) }
         }
-        codex.onTurnFinished = { thread in
+        codex.onTurnFinished = { [weak island] thread in
+            island?.playFinishFeedback()
             if shouldNotify() { notifier.post(source: "Codex", title: thread.title, target: .codex(threadID: thread.id)) }
         }
         activity.onWaiting = { chat in
@@ -65,8 +74,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         webActivity.onDone = { tab in
             // Claude and Codex report through their own sources (with the chat's name).
-            guard tab != WebTab.claude.id, tab != WebTab.codex.id, shouldNotify(),
+            guard tab != WebTab.claude.id, tab != WebTab.codex.id,
                   let t = settings.visibleTabs.first(where: { $0.id == tab }) else { return }
+            island.playFinishFeedback()
+            guard shouldNotify() else { return }
             notifier.post(source: t.title, title: nil, target: .tab(tab))
         }
     }

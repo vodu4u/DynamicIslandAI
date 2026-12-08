@@ -24,6 +24,9 @@ final class IslandViewModel {
     var liveTabs: Set<String> = []
     /// A notebook picture shown over the whole island.
     var viewedImage: URL?
+    /// The little "done" move of the closed notch (scale from the top, and a shift).
+    var finishScale: CGFloat = 1
+    var finishOffset: CGSize = .zero
     var isPinned = false
     var expandedSize = CGSize(width: 800, height: 600)
     var collapsedWidth: CGFloat = 190

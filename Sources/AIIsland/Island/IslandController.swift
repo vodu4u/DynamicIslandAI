@@ -279,6 +279,7 @@ final class IslandController {
         }
         generation += 1
         let token = generation
+        if finishPlaying { finishTask?.cancel(); finishPlaying = false; withoutAnimation { model.finishScale = 1; model.finishOffset = .zero } }
         closeFallback?.cancel()
         wingTask?.cancel()
         webHideTask?.cancel()
@@ -720,8 +721,64 @@ final class IslandController {
 
     private func collapsedFrame(width: CGFloat? = nil) -> CGRect {
         let g = model.geometry
-        let w = width ?? model.collapsedWidth
-        return CGRect(x: g.centerX - w / 2, y: g.top - g.notchHeight, width: w, height: g.notchHeight)
+        // While the notch plays its "done" move it needs room around it, or it would be cut off.
+        let margin: CGFloat = finishPlaying ? 28 : 0
+        let w = (width ?? model.collapsedWidth) + margin * 2
+        return CGRect(x: g.centerX - w / 2, y: g.top - g.notchHeight - margin, width: w, height: g.notchHeight + margin)
+    }
+
+    // MARK: - "Done" feedback
+
+    private var finishPlaying = false
+    private var finishTask: Task<Void, Never>?
+
+    /// A chat finished: the chosen sound and the notch's little move (settings → When a chat finishes).
+    func playFinishFeedback(preview: Bool = false) {
+        guard preview || settings.finishFeedbackWhenOpen || phase == .collapsed else { return }
+        if settings.finishSound || preview && !settings.finishAnimation { FinishSound.play(settings.finishSoundName) }
+        guard settings.finishAnimation, phase == .collapsed else { return }
+        finishTask?.cancel()
+        finishTask = Task { [weak self] in
+            guard let self else { return }
+            // Let the wings come out first (they also resize the window).
+            try? await Task.sleep(for: .milliseconds(preview ? 0 : 550))
+            guard !Task.isCancelled, self.phase == .collapsed else { return }
+            self.finishPlaying = true
+            self.setFrame(self.collapsedFrame())
+            await self.runFinishMove()
+            self.withoutAnimation { self.model.finishScale = 1; self.model.finishOffset = .zero }
+            self.finishPlaying = false
+            if self.phase == .collapsed { self.setFrame(self.collapsedFrame()) }
+        }
+    }
+
+    private func runFinishMove() async {
+        let total = max(settings.finishAnimationDuration, 0.2)
+        let beats = max(1, Int((total * max(settings.finishAnimationSpeed, 0.5)).rounded()))
+        let beat = total / Double(beats)
+        for i in 0..<beats {
+            guard !Task.isCancelled, phase == .collapsed else { return }
+            let fade = CGFloat(beats - i) / CGFloat(beats) // each beat a little softer
+            switch settings.finishStyle {
+            case .pulse:
+                withAnimation(.easeOut(duration: beat * 0.45)) { model.finishScale = 1 + 0.16 * fade }
+                try? await Task.sleep(for: .seconds(beat * 0.45))
+                withAnimation(.easeIn(duration: beat * 0.55)) { model.finishScale = 1 }
+                try? await Task.sleep(for: .seconds(beat * 0.55))
+            case .shake:
+                withAnimation(.easeInOut(duration: beat * 0.25)) { model.finishOffset = CGSize(width: 9 * fade, height: 0) }
+                try? await Task.sleep(for: .seconds(beat * 0.25))
+                withAnimation(.easeInOut(duration: beat * 0.5)) { model.finishOffset = CGSize(width: -9 * fade, height: 0) }
+                try? await Task.sleep(for: .seconds(beat * 0.5))
+                withAnimation(.easeInOut(duration: beat * 0.25)) { model.finishOffset = .zero }
+                try? await Task.sleep(for: .seconds(beat * 0.25))
+            case .bounce:
+                withAnimation(.easeOut(duration: beat * 0.4)) { model.finishOffset = CGSize(width: 0, height: 10 * fade) }
+                try? await Task.sleep(for: .seconds(beat * 0.4))
+                withAnimation(.spring(response: beat * 0.6, dampingFraction: 0.55)) { model.finishOffset = .zero }
+                try? await Task.sleep(for: .seconds(beat * 0.6))
+            }
+        }
     }
 
     private func layoutPanel() {

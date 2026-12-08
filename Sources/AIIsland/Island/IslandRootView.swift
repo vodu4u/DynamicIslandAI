@@ -43,6 +43,8 @@ struct IslandRootView: View {
         .opacity(model.presented ? 1 : 0)
         .scaleEffect(model.presented ? 1 : model.transitionStyle.hiddenScale, anchor: .top)
         .offset(y: model.presented ? 0 : model.transitionStyle.hiddenOffset)
+        .scaleEffect(model.finishScale, anchor: .top)
+        .offset(model.finishOffset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, .dark)
     }
