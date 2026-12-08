@@ -68,6 +68,7 @@ struct SettingsView: View {
 private struct AISettings: View {
     @Bindable var settings: AppSettings
     @Bindable var codex: CodexStore
+    @State private var notifyBlocked = false
 
     var body: some View {
         Form {
@@ -85,6 +86,50 @@ private struct AISettings: View {
                         ForEach(CodexPermissions.allCases) { Text($0.label).tag($0) }
                     }
                     Text(codex.permissions.detail).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Section("Chats") {
+                Toggle("Reopen the last chat when AI Island starts", isOn: $settings.reopenLastChat)
+                    .help("In every AI tab: Claude, Codex.")
+            }
+            Section("When a chat finishes") {
+                Picker("Play sound", selection: Binding(get: { settings.finishSound ? settings.finishSoundName : "" }, set: { name in
+                    settings.finishSound = !name.isEmpty
+                    if !name.isEmpty { settings.finishSoundName = name; FinishSound.play(name) } // hear it while choosing
+                })) {
+                    Text("Nothing").tag("")
+                    Divider()
+                    ForEach(FinishSound.names, id: \.self) { Text($0).tag($0) }
+                }
+                Picker("Animate the notch", selection: Binding(get: { settings.finishAnimation ? settings.finishStyle.rawValue : "" }, set: { style in
+                    settings.finishAnimation = !style.isEmpty
+                    if !style.isEmpty { settings.finishAnimationStyle = style }
+                })) {
+                    Text("Nothing").tag("")
+                    Divider()
+                    ForEach(FinishAnimation.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                Toggle("Also while the island is open", isOn: $settings.finishFeedbackWhenOpen)
+                Button("Try it") { NotificationCenter.default.post(name: .previewFinishFeedback, object: nil) }
+                    .help("Plays the sound and the notch animation now (the animation shows while the island is closed)")
+                Toggle("Notify me when a chat finishes or needs me", isOn: Binding(get: { settings.notifyWhenDone }, set: { on in
+                    settings.notifyWhenDone = on
+                    notifyBlocked = false
+                    // Keep the choice even when macOS says no: the switch stays on and a hint says where to allow it.
+                    if on { Task { notifyBlocked = !(await Notifier.shared.requestPermission()) } }
+                }))
+                .help("A macOS notification when Claude, Codex or a web tab finishes, or Claude or Codex waits for your decision, while the island is closed. Click it to open that chat.")
+                .task { if settings.notifyWhenDone { notifyBlocked = !(await Notifier.shared.isAllowed()) } }
+                .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+                    if settings.notifyWhenDone { Task { notifyBlocked = !(await Notifier.shared.isAllowed()) } }
+                }
+                if settings.notifyWhenDone && notifyBlocked {
+                    LabeledContent {
+                        Button("Open Notification Settings") { Notifier.openSystemSettings() }
+                    } label: {
+                        Text("macOS has notifications turned off for AI Island. Allow them in System Settings → Notifications.")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
                 }
             }
             SessionImportSection()
@@ -161,7 +206,6 @@ private struct ShortcutSettings: View {
 private struct GeneralSettings: View {
     @Bindable var settings: AppSettings
     @State private var loginError: String?
-    @State private var notifyBlocked = false
 
     var body: some View {
         Form {
@@ -177,60 +221,24 @@ private struct GeneralSettings: View {
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Section("Behaviour") {
-                Toggle("Open on hover", isOn: $settings.openOnHover)
-                LabeledContent("Activation delay") {
-                    Slider(value: $settings.activationDelayMs, in: 0...1000, step: 50)
-                    Text("\(Int(settings.activationDelayMs)) ms").monospacedDigit().frame(width: 64, alignment: .trailing)
+                Picker("Open the island", selection: $settings.openOnHover) {
+                    Text("On hover").tag(true)
+                    Text("On click").tag(false)
+                }
+                .pickerStyle(.segmented)
+                if settings.openOnHover {
+                    LabeledContent("Activation delay") {
+                        Slider(value: $settings.activationDelayMs, in: 0...1000, step: 50)
+                        Text("\(Int(settings.activationDelayMs)) ms").monospacedDigit().frame(width: 64, alignment: .trailing)
+                    }
                 }
                 LabeledContent("Closing delay") {
                     Slider(value: $settings.closingDelayMs, in: 0...2000, step: 50)
                     Text("\(Int(settings.closingDelayMs)) ms").monospacedDigit().frame(width: 64, alignment: .trailing)
                 }
-                Toggle("Reopen the last chat when AI Island starts", isOn: $settings.reopenLastChat)
-                    .help("In every AI tab: Claude, Codex.")
-                Toggle("Show over full-screen apps", isOn: $settings.showInFullscreen)
-                Toggle("Show in screenshots & screen recordings", isOn: $settings.showInScreenshots)
-                Toggle("Show game engine status (Roblox Studio, Unity)", isOn: $settings.showRobloxStatus)
-            }
-            Section("When a chat finishes") {
-                Picker("Play sound", selection: Binding(get: { settings.finishSound ? settings.finishSoundName : "" }, set: { name in
-                    settings.finishSound = !name.isEmpty
-                    if !name.isEmpty { settings.finishSoundName = name; FinishSound.play(name) } // hear it while choosing
-                })) {
-                    Text("Nothing").tag("")
-                    Divider()
-                    ForEach(FinishSound.names, id: \.self) { Text($0).tag($0) }
-                }
-                Picker("Animate the notch", selection: Binding(get: { settings.finishAnimation ? settings.finishStyle.rawValue : "" }, set: { style in
-                    settings.finishAnimation = !style.isEmpty
-                    if !style.isEmpty { settings.finishAnimationStyle = style }
-                })) {
-                    Text("Nothing").tag("")
-                    Divider()
-                    ForEach(FinishAnimation.allCases) { Text($0.title).tag($0.rawValue) }
-                }
-                Toggle("Also while the island is open", isOn: $settings.finishFeedbackWhenOpen)
-                Button("Try it") { NotificationCenter.default.post(name: .previewFinishFeedback, object: nil) }
-                    .help("Plays the sound and the notch animation now (the animation shows while the island is closed)")
-                Toggle("Notify me when a chat finishes or needs me", isOn: Binding(get: { settings.notifyWhenDone }, set: { on in
-                    settings.notifyWhenDone = on
-                    notifyBlocked = false
-                    // Keep the choice even when macOS says no: the switch stays on and a hint says where to allow it.
-                    if on { Task { notifyBlocked = !(await Notifier.shared.requestPermission()) } }
-                }))
-                .help("A macOS notification when Claude, Codex or a web tab finishes, or Claude or Codex waits for your decision, while the island is closed. Click it to open that chat.")
-                .task { if settings.notifyWhenDone { notifyBlocked = !(await Notifier.shared.isAllowed()) } }
-                .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-                    if settings.notifyWhenDone { Task { notifyBlocked = !(await Notifier.shared.isAllowed()) } }
-                }
-                if settings.notifyWhenDone && notifyBlocked {
-                    LabeledContent {
-                        Button("Open Notification Settings") { Notifier.openSystemSettings() }
-                    } label: {
-                        Text("macOS has notifications turned off for AI Island. Allow them in System Settings → Notifications.")
-                            .font(.caption).foregroundStyle(.orange)
-                    }
-                }
+                Text(settings.openOnHover ? "A click on the notch opens it right away, without the delay."
+                                          : "Click the notch to open the island. It closes when the pointer leaves it.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("System") {
                 Toggle("Launch at login", isOn: Binding(get: { settings.launchAtLogin }, set: { on in setLaunchAtLogin(on) }))
@@ -299,6 +307,10 @@ private struct AppearanceSettings: View {
                 if settings.tabAnimation != .none {
                     slider("Speed", $settings.tabAnimationSpeed, 0.5...2, "×", step: 0.1)
                 }
+            }
+            Section("Where it shows") {
+                Toggle("Over full-screen apps", isOn: $settings.showInFullscreen)
+                Toggle("In screenshots & screen recordings", isOn: $settings.showInScreenshots)
             }
             slider("Corner radius", $settings.cornerRadius, 8...36, "pt")
             Toggle("Liquid Glass panel (macOS 26)", isOn: $settings.liquidGlass)

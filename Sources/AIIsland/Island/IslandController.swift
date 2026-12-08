@@ -24,6 +24,7 @@ final class IslandController {
     private var webHideTask: Task<Void, Never>?
     private var outsideClickMonitor: Any?
     private var sideButtonMonitor: Any?
+    private var clickMonitor: Any?
     private var swipeMonitor: Any?
     /// The trackpad gesture in progress: where it started, how far the fingers went, whether it acted.
     private var swipe: Swipe?
@@ -95,6 +96,14 @@ final class IslandController {
         sideButtonMonitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseDown, .otherMouseDragged, .otherMouseUp]) { [weak self] event in
             guard let self else { return event }
             return self.handleMouseButton(event) ? nil : event // nil: not also a page's own action ("back", open link)
+        }
+        // A click on the closed notch opens the island (the only way when "Open on click" is chosen).
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self, event.window === self.panel, self.phase == .collapsed || self.phase == .closing,
+                  self.notchFrame.insetBy(dx: -2, dy: -4).contains(NSEvent.mouseLocation) else { return event }
+            self.openTask?.cancel()
+            self.expand(focusComposer: false)
+            return nil
         }
         swipeMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
             guard let self else { return event }
@@ -784,7 +793,11 @@ final class IslandController {
         model.finishOffset = .zero
         model.finishGlow = 0
         model.finishOrbit = nil
+        model.finishGrow = .zero
     }
+
+    /// How much wider and taller the closed island gets while its light plays.
+    private static let finishGrowth = CGSize(width: 20, height: 10)
 
     /// Waits, and says whether the feedback should go on (not cancelled, island still closed).
     private func hold(_ seconds: Double) async -> Bool {
@@ -797,17 +810,21 @@ final class IslandController {
         switch settings.finishStyle {
         case .glow:
             // The light comes on while the notch swells like a drop of liquid, then settles with a wobble.
+            // The notch grows past the Mac's own notch, so the light isn't hidden behind the camera housing.
             withAnimation(.easeOut(duration: 0.35)) { model.finishGlow = 1 }
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.6)) { model.finishScale = CGSize(width: 1, height: 1.18) }
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.5)) { model.finishGrow = Self.finishGrowth }
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.6)) { model.finishScale = CGSize(width: 1, height: 1.08) }
             guard await hold(0.17) else { return }
             withAnimation(.spring(response: 0.55, dampingFraction: 0.42)) { model.finishScale = CGSize(width: 1, height: 1) }
             guard await hold(total) else { return }
             withAnimation(.easeInOut(duration: 0.7)) { model.finishGlow = 0 }
-            _ = await hold(0.7)
+            withAnimation(.smooth(duration: 0.6).delay(0.15)) { model.finishGrow = .zero }
+            _ = await hold(0.75)
         case .orbit:
             // A dot of light runs around the notch with a soft glow, then the outline flashes once.
             withoutAnimation { model.finishOrbit = 0 }
             withAnimation(.easeOut(duration: 0.3)) { model.finishGlow = 0.35 }
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { model.finishGrow = Self.finishGrowth }
             let lap = total / max(1, (speed / 2).rounded())
             var left = total
             while left > 0.01 {
@@ -817,11 +834,12 @@ final class IslandController {
                 left -= lap
             }
             withAnimation(.easeOut(duration: 0.18)) { model.finishGlow = 1 }
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.55)) { model.finishScale = CGSize(width: 1, height: 1.1) }
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.55)) { model.finishScale = CGSize(width: 1, height: 1.06) }
             guard await hold(0.15) else { return }
             withAnimation(.spring(response: 0.5, dampingFraction: 0.45)) { model.finishScale = CGSize(width: 1, height: 1) }
             withAnimation(.easeInOut(duration: 0.7)) { model.finishGlow = 0; model.finishOrbit = 1.3 }
-            _ = await hold(0.7)
+            withAnimation(.smooth(duration: 0.6).delay(0.15)) { model.finishGrow = .zero }
+            _ = await hold(0.75)
         case .pulse, .shake:
             let beats = max(1, Int((total * speed).rounded()))
             let beat = total / Double(beats)

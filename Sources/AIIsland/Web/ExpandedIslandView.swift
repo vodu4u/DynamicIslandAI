@@ -139,7 +139,7 @@ struct ExpandedIslandView: View {
                 .overlay(alignment: .topTrailing) {
                     if Updater.shared.available != nil { Circle().fill(Color.blue).frame(width: 6, height: 6).offset(x: -2, y: 2) }
                 }
-                if settings.showRobloxStatus { EngineBadges(visible: model.isExpanded, leadingDivider: true) }
+                EngineBadges(visible: model.isExpanded, leadingDivider: true) // only shows while an engine is open
             }
             .animation(.easeOut(duration: 0.15), value: model.isPinned)
         }

@@ -30,6 +30,8 @@ final class IslandViewModel {
     var finishOffset: CGSize = .zero
     var finishGlow: Double = 0
     var finishOrbit: Double?
+    /// Extra width and height of the closed island while its light plays (clear of the Mac's own notch).
+    var finishGrow: CGSize = .zero
     var isPinned = false
     var expandedSize = CGSize(width: 800, height: 600)
     var collapsedWidth: CGFloat = 190

@@ -10,7 +10,7 @@ struct IslandRootView: View {
 
     var body: some View {
         let expanded = model.isExpanded
-        let size = expanded ? model.expandedSize : CGSize(width: model.collapsedWidth, height: model.geometry.notchHeight)
+        let size = expanded ? model.expandedSize : CGSize(width: model.collapsedWidth + model.finishGrow.width, height: model.geometry.notchHeight + model.finishGrow.height)
         let shape = IslandShape(topRadius: topEar, bottomRadius: expanded ? settings.cornerRadius : 10)
         let glass = settings.liquidGlass && expanded
 

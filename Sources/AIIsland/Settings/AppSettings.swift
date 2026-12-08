@@ -209,8 +209,6 @@ final class AppSettings {
     var compactIndicator: Bool { didSet { d.set(compactIndicator, forKey: "compactIndicator"); changed() } }
     /// macOS notification when a chat finishes while the island is closed.
     var notifyWhenDone: Bool { didSet { d.set(notifyWhenDone, forKey: "notifyWhenDone"); changed() } }
-    /// Roblox Studio / Unity status in the island's top bar.
-    var showRobloxStatus: Bool { didSet { d.set(showRobloxStatus, forKey: "showRobloxStatus"); changed() } }
 
     /// Look for a newer release on GitHub once a day.
     var checkForUpdates: Bool { didSet { d.set(checkForUpdates, forKey: "checkForUpdates"); changed() } }
@@ -269,7 +267,7 @@ final class AppSettings {
             "selectedWebApp": WebTab.claude.id,
             "panelWidth": 800.0, "panelHeight": 600.0, "animationSpeed": 1.0, "cornerRadius": 22.0,
             "liquidGlass": false, "compactIndicator": false, "openAnimation": "island", "closeAnimation": "island",
-            "notifyWhenDone": false, "showRobloxStatus": true, "checkForUpdates": true, "claudeStatus": true, "finishSound": false, "finishSoundName": "Glass", "finishAnimation": true, "finishAnimationStyle": "glow", "finishFeedbackWhenOpen": false, "reopenLastChat": true, "swipeTabs": true, "mouseSwipeButton": "wheel", "swipeOpen": false, "swipeClose": false, "tabAnimation": "slide", "tabAnimationSpeed": 1.0,
+            "notifyWhenDone": false, "checkForUpdates": true, "claudeStatus": true, "finishSound": false, "finishSoundName": "Glass", "finishAnimation": true, "finishAnimationStyle": "glow", "finishFeedbackWhenOpen": false, "reopenLastChat": true, "swipeTabs": true, "mouseSwipeButton": "wheel", "swipeOpen": false, "swipeClose": false, "tabAnimation": "slide", "tabAnimationSpeed": 1.0,
         ])
         launchAtLogin = d.bool(forKey: "launchAtLogin")
         showMenuBarIcon = d.bool(forKey: "showMenuBarIcon")
@@ -309,7 +307,6 @@ final class AppSettings {
         let saved = d.data(forKey: "shortcuts").flatMap { try? JSONDecoder().decode([String: HotKeySpec].self, from: $0) }
         shortcuts = saved.map { Dictionary(uniqueKeysWithValues: $0.compactMap { k, v in IslandShortcut(rawValue: k).map { ($0, v) } }) }
             ?? IslandShortcut.defaults
-        showRobloxStatus = d.bool(forKey: "showRobloxStatus")
         openAnimationRaw = d.string(forKey: "openAnimation") ?? "island"
         closeAnimationRaw = d.string(forKey: "closeAnimation") ?? "island"
         if d.data(forKey: "shortcuts") != nil, !d.bool(forKey: "shortcutsNewChatAdded") { // added later: keep ⌘N working
