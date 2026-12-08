@@ -100,6 +100,7 @@ final class IslandController {
         // A click on the closed notch opens the island (the only way when "Open on click" is chosen).
         clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             guard let self, event.window === self.panel, self.phase == .collapsed || self.phase == .closing,
+                  self.settings.openTrigger != .hotkey,
                   self.notchFrame.insetBy(dx: -2, dy: -4).contains(NSEvent.mouseLocation) else { return event }
             self.openTask?.cancel()
             self.expand(focusComposer: false)
@@ -175,7 +176,14 @@ final class IslandController {
     /// closed notch opens; up on the top bar closes. A gesture is only taken once it's clearly sideways
     /// (or on the bar/notch), so ordinary vertical scrolling is untouched. One action per gesture.
     private func handleSwipe(_ event: NSEvent) -> Bool {
-        guard event.window === panel, event.hasPreciseScrollingDeltas else { return false }
+        guard event.window === panel else { return false }
+        // "Open on scroll" with a mouse wheel: any turn of the wheel over the closed notch.
+        if !event.hasPreciseScrollingDeltas {
+            guard settings.openTrigger == .scroll, phase == .collapsed || phase == .closing, event.scrollingDeltaY != 0,
+                  notchFrame.insetBy(dx: -2, dy: -4).contains(NSEvent.mouseLocation) else { return false }
+            expand(focusComposer: false)
+            return true
+        }
         // The coasting after a swipe the island took belongs to it too (not to the tab it switched to).
         if event.momentumPhase != [] {
             if event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) { defer { swallowMomentum = false } }
@@ -210,7 +218,7 @@ final class IslandController {
             } else if s.onBar, settings.swipeClose, s.dy < -40, abs(s.dy) > abs(s.dx) * 1.5 {
                 collapse()
                 s.done = true
-            } else if s.onNotch, settings.swipeOpen, s.dy > 30, abs(s.dy) > abs(s.dx) * 1.5 {
+            } else if s.onNotch, settings.openTrigger == .scroll, abs(s.dy) > 30, abs(s.dy) > abs(s.dx) * 1.5 {
                 expand(focusComposer: false)
                 s.done = true
             }

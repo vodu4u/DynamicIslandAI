@@ -97,6 +97,20 @@ enum MouseButton: String, CaseIterable, Identifiable {
     var defaultAction: IslandAction { self == .wheel ? .pin : self == .back ? .previousTab : .nextTab }
 }
 
+/// What opens the closed island. The shortcut always works too.
+enum OpenTrigger: String, CaseIterable, Identifiable {
+    case hover, click, scroll, hotkey
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .hover: "Hover"
+        case .click: "Click"
+        case .scroll: "Scroll"
+        case .hotkey: "Hotkey"
+        }
+    }
+}
+
 /// How the notch moves when a chat finishes.
 enum FinishAnimation: String, CaseIterable, Identifiable {
     case glow, orbit, pulse, shake
@@ -145,7 +159,10 @@ final class AppSettings {
     // General
     var launchAtLogin: Bool { didSet { d.set(launchAtLogin, forKey: "launchAtLogin"); changed() } }
     var showMenuBarIcon: Bool { didSet { d.set(showMenuBarIcon, forKey: "showMenuBarIcon"); changed() } }
-    var openOnHover: Bool { didSet { d.set(openOnHover, forKey: "openOnHover"); changed() } }
+    /// What opens the closed island: hover, a click, a scroll on the notch, or only the shortcut.
+    var openTriggerRaw: String { didSet { d.set(openTriggerRaw, forKey: "openTrigger"); changed() } }
+    var openTrigger: OpenTrigger { OpenTrigger(rawValue: openTriggerRaw) ?? .hover }
+    var openOnHover: Bool { openTrigger == .hover }
     var activationDelayMs: Double { didSet { d.set(activationDelayMs, forKey: "activationDelayMs"); changed() } }
     var closingDelayMs: Double { didSet { d.set(closingDelayMs, forKey: "closingDelayMs"); changed() } }
     /// Opens and closes the island from anywhere (nil = no shortcut).
@@ -234,7 +251,6 @@ final class AppSettings {
     var mouseSwipeButton: String { didSet { d.set(mouseSwipeButton, forKey: "mouseSwipeButton"); changed() } }
     /// Two-finger swipes: left/right on the top bar switch tabs; down on the notch opens; up on the top bar closes.
     var swipeTabs: Bool { didSet { d.set(swipeTabs, forKey: "swipeTabs"); changed() } }
-    var swipeOpen: Bool { didSet { d.set(swipeOpen, forKey: "swipeOpen"); changed() } }
     var swipeClose: Bool { didSet { d.set(swipeClose, forKey: "swipeClose"); changed() } }
     /// How switching tabs looks, and its speed (1 = normal).
     var tabAnimationRaw: String { didSet { d.set(tabAnimationRaw, forKey: "tabAnimation"); changed() } }
@@ -267,11 +283,12 @@ final class AppSettings {
             "selectedWebApp": WebTab.claude.id,
             "panelWidth": 800.0, "panelHeight": 600.0, "animationSpeed": 1.0, "cornerRadius": 22.0,
             "liquidGlass": false, "compactIndicator": false, "openAnimation": "island", "closeAnimation": "island",
-            "notifyWhenDone": false, "checkForUpdates": true, "claudeStatus": true, "finishSound": false, "finishSoundName": "Glass", "finishAnimation": true, "finishAnimationStyle": "glow", "finishFeedbackWhenOpen": false, "reopenLastChat": true, "swipeTabs": true, "mouseSwipeButton": "wheel", "swipeOpen": false, "swipeClose": false, "tabAnimation": "slide", "tabAnimationSpeed": 1.0,
+            "notifyWhenDone": false, "checkForUpdates": true, "claudeStatus": true, "finishSound": false, "finishSoundName": "Glass", "finishAnimation": true, "finishAnimationStyle": "glow", "finishFeedbackWhenOpen": false, "reopenLastChat": true, "swipeTabs": true, "mouseSwipeButton": "wheel", "swipeClose": false, "tabAnimation": "slide", "tabAnimationSpeed": 1.0,
         ])
         launchAtLogin = d.bool(forKey: "launchAtLogin")
         showMenuBarIcon = d.bool(forKey: "showMenuBarIcon")
-        openOnHover = d.bool(forKey: "openOnHover")
+        // Before there was a choice: "open on hover" on or off (off = click).
+        openTriggerRaw = d.string(forKey: "openTrigger") ?? (d.bool(forKey: "openOnHover") ? OpenTrigger.hover.rawValue : OpenTrigger.click.rawValue)
         activationDelayMs = d.double(forKey: "activationDelayMs")
         closingDelayMs = d.double(forKey: "closingDelayMs")
         hotKey = d.bool(forKey: "hotKeyRemoved") ? nil
@@ -302,7 +319,6 @@ final class AppSettings {
         mouseActions = d.dictionary(forKey: "mouseActions") as? [String: String] ?? [:]
         swipeTabs = d.bool(forKey: "swipeTabs")
         mouseSwipeButton = d.string(forKey: "mouseSwipeButton") ?? "wheel"
-        swipeOpen = d.bool(forKey: "swipeOpen")
         swipeClose = d.bool(forKey: "swipeClose")
         let saved = d.data(forKey: "shortcuts").flatMap { try? JSONDecoder().decode([String: HotKeySpec].self, from: $0) }
         shortcuts = saved.map { Dictionary(uniqueKeysWithValues: $0.compactMap { k, v in IslandShortcut(rawValue: k).map { ($0, v) } }) }

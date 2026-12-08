@@ -178,10 +178,6 @@ private struct ShortcutSettings: View {
                     Text("Swipe left or right on the top bar to switch tabs")
                     Text("Only on the top bar, so pages and chats scroll as usual")
                 }
-                Toggle(isOn: $settings.swipeOpen) {
-                    Text("Swipe down on the notch to open the island")
-                    Text("Off by default: easy to do by accident while scrolling near the top of the screen")
-                }
                 Toggle("Swipe up on the top bar to close the island", isOn: $settings.swipeClose)
             } header: { Text("Trackpad · two fingers") }
             Button("Restore defaults") {
@@ -190,7 +186,6 @@ private struct ShortcutSettings: View {
                 settings.mouseActions = [:]
                 settings.mouseSwipeButton = "wheel"
                 settings.swipeTabs = true
-                settings.swipeOpen = false
                 settings.swipeClose = false
             }
         }
@@ -221,9 +216,8 @@ private struct GeneralSettings: View {
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Section("Behaviour") {
-                Picker("Open the island", selection: $settings.openOnHover) {
-                    Text("On hover").tag(true)
-                    Text("On click").tag(false)
+                Picker("Open the island on", selection: $settings.openTriggerRaw) {
+                    ForEach(OpenTrigger.allCases) { Text($0.title).tag($0.rawValue) }
                 }
                 .pickerStyle(.segmented)
                 if settings.openOnHover {
@@ -236,9 +230,7 @@ private struct GeneralSettings: View {
                     Slider(value: $settings.closingDelayMs, in: 0...2000, step: 50)
                     Text("\(Int(settings.closingDelayMs)) ms").monospacedDigit().frame(width: 64, alignment: .trailing)
                 }
-                Text(settings.openOnHover ? "A click on the notch opens it right away, without the delay."
-                                          : "Click the notch to open the island. It closes when the pointer leaves it.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text(openHint).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Section("System") {
                 Toggle("Launch at login", isOn: Binding(get: { settings.launchAtLogin }, set: { on in setLaunchAtLogin(on) }))
@@ -272,6 +264,16 @@ private struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var openHint: String {
+        let key = (settings.hotKey ?? .default).displayString
+        switch settings.openTrigger {
+        case .hover: return "Point at the notch. A click opens it right away, without the delay. \(key) works too."
+        case .click: return "Click the notch. \(key) works too. The island closes when the pointer leaves it."
+        case .scroll: return "Scroll or swipe down on the notch, with a mouse wheel or two fingers on a trackpad. A click and \(key) work too."
+        case .hotkey: return "Only \(key) (change it under Shortcuts). The notch ignores the pointer, so it never opens by accident."
+        }
     }
 
     private func setLaunchAtLogin(_ on: Bool) {
