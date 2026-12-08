@@ -40,7 +40,7 @@ struct IslandRootView: View {
             .clipShape(shape)
         }
         .frame(width: size.width, height: size.height, alignment: .top)
-        .background(alignment: .top) {
+        .overlay(alignment: .top) {
             if !expanded && (model.finishGlow > 0 || model.finishOrbit != nil) {
                 FinishGlowView(size: size, topRadius: topEar, bottomRadius: 10,
                                glow: model.finishGlow, orbit: model.finishOrbit, spin: model.finishSpin)

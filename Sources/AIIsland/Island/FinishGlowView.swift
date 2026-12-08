@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The "a chat finished" light around the closed notch, in the spirit of Apple Intelligence:
-/// a soft colour wash spreading from the top edge of the screen beside the notch, a glowing rim
-/// whose colours flow around the outline, and (Orbit) a bright dot running around it.
+/// The "a chat finished" light of the closed notch, in the spirit of Apple Intelligence:
+/// a glowing rim just inside the island's edge whose colours flow around it, and (Orbit) a bright
+/// dot running along it. Drawn over the island and masked to its shape, so it is exactly as wide as the island.
 /// Mounted only while it plays, so the timeline costs nothing the rest of the time.
 struct FinishGlowView: View {
     let size: CGSize
@@ -32,34 +32,29 @@ struct FinishGlowView: View {
             let rim = AngularGradient(colors: Self.colors, center: .center, angle: turn)
             let edge = IslandShape(topRadius: topRadius, bottomRadius: bottomRadius, open: true)
 
+            // Everything stays inside the island's own outline: the light glows inward from its edge,
+            // like Siri's light along the screen edges, never past the island's real width.
             ZStack(alignment: .top) {
-                // Light from the top of the screen, spreading out on both sides of the notch.
-                Ellipse()
-                    .fill(LinearGradient(colors: Self.colors + Self.colors.reversed(), startPoint: .leading, endPoint: .trailing))
-                    .hueRotation(turn)
-                    .frame(width: size.width + 200, height: 26)
-                    .offset(y: -13)
-                    .blur(radius: 16)
+                // A wide soft halo and a thin bright line (doubled widths: the outer half is masked away).
+                edge.stroke(rim, style: StrokeStyle(lineWidth: 18, lineCap: .round, lineJoin: .round))
+                    .blur(radius: 7)
                     .opacity(0.85 * glow)
-
-                // The glowing rim: a wide soft halo and a thin bright line.
-                edge.stroke(rim, style: StrokeStyle(lineWidth: 10, lineCap: .round, lineJoin: .round))
-                    .blur(radius: 9)
-                    .opacity(glow)
-                edge.stroke(rim, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
-                    .blur(radius: 1.2)
+                edge.stroke(rim, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+                    .blur(radius: 0.8)
                     .opacity(glow)
 
                 if let orbit {
                     CometTrail(progress: orbit, length: 0.28, topRadius: topRadius, bottomRadius: bottomRadius)
-                        .stroke(rim, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+                        .stroke(rim, style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round))
                         .blur(radius: 3)
                     CometTrail(progress: orbit, length: 0.012, topRadius: topRadius, bottomRadius: bottomRadius)
-                        .stroke(Color.white, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                        .shadow(color: .white.opacity(0.9), radius: 4)
-                        .shadow(color: Color(red: 0.74, green: 0.51, blue: 0.95), radius: 9)
+                        .stroke(Color.white, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                        .shadow(color: .white.opacity(0.9), radius: 3)
+                        .shadow(color: Color(red: 0.74, green: 0.51, blue: 0.95), radius: 7)
                 }
             }
+            .blendMode(.plusLighter)
+            .mask(IslandShape(topRadius: topRadius, bottomRadius: bottomRadius))
             .frame(width: size.width, height: size.height, alignment: .top)
         }
         .allowsHitTesting(false)

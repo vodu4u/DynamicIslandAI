@@ -103,10 +103,10 @@ enum FinishAnimation: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .glow: "Glow (colour light and a soft wobble)"
-        case .orbit: "Orbit (a dot of light runs around)"
-        case .pulse: "Pulse (grows a little and back)"
-        case .shake: "Shake (side to side)"
+        case .glow: "Glow"
+        case .orbit: "Orbit"
+        case .pulse: "Pulse"
+        case .shake: "Shake"
         }
     }
 }

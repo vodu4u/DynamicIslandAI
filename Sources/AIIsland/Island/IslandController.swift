@@ -724,7 +724,7 @@ final class IslandController {
     private func collapsedFrame(width: CGFloat? = nil) -> CGRect {
         let g = model.geometry
         // While the notch plays its "done" feedback it needs room around it for the light, or it would be cut off.
-        let side: CGFloat = finishPlaying ? 130 : 0, below: CGFloat = finishPlaying ? 40 : 0
+        let side: CGFloat = finishPlaying ? 40 : 0, below: CGFloat = finishPlaying ? 24 : 0
         let w = (width ?? model.collapsedWidth) + side * 2
         return CGRect(x: g.centerX - w / 2, y: g.top - g.notchHeight - below, width: w, height: g.notchHeight + below)
     }
@@ -781,7 +781,7 @@ final class IslandController {
         case .glow:
             // The light comes on while the notch swells like a drop of liquid, then settles with a wobble.
             withAnimation(.easeOut(duration: 0.35)) { model.finishGlow = 1 }
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.6)) { model.finishScale = CGSize(width: 1.05, height: 1.22) }
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.6)) { model.finishScale = CGSize(width: 1, height: 1.18) }
             guard await hold(0.17) else { return }
             withAnimation(.spring(response: 0.55, dampingFraction: 0.42)) { model.finishScale = CGSize(width: 1, height: 1) }
             guard await hold(total) else { return }
@@ -800,7 +800,7 @@ final class IslandController {
                 left -= lap
             }
             withAnimation(.easeOut(duration: 0.18)) { model.finishGlow = 1 }
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.55)) { model.finishScale = CGSize(width: 1.03, height: 1.12) }
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.55)) { model.finishScale = CGSize(width: 1, height: 1.1) }
             guard await hold(0.15) else { return }
             withAnimation(.spring(response: 0.5, dampingFraction: 0.45)) { model.finishScale = CGSize(width: 1, height: 1) }
             withAnimation(.easeInOut(duration: 0.7)) { model.finishGlow = 0; model.finishOrbit = 1.3 }
