@@ -17,6 +17,18 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
     }
 
+    /// Whether macOS currently lets the app post notifications (false when turned off in System Settings).
+    func isAllowed() async -> Bool {
+        let status = await center.notificationSettings().authorizationStatus
+        return status == .authorized || status == .provisional
+    }
+
+    /// System Settings → Notifications → AI Island.
+    static func openSystemSettings() {
+        let id = Bundle.main.bundleIdentifier ?? "local.aiisland.app"
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)") { NSWorkspace.shared.open(url) }
+    }
+
     func post(source: String, title: String?, target: IslandTarget, waiting: Bool = false) {
         let content = UNMutableNotificationContent()
         content.title = waiting ? "\(source) needs your decision" : "\(source) finished"

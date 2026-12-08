@@ -24,9 +24,13 @@ final class IslandViewModel {
     var liveTabs: Set<String> = []
     /// A notebook picture shown over the whole island.
     var viewedImage: URL?
-    /// The little "done" move of the closed notch (scale from the top, and a shift).
-    var finishScale: CGFloat = 1
+    /// The "done" feedback of the closed notch: scale from the top (x and y, for the liquid wobble),
+    /// a shift, the coloured light (0…1), the running dot's place on the outline (0…1) and the colour spin.
+    var finishScale = CGSize(width: 1, height: 1)
     var finishOffset: CGSize = .zero
+    var finishGlow: Double = 0
+    var finishOrbit: Double?
+    var finishSpin: Double = 2
     var isPinned = false
     var expandedSize = CGSize(width: 800, height: 600)
     var collapsedWidth: CGFloat = 190

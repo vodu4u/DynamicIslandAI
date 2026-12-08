@@ -161,6 +161,7 @@ private struct ShortcutSettings: View {
 private struct GeneralSettings: View {
     @Bindable var settings: AppSettings
     @State private var loginError: String?
+    @State private var notifyBlocked = false
 
     var body: some View {
         Form {
@@ -199,9 +200,9 @@ private struct GeneralSettings: View {
                     }
                     .onChange(of: settings.finishSoundName) { _, name in FinishSound.play(name) } // hear it while choosing
                 }
-                Toggle("Move the notch", isOn: $settings.finishAnimation)
+                Toggle("Animate the notch", isOn: $settings.finishAnimation)
                 if settings.finishAnimation {
-                    Picker("Move", selection: $settings.finishAnimationStyle) {
+                    Picker("Style", selection: $settings.finishAnimationStyle) {
                         ForEach(FinishAnimation.allCases) { Text($0.title).tag($0.rawValue) }
                     }
                     LabeledContent("Duration") {
@@ -215,12 +216,26 @@ private struct GeneralSettings: View {
                 }
                 Toggle("Also while the island is open", isOn: $settings.finishFeedbackWhenOpen)
                 Button("Try it") { NotificationCenter.default.post(name: .previewFinishFeedback, object: nil) }
-                    .help("Plays the sound and the notch move now (the move shows while the island is closed)")
+                    .help("Plays the sound and the notch animation now (the animation shows while the island is closed)")
                 Toggle("Notify me when a chat finishes or needs me", isOn: Binding(get: { settings.notifyWhenDone }, set: { on in
                     settings.notifyWhenDone = on
-                    if on { Task { if await !Notifier.shared.requestPermission() { settings.notifyWhenDone = false } } }
+                    notifyBlocked = false
+                    // Keep the choice even when macOS says no: the switch stays on and a hint says where to allow it.
+                    if on { Task { notifyBlocked = !(await Notifier.shared.requestPermission()) } }
                 }))
                 .help("A macOS notification when Claude, Codex or a web tab finishes, or Claude or Codex waits for your decision, while the island is closed. Click it to open that chat.")
+                .task { if settings.notifyWhenDone { notifyBlocked = !(await Notifier.shared.isAllowed()) } }
+                .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+                    if settings.notifyWhenDone { Task { notifyBlocked = !(await Notifier.shared.isAllowed()) } }
+                }
+                if settings.notifyWhenDone && notifyBlocked {
+                    LabeledContent {
+                        Button("Open Notification Settings") { Notifier.openSystemSettings() }
+                    } label: {
+                        Text("macOS has notifications turned off for AI Island. Allow them in System Settings → Notifications.")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                }
             }
             Section("System") {
                 Toggle("Launch at login", isOn: Binding(get: { settings.launchAtLogin }, set: { on in setLaunchAtLogin(on) }))

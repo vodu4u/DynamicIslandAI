@@ -5,6 +5,8 @@ import SwiftUI
 struct IslandShape: Shape {
     var topRadius: CGFloat
     var bottomRadius: CGFloat
+    /// Leaves out the top edge (it's the screen edge): for strokes, like the "done" light.
+    var open = false
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { AnimatablePair(topRadius, bottomRadius) }
@@ -23,7 +25,7 @@ struct IslandShape: Shape {
         p.addQuadCurve(to: CGPoint(x: rect.maxX - t, y: rect.maxY - b), control: CGPoint(x: rect.maxX - t, y: rect.maxY))
         p.addLine(to: CGPoint(x: rect.maxX - t, y: rect.minY + t))
         p.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY), control: CGPoint(x: rect.maxX - t, y: rect.minY))
-        p.closeSubpath()
+        if !open { p.closeSubpath() }
         return p
     }
 }

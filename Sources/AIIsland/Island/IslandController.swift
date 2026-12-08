@@ -279,7 +279,7 @@ final class IslandController {
         }
         generation += 1
         let token = generation
-        if finishPlaying { finishTask?.cancel(); finishPlaying = false; withoutAnimation { model.finishScale = 1; model.finishOffset = .zero } }
+        if finishPlaying { finishTask?.cancel(); finishPlaying = false; withoutAnimation { resetFinish() } }
         closeFallback?.cancel()
         wingTask?.cancel()
         webHideTask?.cancel()
@@ -510,6 +510,8 @@ final class IslandController {
         var inside = inside || isMouseOverPanel
         // While closing, the window is still full size but mostly empty: only the notch reopens it.
         if phase == .closing { inside = collapsedFrame().insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation) }
+        // While the "done" light plays the window is wider than the notch: only the notch itself opens it.
+        if phase == .collapsed && finishPlaying { inside = notchFrame.insetBy(dx: -1, dy: -4).contains(NSEvent.mouseLocation) }
         model.isHovering = inside
         if inside {
             closeTask?.cancel()
@@ -721,10 +723,16 @@ final class IslandController {
 
     private func collapsedFrame(width: CGFloat? = nil) -> CGRect {
         let g = model.geometry
-        // While the notch plays its "done" move it needs room around it, or it would be cut off.
-        let margin: CGFloat = finishPlaying ? 28 : 0
-        let w = (width ?? model.collapsedWidth) + margin * 2
-        return CGRect(x: g.centerX - w / 2, y: g.top - g.notchHeight - margin, width: w, height: g.notchHeight + margin)
+        // While the notch plays its "done" feedback it needs room around it for the light, or it would be cut off.
+        let side: CGFloat = finishPlaying ? 130 : 0, below: CGFloat = finishPlaying ? 40 : 0
+        let w = (width ?? model.collapsedWidth) + side * 2
+        return CGRect(x: g.centerX - w / 2, y: g.top - g.notchHeight - below, width: w, height: g.notchHeight + below)
+    }
+
+    /// The notch itself, without the room the "done" light borrows around it.
+    private var notchFrame: CGRect {
+        let g = model.geometry
+        return CGRect(x: g.centerX - model.collapsedWidth / 2, y: g.top - g.notchHeight, width: model.collapsedWidth, height: g.notchHeight)
     }
 
     // MARK: - "Done" feedback
@@ -746,37 +754,76 @@ final class IslandController {
             self.finishPlaying = true
             self.setFrame(self.collapsedFrame())
             await self.runFinishMove()
-            self.withoutAnimation { self.model.finishScale = 1; self.model.finishOffset = .zero }
+            self.withoutAnimation { self.resetFinish() }
             self.finishPlaying = false
             if self.phase == .collapsed { self.setFrame(self.collapsedFrame()) }
         }
     }
 
+    private func resetFinish() {
+        model.finishScale = CGSize(width: 1, height: 1)
+        model.finishOffset = .zero
+        model.finishGlow = 0
+        model.finishOrbit = nil
+    }
+
+    /// Waits, and says whether the feedback should go on (not cancelled, island still closed).
+    private func hold(_ seconds: Double) async -> Bool {
+        try? await Task.sleep(for: .seconds(max(seconds, 0)))
+        return !Task.isCancelled && phase == .collapsed
+    }
+
     private func runFinishMove() async {
         let total = max(settings.finishAnimationDuration, 0.2)
-        let beats = max(1, Int((total * max(settings.finishAnimationSpeed, 0.5)).rounded()))
-        let beat = total / Double(beats)
-        for i in 0..<beats {
-            guard !Task.isCancelled, phase == .collapsed else { return }
-            let fade = CGFloat(beats - i) / CGFloat(beats) // each beat a little softer
-            switch settings.finishStyle {
-            case .pulse:
-                withAnimation(.easeOut(duration: beat * 0.45)) { model.finishScale = 1 + 0.16 * fade }
-                try? await Task.sleep(for: .seconds(beat * 0.45))
-                withAnimation(.easeIn(duration: beat * 0.55)) { model.finishScale = 1 }
-                try? await Task.sleep(for: .seconds(beat * 0.55))
-            case .shake:
-                withAnimation(.easeInOut(duration: beat * 0.25)) { model.finishOffset = CGSize(width: 9 * fade, height: 0) }
-                try? await Task.sleep(for: .seconds(beat * 0.25))
-                withAnimation(.easeInOut(duration: beat * 0.5)) { model.finishOffset = CGSize(width: -9 * fade, height: 0) }
-                try? await Task.sleep(for: .seconds(beat * 0.5))
-                withAnimation(.easeInOut(duration: beat * 0.25)) { model.finishOffset = .zero }
-                try? await Task.sleep(for: .seconds(beat * 0.25))
-            case .bounce:
-                withAnimation(.easeOut(duration: beat * 0.4)) { model.finishOffset = CGSize(width: 0, height: 10 * fade) }
-                try? await Task.sleep(for: .seconds(beat * 0.4))
-                withAnimation(.spring(response: beat * 0.6, dampingFraction: 0.55)) { model.finishOffset = .zero }
-                try? await Task.sleep(for: .seconds(beat * 0.6))
+        let speed = max(settings.finishAnimationSpeed, 0.5)
+        model.finishSpin = speed
+        switch settings.finishStyle {
+        case .glow:
+            // The light comes on while the notch swells like a drop of liquid, then settles with a wobble.
+            withAnimation(.easeOut(duration: 0.35)) { model.finishGlow = 1 }
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.6)) { model.finishScale = CGSize(width: 1.05, height: 1.22) }
+            guard await hold(0.17) else { return }
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.42)) { model.finishScale = CGSize(width: 1, height: 1) }
+            guard await hold(total) else { return }
+            withAnimation(.easeInOut(duration: 0.7)) { model.finishGlow = 0 }
+            _ = await hold(0.7)
+        case .orbit:
+            // A dot of light runs around the notch with a soft glow, then the outline flashes once.
+            withoutAnimation { model.finishOrbit = 0 }
+            withAnimation(.easeOut(duration: 0.3)) { model.finishGlow = 0.35 }
+            let lap = total / max(1, (speed / 2).rounded())
+            var left = total
+            while left > 0.01 {
+                withoutAnimation { model.finishOrbit = 0 }
+                withAnimation(.easeInOut(duration: lap)) { model.finishOrbit = 1 }
+                guard await hold(lap) else { return }
+                left -= lap
+            }
+            withAnimation(.easeOut(duration: 0.18)) { model.finishGlow = 1 }
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.55)) { model.finishScale = CGSize(width: 1.03, height: 1.12) }
+            guard await hold(0.15) else { return }
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.45)) { model.finishScale = CGSize(width: 1, height: 1) }
+            withAnimation(.easeInOut(duration: 0.7)) { model.finishGlow = 0; model.finishOrbit = 1.3 }
+            _ = await hold(0.7)
+        case .pulse, .shake:
+            let beats = max(1, Int((total * speed).rounded()))
+            let beat = total / Double(beats)
+            for i in 0..<beats {
+                let fade = CGFloat(beats - i) / CGFloat(beats) // each beat a little softer
+                if settings.finishStyle == .pulse {
+                    let s = 1 + 0.16 * fade
+                    withAnimation(.easeOut(duration: beat * 0.45)) { model.finishScale = CGSize(width: s, height: s) }
+                    guard await hold(beat * 0.45) else { return }
+                    withAnimation(.easeIn(duration: beat * 0.55)) { model.finishScale = CGSize(width: 1, height: 1) }
+                    guard await hold(beat * 0.55) else { return }
+                } else {
+                    withAnimation(.easeInOut(duration: beat * 0.25)) { model.finishOffset = CGSize(width: 9 * fade, height: 0) }
+                    guard await hold(beat * 0.25) else { return }
+                    withAnimation(.easeInOut(duration: beat * 0.5)) { model.finishOffset = CGSize(width: -9 * fade, height: 0) }
+                    guard await hold(beat * 0.5) else { return }
+                    withAnimation(.easeInOut(duration: beat * 0.25)) { model.finishOffset = .zero }
+                    guard await hold(beat * 0.25) else { return }
+                }
             }
         }
     }

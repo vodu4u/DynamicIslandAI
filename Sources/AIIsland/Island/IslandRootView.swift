@@ -40,10 +40,16 @@ struct IslandRootView: View {
             .clipShape(shape)
         }
         .frame(width: size.width, height: size.height, alignment: .top)
+        .background(alignment: .top) {
+            if !expanded && (model.finishGlow > 0 || model.finishOrbit != nil) {
+                FinishGlowView(size: size, topRadius: topEar, bottomRadius: 10,
+                               glow: model.finishGlow, orbit: model.finishOrbit, spin: model.finishSpin)
+            }
+        }
         .opacity(model.presented ? 1 : 0)
         .scaleEffect(model.presented ? 1 : model.transitionStyle.hiddenScale, anchor: .top)
         .offset(y: model.presented ? 0 : model.transitionStyle.hiddenOffset)
-        .scaleEffect(model.finishScale, anchor: .top)
+        .scaleEffect(x: model.finishScale.width, y: model.finishScale.height, anchor: .top)
         .offset(model.finishOffset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, .dark)
