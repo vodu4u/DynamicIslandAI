@@ -215,14 +215,11 @@ final class AppSettings {
     /// Look for a newer release on GitHub once a day.
     var checkForUpdates: Bool { didSet { d.set(checkForUpdates, forKey: "checkForUpdates"); changed() } }
 
-    // When a chat finishes: a sound and/or a little move of the notch.
+    // When a chat finishes: a sound and/or an animation of the notch ("Nothing" = off).
     var finishSound: Bool { didSet { d.set(finishSound, forKey: "finishSound"); changed() } }
     var finishSoundName: String { didSet { d.set(finishSoundName, forKey: "finishSoundName"); changed() } }
     var finishAnimation: Bool { didSet { d.set(finishAnimation, forKey: "finishAnimation"); changed() } }
     var finishAnimationStyle: String { didSet { d.set(finishAnimationStyle, forKey: "finishAnimationStyle"); changed() } }
-    /// Seconds the move lasts, and how many moves a second.
-    var finishAnimationDuration: Double { didSet { d.set(finishAnimationDuration, forKey: "finishAnimationDuration"); changed() } }
-    var finishAnimationSpeed: Double { didSet { d.set(finishAnimationSpeed, forKey: "finishAnimationSpeed"); changed() } }
     /// Also while the island is open (normally only when it's closed).
     var finishFeedbackWhenOpen: Bool { didSet { d.set(finishFeedbackWhenOpen, forKey: "finishFeedbackWhenOpen"); changed() } }
     var finishStyle: FinishAnimation { FinishAnimation(rawValue: finishAnimationStyle) ?? .glow } // the old "bounce" becomes the glow
@@ -272,7 +269,7 @@ final class AppSettings {
             "selectedWebApp": WebTab.claude.id,
             "panelWidth": 800.0, "panelHeight": 600.0, "animationSpeed": 1.0, "cornerRadius": 22.0,
             "liquidGlass": false, "compactIndicator": false, "openAnimation": "island", "closeAnimation": "island",
-            "notifyWhenDone": false, "showRobloxStatus": true, "checkForUpdates": true, "claudeStatus": true, "finishSound": false, "finishSoundName": "Glass", "finishAnimation": true, "finishAnimationStyle": "glow", "finishAnimationDuration": 1.2, "finishAnimationSpeed": 2.0, "finishFeedbackWhenOpen": false, "reopenLastChat": true, "swipeTabs": true, "mouseSwipeButton": "wheel", "swipeOpen": false, "swipeClose": false, "tabAnimation": "slide", "tabAnimationSpeed": 1.0,
+            "notifyWhenDone": false, "showRobloxStatus": true, "checkForUpdates": true, "claudeStatus": true, "finishSound": false, "finishSoundName": "Glass", "finishAnimation": true, "finishAnimationStyle": "glow", "finishFeedbackWhenOpen": false, "reopenLastChat": true, "swipeTabs": true, "mouseSwipeButton": "wheel", "swipeOpen": false, "swipeClose": false, "tabAnimation": "slide", "tabAnimationSpeed": 1.0,
         ])
         launchAtLogin = d.bool(forKey: "launchAtLogin")
         showMenuBarIcon = d.bool(forKey: "showMenuBarIcon")
@@ -299,8 +296,6 @@ final class AppSettings {
         finishSoundName = d.string(forKey: "finishSoundName") ?? "Glass"
         finishAnimation = d.bool(forKey: "finishAnimation")
         finishAnimationStyle = d.string(forKey: "finishAnimationStyle") ?? "glow"
-        finishAnimationDuration = d.double(forKey: "finishAnimationDuration")
-        finishAnimationSpeed = d.double(forKey: "finishAnimationSpeed")
         finishFeedbackWhenOpen = d.bool(forKey: "finishFeedbackWhenOpen")
         reopenLastChat = d.object(forKey: "claudeReopenLast") as? Bool ?? d.bool(forKey: "reopenLastChat")
         d.removeObject(forKey: "claudeReopenLast")

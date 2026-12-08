@@ -53,11 +53,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let shouldNotify = { [weak island] in settings.notifyWhenDone && island?.model.isExpanded == false }
         let claudeOn = { settings.claudeStatus && settings.isEnabled(.claude) }
         activity.onCompleted = { [weak island] title, bridge in
-            if claudeOn() { island?.playFinishFeedback() }
+            if claudeOn() { island?.playFinishFeedback(finished: IslandIndicator(kind: .completed, title: title, target: .claude(bridgeSessionID: bridge))) }
             if shouldNotify(), settings.claudeStatus, settings.isEnabled(.claude) { notifier.post(source: "Claude", title: title, target: .claude(bridgeSessionID: bridge)) }
         }
         codex.onTurnFinished = { [weak island] thread in
-            island?.playFinishFeedback()
+            island?.playFinishFeedback(finished: IslandIndicator(kind: .completed, source: WebTab.codex.id, title: thread.title, target: .codex(threadID: thread.id)))
             if shouldNotify() { notifier.post(source: "Codex", title: thread.title, target: .codex(threadID: thread.id)) }
         }
         activity.onWaiting = { chat in
@@ -76,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Claude and Codex report through their own sources (with the chat's name).
             guard tab != WebTab.claude.id, tab != WebTab.codex.id,
                   let t = settings.visibleTabs.first(where: { $0.id == tab }) else { return }
-            island.playFinishFeedback()
+            island.playFinishFeedback(finished: IslandIndicator(kind: .completed, source: tab, target: .tab(tab)))
             guard shouldNotify() else { return }
             notifier.post(source: t.title, title: nil, target: .tab(tab))
         }

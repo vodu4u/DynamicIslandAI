@@ -12,8 +12,8 @@ struct FinishGlowView: View {
     let glow: Double
     /// 0…1: where the dot is on the outline (left side down, along the bottom, right side up); nil = no dot.
     let orbit: Double?
-    /// How fast the colours flow (turns are 90° per second per unit).
-    let spin: Double
+    /// How fast the colours flow, in degrees per second.
+    private let spin: Double = 180
 
     static let colors: [Color] = [
         Color(red: 0.74, green: 0.51, blue: 0.95), // violet
@@ -28,7 +28,7 @@ struct FinishGlowView: View {
     var body: some View {
         TimelineView(.animation) { context in
             let t = context.date.timeIntervalSinceReferenceDate
-            let turn = Angle.degrees((t * 90 * spin).truncatingRemainder(dividingBy: 360))
+            let turn = Angle.degrees((t * spin).truncatingRemainder(dividingBy: 360))
             let rim = AngularGradient(colors: Self.colors, center: .center, angle: turn)
             let edge = IslandShape(topRadius: topRadius, bottomRadius: bottomRadius, open: true)
 

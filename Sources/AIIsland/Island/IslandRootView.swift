@@ -43,7 +43,7 @@ struct IslandRootView: View {
         .overlay(alignment: .top) {
             if !expanded && (model.finishGlow > 0 || model.finishOrbit != nil) {
                 FinishGlowView(size: size, topRadius: topEar, bottomRadius: 10,
-                               glow: model.finishGlow, orbit: model.finishOrbit, spin: model.finishSpin)
+                               glow: model.finishGlow, orbit: model.finishOrbit)
             }
         }
         .opacity(model.presented ? 1 : 0)

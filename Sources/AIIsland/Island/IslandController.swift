@@ -280,6 +280,7 @@ final class IslandController {
         generation += 1
         let token = generation
         if finishPlaying { finishTask?.cancel(); finishPlaying = false; withoutAnimation { resetFinish() } }
+        finishFlashTask?.cancel(); finishFlash = nil
         closeFallback?.cancel()
         wingTask?.cancel()
         webHideTask?.cancel()
@@ -644,6 +645,8 @@ final class IslandController {
         let claudeOn = settings.claudeStatus && settings.isEnabled(.claude)
         let desktop = claudeOn ? activity.indicator : IslandIndicator()
         if desktop.kind == .attention { return desktop }
+        // An AI just finished: it shows with its check mark for a moment, even while another one works.
+        if let finishFlash { return finishFlash }
         var busy = web.busyTabs
         // The Claude tab shows the same Desktop chats (Remote Control): don't count a running chat twice.
         if desktop.kind == .running { busy.remove(WebTab.claude.id) }
@@ -739,17 +742,33 @@ final class IslandController {
 
     private var finishPlaying = false
     private var finishTask: Task<Void, Never>?
+    /// The AI that just finished, shown in the notch for a moment before it goes back to what's still running.
+    private var finishFlash: IslandIndicator?
+    private var finishFlashTask: Task<Void, Never>?
 
-    /// A chat finished: the chosen sound and the notch's little move (settings → When a chat finishes).
-    func playFinishFeedback(preview: Bool = false) {
+    /// A chat finished: show that AI with a check mark for a moment, with the chosen sound and animation
+    /// (settings → When a chat finishes); then the notch goes back to whatever is still running.
+    func playFinishFeedback(preview: Bool = false, finished: IslandIndicator? = nil) {
+        let flash = finished ?? (preview ? IslandIndicator(kind: .completed) : nil)
+        if let flash, phase == .collapsed {
+            finishFlash = flash
+            animateWings()
+            finishFlashTask?.cancel()
+            finishFlashTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2.6))
+                guard let self, !Task.isCancelled else { return }
+                self.finishFlash = nil
+                self.animateWings()
+            }
+        }
         guard preview || settings.finishFeedbackWhenOpen || phase == .collapsed else { return }
-        if settings.finishSound || preview && !settings.finishAnimation { FinishSound.play(settings.finishSoundName) }
+        if settings.finishSound { FinishSound.play(settings.finishSoundName) }
         guard settings.finishAnimation, phase == .collapsed else { return }
         finishTask?.cancel()
         finishTask = Task { [weak self] in
             guard let self else { return }
-            // Let the wings come out first (they also resize the window).
-            try? await Task.sleep(for: .milliseconds(preview ? 0 : 550))
+            // Let the wings come out (or switch to the finished AI) first; they also resize the window.
+            try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled, self.phase == .collapsed else { return }
             self.finishPlaying = true
             self.setFrame(self.collapsedFrame())
@@ -774,9 +793,7 @@ final class IslandController {
     }
 
     private func runFinishMove() async {
-        let total = max(settings.finishAnimationDuration, 0.2)
-        let speed = max(settings.finishAnimationSpeed, 0.5)
-        model.finishSpin = speed
+        let total = 1.2, speed = 2.0
         switch settings.finishStyle {
         case .glow:
             // The light comes on while the notch swells like a drop of liquid, then settles with a wobble.

@@ -193,26 +193,21 @@ private struct GeneralSettings: View {
                 Toggle("Show game engine status (Roblox Studio, Unity)", isOn: $settings.showRobloxStatus)
             }
             Section("When a chat finishes") {
-                Toggle("Play a sound", isOn: $settings.finishSound)
-                if settings.finishSound {
-                    Picker("Sound", selection: $settings.finishSoundName) {
-                        ForEach(FinishSound.names, id: \.self) { Text($0).tag($0) }
-                    }
-                    .onChange(of: settings.finishSoundName) { _, name in FinishSound.play(name) } // hear it while choosing
+                Picker("Play sound", selection: Binding(get: { settings.finishSound ? settings.finishSoundName : "" }, set: { name in
+                    settings.finishSound = !name.isEmpty
+                    if !name.isEmpty { settings.finishSoundName = name; FinishSound.play(name) } // hear it while choosing
+                })) {
+                    Text("Nothing").tag("")
+                    Divider()
+                    ForEach(FinishSound.names, id: \.self) { Text($0).tag($0) }
                 }
-                Toggle("Animate the notch", isOn: $settings.finishAnimation)
-                if settings.finishAnimation {
-                    Picker("Style", selection: $settings.finishAnimationStyle) {
-                        ForEach(FinishAnimation.allCases) { Text($0.title).tag($0.rawValue) }
-                    }
-                    LabeledContent("Duration") {
-                        Slider(value: $settings.finishAnimationDuration, in: 0.3...3, step: 0.1)
-                        Text(String(format: "%.1f s", settings.finishAnimationDuration)).monospacedDigit().frame(width: 64, alignment: .trailing)
-                    }
-                    LabeledContent("Speed") {
-                        Slider(value: $settings.finishAnimationSpeed, in: 0.5...6, step: 0.5)
-                        Text(String(format: "%.1f / s", settings.finishAnimationSpeed)).monospacedDigit().frame(width: 64, alignment: .trailing)
-                    }
+                Picker("Animate the notch", selection: Binding(get: { settings.finishAnimation ? settings.finishStyle.rawValue : "" }, set: { style in
+                    settings.finishAnimation = !style.isEmpty
+                    if !style.isEmpty { settings.finishAnimationStyle = style }
+                })) {
+                    Text("Nothing").tag("")
+                    Divider()
+                    ForEach(FinishAnimation.allCases) { Text($0.title).tag($0.rawValue) }
                 }
                 Toggle("Also while the island is open", isOn: $settings.finishFeedbackWhenOpen)
                 Button("Try it") { NotificationCenter.default.post(name: .previewFinishFeedback, object: nil) }
