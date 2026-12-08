@@ -25,7 +25,7 @@ and when it closes your keystrokes go straight back to where you were.
 
 ## Features
 
-- **Lives in the notch** — blends into it when idle; opens on hover or with <kbd>⌃</kbd><kbd>⌥</kbd><kbd>I</kbd>,
+- **Lives in the notch** — blends into it when idle; opens on hover, a click, a scroll or only with <kbd>⌃</kbd><kbd>⌥</kbd><kbd>I</kbd> (your choice),
   closes with <kbd>Esc</kbd>, a click outside or when the cursor leaves.
 - **One click between AIs** — Claude Code (its official web app), a native **Codex** tab, and any site you
   add with **+** (e.g. Discord); each stays signed in and keeps its page while you switch.
@@ -37,11 +37,14 @@ and when it closes your keystrokes go straight back to where you were.
 - **Same chat as Claude Desktop** — chats with Remote Control on are the very same live chat: write in Claude
   Desktop, continue from the notch, see the answer back in Desktop.
 - **Status in the notch** — a spinner while Claude or Codex is working, an orange hand when one waits for your
-  decision, a check mark when it's done; opening the island jumps to that chat. Optional macOS notifications.
+  decision, a check mark when it's done; opening the island jumps to that chat. When one finishes while another
+  still works, the finished one shows for a moment, with an optional sound and a Siri-like glow around the
+  notch. Optional macOS notifications.
 - **Update check** — once a day AI Island asks GitHub for the latest release and offers its page (can be turned
   off in Settings; nothing is downloaded or sent).
-- **Notes beside the chat** — a notebook panel with checklists and pictures (click one to see it over the
-  whole island), saved as plain Markdown in Documents.
+- **Notes beside the chat** — a notebook panel with checklists, strikethrough for done tasks (right-click or
+  <kbd>⇧</kbd><kbd>⌘</kbd><kbd>X</kbd>) and pictures (click one to see it over the whole island), saved as plain
+  Markdown in Documents.
 - **Engine and MCP status** — a Roblox Studio or Unity icon appears while the engine is open; hover it for every
   MCP server your AI apps use and who it's running for, plus Rojo.
 - **Your way to switch** — keyboard shortcuts, mouse buttons, two-finger swipes over the island; every one can
