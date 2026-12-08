@@ -88,6 +88,10 @@ enum Diagnostics {
             }
             return true
         }
+        if CommandLine.arguments.contains("--diag-undo") {
+            Task { await undo(); exit(0) }
+            return true
+        }
         if CommandLine.arguments.contains("--diag-chat") {
             Task { await chat(); requests(); lists(); await pictures(); exit(0) }
             return true
@@ -264,6 +268,29 @@ enum Diagnostics {
             host.cacheDisplay(in: host.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
         }
+    }
+
+    /// The crash from Dec 8: type in the message box, the box is cleared (message sent), then ⌘Z in a web
+    /// page undoes through the window's undo manager. Must not crash.
+    private static func undo() async {
+        var draft = ""
+        let field = ComposerField(text: Binding(get: { draft }, set: { draft = $0 }), height: .constant(22), isFocused: .constant(false),
+                                  placeholder: "", focusToken: 0, onSubmit: {}, onAttachImages: { _ in }, onType: {})
+        let host = NSHostingView(rootView: field.frame(width: 300, height: 60))
+        let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 300, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+        try? await Task.sleep(for: .milliseconds(400))
+        func find(_ v: NSView) -> NSTextView? { (v as? NSTextView) ?? v.subviews.lazy.compactMap(find).first }
+        guard let tv = find(host) else { return print("no text view") }
+        window.makeFirstResponder(tv)
+        tv.insertText("hello there", replacementRange: tv.selectedRange())
+        tv.breakUndoCoalescing()
+        FileHandle.standardError.write("typed: \(tv.string) | window undo steps: \(window.undoManager?.canUndo == true ? "some" : "none")\n".data(using: .utf8)!)
+        tv.string = "" // what clearing the box after sending does
+        window.makeFirstResponder(nil) // focus moves to the page
+        window.undoManager?.undo() // the page's ⌘Z
+        FileHandle.standardError.write("undo through the window: no crash\n".data(using: .utf8)!)
     }
 
     /// Claude's chat registry: run with CLAUDE_CONFIG_DIR set to an empty folder; writes a fake chat there.

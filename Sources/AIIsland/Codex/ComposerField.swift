@@ -62,6 +62,7 @@ struct ComposerField: NSViewRepresentable {
         context.coordinator.parent = self
         guard let tv = scroll.documentView as? ComposerTextView else { return }
         if tv.string != text {
+            context.coordinator.undo.removeAllActions() // its steps would point at text that's gone
             tv.string = text
             DraftStyle.apply(to: tv)
             tv.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
@@ -80,6 +81,11 @@ struct ComposerField: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ComposerField
         var lastFocusToken = 0
+        /// The field's own undo history. Shared with the window's, a web page's ⌘Z could replay these
+        /// steps against text that has since changed — which crashed the app.
+        let undo = UndoManager()
+
+        func undoManager(for view: NSTextView) -> UndoManager? { undo }
         init(_ parent: ComposerField) { self.parent = parent }
 
         func textDidChange(_ notification: Notification) {

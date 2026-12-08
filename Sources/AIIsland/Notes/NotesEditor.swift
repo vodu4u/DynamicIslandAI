@@ -51,12 +51,16 @@ struct NotesEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         let model: IslandViewModel
         var lastToken = 0
+        /// The notebook's own undo history (not the window's, which web pages also use).
+        let undo = UndoManager()
+
+        func undoManager(for view: NSTextView) -> UndoManager? { undo }
         init(model: IslandViewModel) { self.model = model }
 
         func load(into tv: NotesTextView) {
             tv.textStorage?.setAttributedString(NotesFormat.attributed(NotesStore.shared.load(), width: tv.imageWidth))
             NotesStyle.apply(to: tv)
-            tv.undoManager?.removeAllActions()
+            undo.removeAllActions()
             tv.wasEmpty = tv.string.isEmpty
             tv.needsDisplay = true
         }
