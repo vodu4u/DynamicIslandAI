@@ -36,6 +36,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let i = CommandLine.arguments.firstIndex(of: "--diag-tabs"), i + 1 < CommandLine.arguments.count {
             Task { await Diagnostics.tabs(island: island, settings: settings, log: CommandLine.arguments[i + 1]); exit(0) }
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--settings"), i + 1 < CommandLine.arguments.count, let page = Int(CommandLine.arguments[i + 1]) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.settingsWindow.show(page: page) } // self-check: a settings page
+        }
         if CommandLine.arguments.contains("--try-finish") { // self-check: the "done" feedback a few seconds after launch
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.island?.playFinishFeedback(preview: true) }
         }
@@ -129,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(update)
         menu.addItem(NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ","))
         menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Relaunch", action: #selector(relaunch), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Quit AI Island", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         for item in menu.items where item.action != #selector(NSApplication.terminate(_:)) { item.target = self }
         return menu
@@ -153,4 +157,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openIsland() { island?.expand(focusComposer: true); island?.model.isPinned = true }
     @objc private func openUpdate() { Updater.shared.openPage() }
     @objc private func openSettings() { settingsWindow.show() }
+    @objc private func relaunch() { AppLifecycle.relaunch() }
 }

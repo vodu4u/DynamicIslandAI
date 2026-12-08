@@ -778,7 +778,7 @@ final class IslandController {
                 self.animateWings()
             }
         }
-        guard preview || settings.finishFeedbackWhenOpen || phase == .collapsed else { return }
+        guard preview || phase == .collapsed else { return } // while you're in the island you see it finish
         if settings.finishSound { FinishSound.play(settings.finishSoundName) }
         guard settings.finishAnimation, phase == .collapsed else { return }
         finishTask?.cancel()

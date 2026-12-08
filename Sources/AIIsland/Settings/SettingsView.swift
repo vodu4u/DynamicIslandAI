@@ -7,6 +7,7 @@ final class SettingsWindowController {
     private var window: NSWindow?
     private let settings: AppSettings
     private let codex: CodexStore
+    private var page = 0
 
     init(settings: AppSettings, codex: CodexStore) {
         self.settings = settings
@@ -14,13 +15,14 @@ final class SettingsWindowController {
     }
 
     /// The settings window is a normal window, so opening it (explicitly) activates the app.
-    func show() {
+    func show(page: Int? = nil) {
+        if let page { window?.close(); window = nil; self.page = page }
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 560),
                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
             w.title = "AI Island Settings"
             w.isReleasedWhenClosed = false
-            w.contentViewController = NSHostingController(rootView: SettingsView(settings: settings, codex: codex))
+            w.contentViewController = NSHostingController(rootView: SettingsView(settings: settings, codex: codex, tab: self.page))
             w.center()
             window = w
         }
@@ -35,7 +37,8 @@ struct SettingsView: View {
     @State var tab = 0
 
     private static let sections: [(title: String, symbol: String)] = [
-        ("General", "gearshape"), ("AI", "sparkles"), ("Shortcuts", "keyboard"), ("Appearance", "paintbrush"), ("Privacy", "lock"),
+        ("General", "gearshape"), ("Tabs & AI", "sparkles"), ("Notifications", "bell.badge"),
+        ("Shortcuts", "keyboard"), ("Appearance", "paintbrush"), ("Privacy", "lock"),
     ]
 
     /// Sections in a sidebar, like System Settings: room for more without a crowded tab bar.
@@ -51,10 +54,11 @@ struct SettingsView: View {
             Divider()
             Group {
                 switch tab {
-                case 1: AISettings(settings: settings, codex: codex)
-                case 2: ShortcutSettings(settings: settings)
-                case 3: AppearanceSettings(settings: settings)
-                case 4: PrivacySettings()
+                case 1: TabsSettings(settings: settings, codex: codex)
+                case 2: NotificationSettings(settings: settings)
+                case 3: ShortcutSettings(settings: settings)
+                case 4: AppearanceSettings(settings: settings)
+                case 5: PrivacySettings()
                 default: GeneralSettings(settings: settings)
                 }
             }
@@ -64,11 +68,10 @@ struct SettingsView: View {
     }
 }
 
-/// Which AI services the island has, and each one's options (shown only while it's on).
-private struct AISettings: View {
+/// The island's tabs: Claude and Codex (each one's options shown only while it's on) and your own sites.
+private struct TabsSettings: View {
     @Bindable var settings: AppSettings
     @Bindable var codex: CodexStore
-    @State private var notifyBlocked = false
 
     var body: some View {
         Form {
@@ -88,11 +91,41 @@ private struct AISettings: View {
                     Text(codex.permissions.detail).font(.caption).foregroundStyle(.secondary)
                 }
             }
+            Section("Your tabs") {
+                if settings.customTabs.isEmpty { Text("None yet").foregroundStyle(.secondary) }
+                ForEach(settings.customTabs) { tab in
+                    LabeledContent(tab.title) {
+                        Text(tab.host).foregroundStyle(.secondary)
+                        Button("Remove", role: .destructive) { settings.removeCustomTab(tab) }
+                    }
+                }
+                Text("Add your own tabs (e.g. Discord) with + in the island's top bar. Right-click a tab to reload or close it.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             Section("Chats") {
                 Toggle("Reopen the last chat when AI Island starts", isOn: $settings.reopenLastChat)
                     .help("In every AI tab: Claude, Codex.")
             }
-            Section("When a chat finishes") {
+        }
+        .formStyle(.grouped)
+    }
+
+    private func toggle(_ tab: WebTab, detail: String) -> some View {
+        Toggle(isOn: Binding(get: { settings.isEnabled(tab) }, set: { settings.setEnabled(tab, $0) })) {
+            Text(tab.title)
+            Text(detail)
+        }
+    }
+}
+
+/// What happens when a chat finishes or needs you: sound and notch animation (island closed), macOS notifications.
+private struct NotificationSettings: View {
+    @Bindable var settings: AppSettings
+    @State private var notifyBlocked = false
+
+    var body: some View {
+        Form {
+            Section {
                 Picker("Play sound", selection: Binding(get: { settings.finishSound ? settings.finishSoundName : "" }, set: { name in
                     settings.finishSound = !name.isEmpty
                     if !name.isEmpty { settings.finishSoundName = name; FinishSound.play(name) } // hear it while choosing
@@ -109,9 +142,14 @@ private struct AISettings: View {
                     Divider()
                     ForEach(FinishAnimation.allCases) { Text($0.title).tag($0.rawValue) }
                 }
-                Toggle("Also while the island is open", isOn: $settings.finishFeedbackWhenOpen)
-                Button("Try it") { NotificationCenter.default.post(name: .previewFinishFeedback, object: nil) }
-                    .help("Plays the sound and the notch animation now (the animation shows while the island is closed)")
+                HStack {
+                    Text("While the island is closed. The AI that finished shows in the notch with a check mark for a moment.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Try it") { NotificationCenter.default.post(name: .previewFinishFeedback, object: nil) }
+                }
+            } header: { Text("When a chat finishes") }
+            Section("macOS notifications") {
                 Toggle("Notify me when a chat finishes or needs me", isOn: Binding(get: { settings.notifyWhenDone }, set: { on in
                     settings.notifyWhenDone = on
                     notifyBlocked = false
@@ -132,16 +170,8 @@ private struct AISettings: View {
                     }
                 }
             }
-            SessionImportSection()
         }
         .formStyle(.grouped)
-    }
-
-    private func toggle(_ tab: WebTab, detail: String) -> some View {
-        Toggle(isOn: Binding(get: { settings.isEnabled(tab) }, set: { settings.setEnabled(tab, $0) })) {
-            Text(tab.title)
-            Text(detail)
-        }
     }
 }
 
@@ -158,7 +188,7 @@ private struct ShortcutSettings: View {
             Section("Keyboard · while the island is open") {
                 ForEach(IslandShortcut.allCases.filter { !$0.global }) { row($0) }
             }
-            Section("Mouse · over the island") {
+            Section {
                 ForEach(MouseButton.allCases) { button in
                     Picker(button.title, selection: Binding(get: { settings.action(for: button) }, set: { settings.setAction($0, for: button) })) {
                         ForEach(IslandAction.allCases) { Text($0.title).tag($0) }
@@ -171,7 +201,8 @@ private struct ShortcutSettings: View {
                     Text("Hold and move left or right to switch tabs")
                     Text("A click without moving still does the button's action above. Another app that already uses this button (e.g. LinearMouse) may catch it first.")
                 }
-                LabeledContent("Right click on a tab", value: "Reload · Close")
+            } header: { Text("Mouse · over the island") } footer: {
+                Text("Right-click a tab to reload or close it.").font(.caption).foregroundStyle(.secondary)
             }
             Section {
                 Toggle(isOn: $settings.swipeTabs) {
@@ -204,17 +235,6 @@ private struct GeneralSettings: View {
 
     var body: some View {
         Form {
-            Section("Your tabs") {
-                if settings.customTabs.isEmpty { Text("None yet").foregroundStyle(.secondary) }
-                ForEach(settings.customTabs) { tab in
-                    LabeledContent(tab.title) {
-                        Text(tab.host).foregroundStyle(.secondary)
-                        Button("Remove", role: .destructive) { settings.removeCustomTab(tab) }
-                    }
-                }
-                Text("Add your own tabs (e.g. Discord) with + in the island's top bar. Claude and Codex are turned on or off under AI.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
             Section("Behaviour") {
                 Picker("Open the island on", selection: $settings.openTriggerRaw) {
                     ForEach(OpenTrigger.allCases) { Text($0.title).tag($0.rawValue) }
@@ -258,7 +278,6 @@ private struct GeneralSettings: View {
             Section {
                 HStack {
                     Spacer()
-                    Button("Relaunch") { AppLifecycle.relaunch() }
                     Button("Quit AI Island", role: .destructive) { NSApp.terminate(nil) }
                 }
             }
@@ -292,33 +311,31 @@ private struct AppearanceSettings: View {
 
     var body: some View {
         Form {
-            Section("Opening and closing") {
-                Picker("Opening", selection: $settings.openAnimationRaw) {
+            Section {
+                slider("Corner radius", $settings.cornerRadius, 8...36, "pt")
+                Toggle("Liquid Glass panel (macOS 26)", isOn: $settings.liquidGlass)
+                Toggle("Compact status indicator", isOn: $settings.compactIndicator)
+            } header: { Text("Island") } footer: {
+                Text("Resize the island by dragging its left, right or bottom edge.").font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Animations") {
+                // One style for opening and closing: closing plays it backwards.
+                Picker("Opening and closing", selection: Binding(get: { settings.openAnimationRaw }, set: {
+                    settings.openAnimationRaw = $0
+                    settings.closeAnimationRaw = $0
+                })) {
                     ForEach(IslandAnimation.allCases) { Text($0.title).tag($0.rawValue) }
                 }
-                Picker("Closing", selection: $settings.closeAnimationRaw) {
-                    ForEach(IslandAnimation.allCases) { Text($0.title).tag($0.rawValue) }
+                Picker("Switching tabs", selection: $settings.tabAnimationRaw) {
+                    ForEach(TabAnimation.allCases) { Text($0.title).tag($0.rawValue) }
                 }
                 slider("Speed", $settings.animationSpeed, 0.5...2, "×", step: 0.1)
                 Button("Preview") { NotificationCenter.default.post(name: .previewIslandAnimation, object: nil) }
-            }
-            Section("Switching tabs") {
-                Picker("Animation", selection: $settings.tabAnimationRaw) {
-                    ForEach(TabAnimation.allCases) { Text($0.title).tag($0.rawValue) }
-                }
-                if settings.tabAnimation != .none {
-                    slider("Speed", $settings.tabAnimationSpeed, 0.5...2, "×", step: 0.1)
-                }
             }
             Section("Where it shows") {
                 Toggle("Over full-screen apps", isOn: $settings.showInFullscreen)
                 Toggle("In screenshots & screen recordings", isOn: $settings.showInScreenshots)
             }
-            slider("Corner radius", $settings.cornerRadius, 8...36, "pt")
-            Toggle("Liquid Glass panel (macOS 26)", isOn: $settings.liquidGlass)
-            Toggle("Compact status indicator", isOn: $settings.compactIndicator)
-            Text("Resize the island by dragging its left, right or bottom edge.")
-                .font(.caption).foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
     }
@@ -344,12 +361,19 @@ private struct PrivacySettings: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Button(done ? "Signed out" : "Sign out of all services…", role: .destructive) { confirmSignOut = true }
                     .disabled(done)
+                SessionImportRow()
+            }
+            Section("What AI Island reads") {
+                LabeledContent("Claude Desktop", value: "~/.claude/sessions, read-only, for the status in the notch")
+                LabeledContent("MCP servers", value: "Only their names, from ~/.codex/config.toml, ~/.claude.json and Claude Desktop's config")
+                LabeledContent("Game engines", value: "Whether Roblox Studio or Unity is running (process names)")
+                LabeledContent("Notes", value: "~/Documents/AI Island Notes")
             }
             Section("What AI Island uses") {
-                LabeledContent("Claude Desktop", value: "Reads ~/.claude/sessions (read-only) for the notch indicator")
+                LabeledContent("Codex", value: "Runs the Codex app on this Mac; it talks to OpenAI with your ChatGPT account")
+                LabeledContent("Network", value: "The hosted services, and GitHub once a day to check for updates")
                 LabeledContent("Accessibility", value: "Not used")
                 LabeledContent("Full Disk Access", value: "Not used")
-                LabeledContent("Network", value: "Only the hosted services themselves")
                 LabeledContent("Telemetry / analytics", value: "None")
             }
         }
@@ -366,13 +390,14 @@ private struct PrivacySettings: View {
 }
 
 /// Sign-in carried over from the user's browser, for sites whose sign-in can't run inside the island.
-private struct SessionImportSection: View {
+/// Rarely needed, so it stays folded.
+private struct SessionImportRow: View {
     @State private var importService: SessionImport.Service = .claude
     @State private var cookieHeader = ""
     @State private var importResult: String?
 
     var body: some View {
-        Section("Import session from your browser") {
+        DisclosureGroup("Import a sign-in from your browser") {
             Text("For services whose sign-in can't run inside the island (passkeys, Google): sign in in your browser, open DevTools → Network → any request to the site → Request Headers, copy the value of “cookie”, and paste it here. It works like a normal sign-in and is stored only in AI Island's web storage. Never share this text — it gives access to your account.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

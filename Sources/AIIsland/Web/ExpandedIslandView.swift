@@ -108,7 +108,7 @@ struct ExpandedIslandView: View {
         var t = Transaction()
         t.disablesAnimations = true
         withTransaction(t) { leavingTab = old; progress = 0 }
-        let duration = 0.28 / max(settings.tabAnimationSpeed, 0.1)
+        let duration = 0.28 / max(settings.animationSpeed, 0.1)
         withAnimation(.easeInOut(duration: duration)) { progress = 1 } completion: {
             if leavingTab == old, progress == 1 { leavingTab = nil }
         }

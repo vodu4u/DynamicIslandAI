@@ -235,8 +235,6 @@ final class AppSettings {
     var finishSoundName: String { didSet { d.set(finishSoundName, forKey: "finishSoundName"); changed() } }
     var finishAnimation: Bool { didSet { d.set(finishAnimation, forKey: "finishAnimation"); changed() } }
     var finishAnimationStyle: String { didSet { d.set(finishAnimationStyle, forKey: "finishAnimationStyle"); changed() } }
-    /// Also while the island is open (normally only when it's closed).
-    var finishFeedbackWhenOpen: Bool { didSet { d.set(finishFeedbackWhenOpen, forKey: "finishFeedbackWhenOpen"); changed() } }
     var finishStyle: FinishAnimation { FinishAnimation(rawValue: finishAnimationStyle) ?? .glow } // the old "bounce" becomes the glow
 
     /// Claude Desktop chats' status (working / done / waiting) in the notch.
@@ -252,9 +250,8 @@ final class AppSettings {
     /// Two-finger swipes: left/right on the top bar switch tabs; down on the notch opens; up on the top bar closes.
     var swipeTabs: Bool { didSet { d.set(swipeTabs, forKey: "swipeTabs"); changed() } }
     var swipeClose: Bool { didSet { d.set(swipeClose, forKey: "swipeClose"); changed() } }
-    /// How switching tabs looks, and its speed (1 = normal).
+    /// How switching tabs looks (its speed is the island's animation speed).
     var tabAnimationRaw: String { didSet { d.set(tabAnimationRaw, forKey: "tabAnimation"); changed() } }
-    var tabAnimationSpeed: Double { didSet { d.set(tabAnimationSpeed, forKey: "tabAnimationSpeed"); changed() } }
     var tabAnimation: TabAnimation { TabAnimation(rawValue: tabAnimationRaw) ?? .slide }
     /// Shortcuts besides the one that opens the island (nil = not set).
     var shortcuts: [IslandShortcut: HotKeySpec] {
@@ -283,7 +280,7 @@ final class AppSettings {
             "selectedWebApp": WebTab.claude.id,
             "panelWidth": 800.0, "panelHeight": 600.0, "animationSpeed": 1.0, "cornerRadius": 22.0,
             "liquidGlass": false, "compactIndicator": false, "openAnimation": "island", "closeAnimation": "island",
-            "notifyWhenDone": false, "checkForUpdates": true, "claudeStatus": true, "finishSound": false, "finishSoundName": "Glass", "finishAnimation": true, "finishAnimationStyle": "glow", "finishFeedbackWhenOpen": false, "reopenLastChat": true, "swipeTabs": true, "mouseSwipeButton": "wheel", "swipeClose": false, "tabAnimation": "slide", "tabAnimationSpeed": 1.0,
+            "notifyWhenDone": false, "checkForUpdates": true, "claudeStatus": true, "finishSound": false, "finishSoundName": "Glass", "finishAnimation": true, "finishAnimationStyle": "glow", "reopenLastChat": true, "swipeTabs": true, "mouseSwipeButton": "wheel", "swipeClose": false, "tabAnimation": "slide",
         ])
         launchAtLogin = d.bool(forKey: "launchAtLogin")
         showMenuBarIcon = d.bool(forKey: "showMenuBarIcon")
@@ -311,11 +308,9 @@ final class AppSettings {
         finishSoundName = d.string(forKey: "finishSoundName") ?? "Glass"
         finishAnimation = d.bool(forKey: "finishAnimation")
         finishAnimationStyle = d.string(forKey: "finishAnimationStyle") ?? "glow"
-        finishFeedbackWhenOpen = d.bool(forKey: "finishFeedbackWhenOpen")
         reopenLastChat = d.object(forKey: "claudeReopenLast") as? Bool ?? d.bool(forKey: "reopenLastChat")
         d.removeObject(forKey: "claudeReopenLast")
         tabAnimationRaw = d.string(forKey: "tabAnimation") ?? "slide"
-        tabAnimationSpeed = d.double(forKey: "tabAnimationSpeed")
         mouseActions = d.dictionary(forKey: "mouseActions") as? [String: String] ?? [:]
         swipeTabs = d.bool(forKey: "swipeTabs")
         mouseSwipeButton = d.string(forKey: "mouseSwipeButton") ?? "wheel"
@@ -324,7 +319,8 @@ final class AppSettings {
         shortcuts = saved.map { Dictionary(uniqueKeysWithValues: $0.compactMap { k, v in IslandShortcut(rawValue: k).map { ($0, v) } }) }
             ?? IslandShortcut.defaults
         openAnimationRaw = d.string(forKey: "openAnimation") ?? "island"
-        closeAnimationRaw = d.string(forKey: "closeAnimation") ?? "island"
+        // One style for opening and closing now (Settings → Appearance): closing follows opening.
+        closeAnimationRaw = d.string(forKey: "openAnimation") ?? "island"
         if d.data(forKey: "shortcuts") != nil, !d.bool(forKey: "shortcutsNewChatAdded") { // added later: keep ⌘N working
             shortcuts[.newChat] = IslandShortcut.defaults[.newChat]
         }
