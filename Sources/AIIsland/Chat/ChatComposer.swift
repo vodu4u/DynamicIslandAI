@@ -444,8 +444,28 @@ private struct UsageRing: View {
     private var short: ChatLimit? { limits.filter { $0.windowMinutes < 10080 }.min { $0.windowMinutes < $1.windowMinutes } }
     private var week: ChatLimit? { limits.first { $0.windowMinutes >= 10080 } }
 
+    /// Out of limits (the 5 hours or the week): when they're back. Waits for the last of the spent ones.
+    private var backAt: Date? {
+        [short, week].compactMap { $0 }.filter { $0.used >= 99.5 }.compactMap(\.resetsAt).filter { $0 > Date() }.max()
+    }
+
     var body: some View {
         HStack(spacing: 7) {
+            if let backAt {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let left = backAt.timeIntervalSince(context.date)
+                    if left > 0 {
+                        HStack(spacing: 3) {
+                            Image(systemName: "hourglass").font(.system(size: ChatTheme.s(9.5), weight: .semibold))
+                            Text(Self.countdown(left)).monospacedDigit()
+                        }
+                        .font(.system(size: ChatTheme.s(11), weight: .medium))
+                        .foregroundStyle(ChatTheme.usageColor(1))
+                        .help("Limits reset at \(backAt.formatted(date: .abbreviated, time: .shortened))")
+                    }
+                }
+                .padding(.trailing, 2)
+            }
             if !limits.isEmpty { // engines with plan limits (agents may have none)
                 ring("D", short.map { $0.used / 100 })
                 ring("W", week.map { $0.used / 100 })
@@ -482,6 +502,14 @@ private struct UsageRing: View {
                 .foregroundStyle(Color.ink.opacity(used == nil ? 0.35 : 0.7))
         }
         .frame(width: size, height: size)
+    }
+
+    /// "2:14:05", "3d 4h", "45:10".
+    static func countdown(_ seconds: TimeInterval) -> String {
+        let t = Int(seconds.rounded(.up))
+        let d = t / 86400, h = t % 86400 / 3600, m = t % 3600 / 60, s = t % 60
+        if d > 0 { return "\(d)d \(h)h" }
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
     }
 
     private var card: some View {

@@ -28,6 +28,11 @@ enum Diagnostics {
                 if engine != "codex" { activity.onStatuses = { store.setElsewhere($0) }; activity.start() }
                 await store.connect()
                 if let id = ProcessInfo.processInfo.environment["AIISLAND_DIAG_CHAT"] { await store.open(id) }
+                if ProcessInfo.processInfo.environment["AIISLAND_DIAG_SPENT"] != nil { // out of the 5 hours: the countdown shows
+                    try? await Task.sleep(for: .seconds(2))
+                    store.setLimits([ChatLimit(usedPercent: 100, windowMinutes: 300, resetsAt: Date().addingTimeInterval(2 * 3600 + 14 * 60 + 5)),
+                                     ChatLimit(usedPercent: 64, windowMinutes: 10080, resetsAt: Date().addingTimeInterval(5 * 86400))], group: "claude", reached: true)
+                }
                 try? await Task.sleep(for: .milliseconds(500)) // the registry's statuses
                 // "--diag-sidebar out.png claude chat": the open chat instead of the list.
                 // "… claude full": the whole tab (list, pinned bar, chat) with the first chats pinned.
