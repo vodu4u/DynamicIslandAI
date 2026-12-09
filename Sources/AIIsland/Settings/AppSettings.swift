@@ -280,6 +280,9 @@ final class AppSettings {
     ]
 
     private init() {
+        // Nothing saved yet: the first launch ever.
+        let defaults = UserDefaults.standard
+        let firstLaunch = Bundle.main.bundleIdentifier.map { (defaults.persistentDomain(forName: $0) ?? [:]).isEmpty } ?? false
         for key in Self.obsoleteKeys { d.removeObject(forKey: key) }
         d.register(defaults: [
             "launchAtLogin": false, "showMenuBarIcon": true, "openOnHover": true,
@@ -301,7 +304,8 @@ final class AppSettings {
         showInScreenshots = d.bool(forKey: "showInScreenshots")
         selectedWebAppRaw = d.string(forKey: "selectedWebApp") ?? WebTab.claude.id
         customTabs = d.data(forKey: "customTabs").flatMap { try? JSONDecoder().decode([WebTab].self, from: $0) } ?? []
-        hiddenWebAppsRaw = d.stringArray(forKey: "hiddenWebApps") ?? []
+        // The first launch opens on the New tab page: you pick your AIs there (Claude and ChatGPT first).
+        hiddenWebAppsRaw = d.stringArray(forKey: "hiddenWebApps") ?? (firstLaunch ? WebTab.builtIns.map(\.id) : [])
         panelWidth = d.double(forKey: "panelWidth")
         panelHeight = d.double(forKey: "panelHeight")
         animationSpeed = d.double(forKey: "animationSpeed")

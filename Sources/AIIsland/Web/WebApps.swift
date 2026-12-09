@@ -131,6 +131,9 @@ struct WebAppSwitcher: View {
         } remove: {
             // Claude and Codex are only hidden (+ brings them back); added tabs go.
             if tab.isBuiltIn { settings.setEnabled(tab, false) } else { settings.removeCustomTab(tab) }
+        } settings: {
+            // AIs with settings of their own (Claude's; an agent's command) open them.
+            tab.id == WebTab.claude.id || tab.isAgent ? { NotificationCenter.default.post(name: .aiislandOpenSettings, object: 1) } : nil
         }
         // Holding a dragged file over a tab opens it, so the file can be dropped there.
         .onDrop(of: [.fileURL, .image], delegate: SpringLoadedTab { settings.selectedTab = tab })
@@ -196,6 +199,7 @@ struct WebTabButton: View {
     let action: () -> Void
     let reload: () -> Void
     let remove: () -> Void
+    var settings: () -> (() -> Void)? = { nil }
     @State private var hovering = false
 
     var body: some View {
@@ -228,6 +232,7 @@ struct WebTabButton: View {
         .onPointerHover(clickable: true) { hovering = $0 }
         .help(tab.title)
         .contextMenu {
+            if let open = settings() { Button("Settings…", action: open); Divider() }
             Button("Reload", action: reload)
             Button("Close", role: .destructive, action: remove)
         }
@@ -374,18 +379,24 @@ struct NewTabPage: View {
 
     // MARK: Agents
 
-    private var hiddenBuiltIns: [WebTab] { WebTab.builtIns.filter { !settings.isEnabled($0) } }
-
     private var agents: some View {
         VStack(spacing: 12) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10)], spacing: 10) {
-                ForEach(hiddenBuiltIns) { tab in
-                    card(tab.title, detail: "Built in", icon: TabIcons.icon(for: tab), symbol: "sparkles") {
+            // Claude and ChatGPT on a row of their own; the other agents below.
+            HStack(spacing: 10) {
+                ForEach(WebTab.builtIns) { tab in
+                    let open = settings.isEnabled(tab)
+                    card(tab.id == WebTab.codex.id ? "ChatGPT" : "Claude",
+                         detail: (tab.id == WebTab.codex.id ? "Codex" : "Claude Code") + (open ? " · open" : ""),
+                         icon: TabIcons.icon(for: tab), symbol: "sparkles") {
                         settings.setEnabled(tab, true)
                         settings.selectedTab = tab
                         close?()
                     }
                 }
+            }
+            Text("More agents").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.tertiary)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6).padding(.leading, 4)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10)], spacing: 10) {
                 ForEach(AgentPreset.all) { p in
                     card(p.name, detail: p.command, icon: nil, symbol: AgentPreset.symbol(for: .agent(title: p.name, command: p.command))) {
                         settings.addCustomTab(.agent(title: p.name, command: p.command))

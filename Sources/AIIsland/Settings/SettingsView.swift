@@ -71,7 +71,7 @@ struct SettingsView: View {
     }
 }
 
-/// The island's tabs: Claude and Codex (each one's options shown only while it's on) and your own sites.
+/// Settings shared by every AI, then those only one AI has. Which AIs are open is chosen with the island's tabs.
 private struct TabsSettings: View {
     @Bindable var settings: AppSettings
     @Bindable var codex: ChatStore
@@ -79,34 +79,29 @@ private struct TabsSettings: View {
 
     var body: some View {
         Form {
-            Section {
-                toggle(.claude, detail: settings.claudeTabNative
-                       ? (ClaudeProcess.executable() == nil ? "Needs the Claude app (it includes Claude Code)" : "Runs Claude Code on this Mac with the Claude app's account")
-                       : "claude.ai/code — the same chats as Claude Desktop (Remote Control)")
-                if settings.isEnabled(.claude) {
-                    Picker("Claude tab shows", selection: $settings.claudeTabNative) {
-                        Text("Claude Code").tag(true)
-                        Text("claude.ai page").tag(false)
-                    }
-                    if settings.claudeTabNative {
-                        Picker("Permissions for new messages", selection: $claude.permissionID) {
-                            ForEach(claude.info.permissions) { Text($0.label).tag($0.id) }
-                        }
-                        Text(claude.permission.detail + ". Chats are Claude Code's own: they also appear in the Claude app and `claude --resume`.")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                    Toggle("Show Claude Desktop chats' status in the notch", isOn: $settings.claudeStatus)
-                        .help("Working, done, or waiting for you — read from Claude Code's own session list, never changed.")
+            Section("Every AI") {
+                Picker("Permissions for new chats", selection: Binding(get: { Access.of(claude: claude.permissionID) }, set: { a in
+                    claude.permissionID = a.claude
+                    codex.permissionID = a.codex
+                })) {
+                    ForEach(Access.allCases) { Text($0.title).tag($0) }
                 }
+                Text(Access.of(claude: claude.permissionID).detail + " Change it for one chat with the picker under its message box. Other agents always ask.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Toggle("Reopen the last chat when AI Island starts", isOn: $settings.reopenLastChat)
             }
-            Section {
-                toggle(.codex, detail: CodexClient.executable() == nil ? "Needs the ChatGPT app or the Codex CLI" : "Runs Codex on this Mac with your ChatGPT account")
-                if settings.isEnabled(.codex) {
-                    Picker("Permissions for new messages", selection: $codex.permissionID) {
-                        ForEach(codex.info.permissions) { Text($0.label).tag($0.id) }
-                    }
-                    Text(codex.permission.detail).font(.caption).foregroundStyle(.secondary)
+            Section("Claude") {
+                Picker("Claude tab shows", selection: $settings.claudeTabNative) {
+                    Text("Claude Code").tag(true)
+                    Text("claude.ai page").tag(false)
                 }
+                Text(settings.claudeTabNative
+                     ? (ClaudeProcess.executable() == nil ? "Needs the Claude app (it includes Claude Code)."
+                        : "Runs Claude Code on this Mac with the Claude app's account. Chats are Claude Code's own: they also appear in the Claude app and `claude --resume`.")
+                     : "claude.ai/code — the same chats as Claude Desktop (Remote Control).")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Toggle("Show Claude Desktop chats' status in the notch", isOn: $settings.claudeStatus)
+                    .help("Working, done, or waiting for you — read from Claude Code's own session list, never changed.")
             }
             Section("Your tabs") {
                 if settings.customTabs.isEmpty { Text("None yet").foregroundStyle(.secondary) }
@@ -116,22 +111,30 @@ private struct TabsSettings: View {
                         Button("Remove", role: .destructive) { settings.removeCustomTab(tab) }
                     }
                 }
-                Text("Add an AI agent (Gemini CLI, OpenCode…) or a web page (e.g. Discord) with + in the island's top bar. Right-click a tab to reload or close it.")
+                Text("Open an AI (Claude, ChatGPT, Gemini CLI…) or a web page with + in the island's top bar. Right-click a tab to reload, close it or open its settings.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            Section("Chats") {
-                Toggle("Reopen the last chat when AI Island starts", isOn: $settings.reopenLastChat)
-                    .help("In every AI tab: Claude, Codex.")
             }
         }
         .formStyle(.grouped)
     }
+}
 
-    private func toggle(_ tab: WebTab, detail: String) -> some View {
-        Toggle(isOn: Binding(get: { settings.isEnabled(tab) }, set: { settings.setEnabled(tab, $0) })) {
-            Text(tab.title)
-            Text(detail)
+/// One permission level for every AI, in each one's own modes.
+private enum Access: String, CaseIterable, Identifiable {
+    case ask, auto, full
+    var id: String { rawValue }
+    var title: String { switch self { case .ask: "Ask first"; case .auto: "Auto"; case .full: "Full access" } }
+    var claude: String { switch self { case .ask: "default"; case .auto: "auto"; case .full: "bypassPermissions" } }
+    var codex: String { switch self { case .ask: "readOnly"; case .auto: "auto"; case .full: "full" } }
+    var detail: String {
+        switch self {
+        case .ask: "The AI asks before editing files or running commands."
+        case .auto: "The AI edits and runs routine steps in the project on its own, and asks before risky ones or anything outside it."
+        case .full: "The AI edits anything and runs any command without asking."
         }
+    }
+    static func of(claude id: String) -> Access {
+        switch id { case "auto", "acceptEdits": .auto; case "bypassPermissions": .full; default: .ask }
     }
 }
 
@@ -513,6 +516,8 @@ struct HotKeyRecorder: View {
 }
 
 extension Notification.Name {
+    /// Opens the settings window (object: the page number).
+    static let aiislandOpenSettings = Notification.Name("AIIslandOpenSettings")
     static let previewIslandAnimation = Notification.Name("AIIslandPreviewAnimation")
     static let previewFinishFeedback = Notification.Name("AIIslandPreviewFinishFeedback")
 }

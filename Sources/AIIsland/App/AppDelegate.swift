@@ -23,6 +23,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AgentStores.shared.onBusyChanged = { [weak self] tab, busy in self?.webActivity.update(tab: tab, busy: busy) }
         let island = IslandController(activity: activity, web: webActivity, codex: codex, claude: claude, settings: settings)
         island.onOpenSettings = { [weak self] in self?.settingsWindow.show() }
+        NotificationCenter.default.addObserver(forName: .aiislandOpenSettings, object: nil, queue: .main) { [weak self] note in
+            let page = note.object as? Int
+            MainActor.assumeIsolated { self?.settingsWindow.show(page: page) }
+        }
         island.start()
         self.island = island
         wireCompletions(island)
