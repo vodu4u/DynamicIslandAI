@@ -76,6 +76,7 @@ struct ChatTranscript: View {
     var body: some View {
         let rows = ChatRow.rows(from: store.entries[key] ?? [])
         let running = store.isRunning(key)
+        let working = running || store.isWorkingElsewhere(key) // here or in the Claude app
         ScrollView {
             // Lazy: every row drawn at once exhausts the window server's surfaces and freezes tab switches.
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -87,11 +88,11 @@ struct ChatTranscript: View {
                     Group {
                         switch row {
                         case .entry(let entry) where entry.kind == .stopped:
-                            StoppedRow(canContinue: !running && entry.id == rows.last?.id) { Task { await store.continueTurn() } }
+                            StoppedRow(canContinue: !working && entry.id == rows.last?.id) { Task { await store.continueTurn() } }
                         case .entry(let entry):
                             // The end of an answer (not the remarks between steps) gets the copy button.
                             let last = i == rows.count - 1
-                            EntryView(entry: entry, closesAnswer: last ? !running : rows[i + 1].isUser).equatable()
+                            EntryView(entry: entry, closesAnswer: last ? !working : rows[i + 1].isUser).equatable()
                         case .steps(let list): StepsView(steps: list).equatable()
                         }
                     }

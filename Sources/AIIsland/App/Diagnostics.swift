@@ -23,6 +23,8 @@ enum Diagnostics {
             let engine = i + 2 < CommandLine.arguments.count ? CommandLine.arguments[i + 2] : "claude"
             Task {
                 let store = ChatStore(backend: engine == "codex" ? CodexBackend() as ChatBackend : ClaudeBackend())
+                let activity = DesktopActivity() // chats working in the Claude app show as working here too
+                if engine != "codex" { activity.onStatuses = { store.setElsewhere($0) }; activity.start() }
                 await store.connect()
                 // "--diag-sidebar out.png claude chat": the open chat instead of the list.
                 let chat = CommandLine.arguments.contains("chat")
