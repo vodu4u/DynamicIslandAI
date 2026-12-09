@@ -51,7 +51,8 @@ final class DesktopActivity {
     @ObservationIgnored var onWaiting: ((WaitingChat) -> Void)?
 
     /// Every live chat's status, by session id ("busy", "waiting", "idle"…), whenever it changes.
-    @ObservationIgnored var onStatuses: (([String: String]) -> Void)?
+    @ObservationIgnored var onStatuses: (([String: ChatElsewhere]) -> Void)?
+    @ObservationIgnored private var chats: [String: ChatElsewhere] = [:]
 
     var indicator: IslandIndicator {
         if let chat = waiting.first {
@@ -107,6 +108,7 @@ final class DesktopActivity {
         var latest: [String: String] = [:]
         var latestInfo: [String: (title: String?, bridge: String?)] = [:]
         var nowWaiting: [WaitingChat] = []
+        var nowChats: [String: ChatElsewhere] = [:]
         var files: [URL] = []
         var pids = Set<Int32>()
         for file in (try? FileManager.default.contentsOfDirectory(at: registry, includingPropertiesForKeys: nil)) ?? []
@@ -117,6 +119,7 @@ final class DesktopActivity {
                   (obj["kind"] as? String ?? "interactive") == "interactive",
                   kill(pid_t(pid), 0) == 0 else { continue }
             latest[sid] = obj["status"] as? String ?? "idle"
+            nowChats[sid] = ChatElsewhere(status: latest[sid]!, bridge: obj["bridgeSessionId"] as? String, host: obj["hostSessionId"] as? String)
             latestInfo[sid] = ((obj["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }, obj["bridgeSessionId"] as? String)
             if latest[sid] == "waiting" {
                 nowWaiting.append(WaitingChat(id: sid, title: latestInfo[sid]?.title, bridgeSessionID: latestInfo[sid]?.bridge,
@@ -138,7 +141,7 @@ final class DesktopActivity {
         let before = Set(waiting.map(\.id))
         if nowWaiting != waiting { waiting = nowWaiting }
         for chat in nowWaiting where !before.contains(chat.id) { onWaiting?(chat) }
-        if latest != statuses { onStatuses?(latest) }
+        if nowChats != chats { chats = nowChats; onStatuses?(nowChats) }
         statuses = latest
         info.merge(latestInfo) { $1 }
         let busy = latest.values.filter { $0 == "busy" }.count

@@ -101,7 +101,7 @@ struct ChatTranscript: View {
                 if running { WorkingRow(since: store.turnStarted[key], activity: store.thinking[key]).padding(.top, rows.isEmpty ? 0 : 14) }
                 else if store.isWorkingElsewhere(key) {
                     WorkingRow(since: store.elsewhereSince[key],
-                               activity: store.elsewhere[key] == "waiting" ? "Waiting for you in the Claude app" : "Working in the Claude app")
+                               activity: store.elsewhere[key]?.status == "waiting" ? "Waiting for you in the Claude app" : "Working in the Claude app")
                         .padding(.top, rows.isEmpty ? 0 : 14)
                 }
             }

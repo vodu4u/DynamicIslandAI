@@ -3,6 +3,17 @@ import SwiftUI
 
 // What every chat engine (Codex, Claude Code) shows: chats, their messages, limits, approvals.
 
+/// A chat that's open in another app (the Claude app): its status there and how to reach it.
+struct ChatElsewhere: Equatable, Sendable {
+    /// "busy", "waiting", "idle"…
+    var status: String
+    /// Its Remote Control session (claude.ai/code/<id>), when Remote Control is on for it.
+    var bridge: String?
+    /// The Claude app's own id for it ("local_…"), to open it there.
+    var host: String?
+    var isWorking: Bool { status == "busy" || status == "waiting" }
+}
+
 struct ChatThread: Identifiable, Hashable {
     var id: String
     var title: String

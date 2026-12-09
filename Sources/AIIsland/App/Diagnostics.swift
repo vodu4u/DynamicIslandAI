@@ -1,3 +1,4 @@
+import WebKit
 import AppKit
 import SwiftUI
 
@@ -26,6 +27,8 @@ enum Diagnostics {
                 let activity = DesktopActivity() // chats working in the Claude app show as working here too
                 if engine != "codex" { activity.onStatuses = { store.setElsewhere($0) }; activity.start() }
                 await store.connect()
+                if let id = ProcessInfo.processInfo.environment["AIISLAND_DIAG_CHAT"] { await store.open(id) }
+                try? await Task.sleep(for: .milliseconds(500)) // the registry's statuses
                 // "--diag-sidebar out.png claude chat": the open chat instead of the list.
                 let chat = CommandLine.arguments.contains("chat")
                 let size = chat ? NSSize(width: 820, height: 1100) : NSSize(width: 260, height: 760)
@@ -46,6 +49,46 @@ enum Diagnostics {
             }
             return true
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-rc-dry"), i + 1 < CommandLine.arguments.count {
+            // Types into a Remote Control page and clears it again (sends nothing).
+            setvbuf(stdout, nil, _IOLBF, 0)
+            let bridge = CommandLine.arguments[i + 1]
+            Task {
+                do { print(try await RemoteControlSender.shared.send("diag line 1\ndiag line 2", bridge: bridge, dryRun: true)) }
+                catch { print("error:", error.localizedDescription) }
+                exit(0)
+            }
+            return true
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-rc-dom"), i + 1 < CommandLine.arguments.count {
+            // Loads a Remote Control page off screen and describes its composer (reads only, sends nothing).
+            setvbuf(stdout, nil, _IOLBF, 0)
+            let url = URL(string: "https://claude.ai/code/" + CommandLine.arguments[i + 1])!
+            let config = WKWebViewConfiguration()
+            config.websiteDataStore = .default()
+            let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 900), configuration: config)
+            let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 900, height: 900), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = web
+            window.orderFrontRegardless()
+            web.load(URLRequest(url: url))
+            Task {
+                try? await Task.sleep(for: .seconds(12))
+                let js = """
+                (() => {
+                  const d = (e) => e ? (e.tagName + ' ' + [...e.attributes].map(a => a.name + '=' + JSON.stringify(a.value.slice(0, 80))).join(' ')) : null;
+                  const out = { url: location.href, title: document.title };
+                  out.editors = [...document.querySelectorAll('[contenteditable="true"], textarea, input[type=text]')].map(d);
+                  out.buttons = [...document.querySelectorAll('button')].filter(b => b.getAttribute('aria-label') || b.dataset.testid)
+                    .map(d).slice(-40);
+                  return JSON.stringify(out, null, 1);
+                })()
+                """
+                let result = try? await web.evaluateJavaScript(js)
+                print(result as? String ?? "no result")
+                exit(0)
+            }
+            return true
+        }
         if let i = CommandLine.arguments.firstIndex(of: "--diag-follow"), i + 1 < CommandLine.arguments.count {
             // Opens a Claude Code chat and reports what's added to it while it runs elsewhere.
             setvbuf(stdout, nil, _IOLBF, 0)
@@ -57,7 +100,7 @@ enum Diagnostics {
                 activity.start()
                 await store.connect()
                 await store.open(id)
-                print("folder:", store.threads.first { $0.id == id }?.cwd ?? "-", "elsewhere:", store.elsewhere[id] ?? "-",
+                print("folder:", store.threads.first { $0.id == id }?.cwd ?? "-", "elsewhere:", store.elsewhere[id]?.status ?? "-",
                       "working:", store.isWorking(id))
                 _ = await store.send("diag: must not be sent", images: [], to: id)
                 print("send guard:", store.entries[id]?.last.map { "\($0.kind) \($0.text)" } ?? "")

@@ -459,8 +459,34 @@ struct ChatConversation: View {
             } else if let plan = store.plans[id], !plan.isEmpty, store.isRunning(id) {
                 PlanCard(steps: plan)
             }
-            ChatComposer(store: store, model: model, active: active) { sendToken += 1 }
+            if store.isLockedElsewhere(id) {
+                LockedElsewhereBar { store.openInClaudeApp(id) }
+            } else {
+                ChatComposer(store: store, model: model, active: active) { sendToken += 1 }
+            }
         }
+    }
+}
+
+/// In place of the composer for a chat that's open in the Claude app without Remote Control.
+private struct LockedElsewhereBar: View {
+    let open: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: "antenna.radiowaves.left.and.right.slash").font(.system(size: 14)).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("This chat is open in the Claude app").font(.system(size: 12.5, weight: .medium))
+                Text("Turn on Remote Control for it there to write from here.")
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button("Open in Claude app", action: open).buttonStyle(SoftButtonStyle()).font(.system(size: 12))
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
+        .padding(.horizontal, 20).padding(.bottom, 14).padding(.top, 6)
     }
 }
 

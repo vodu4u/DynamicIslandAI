@@ -85,18 +85,30 @@ final class ChatStore {
     func isRunning(_ thread: String) -> Bool { activeTurns[thread] != nil }
 
     /// Chats open in another app (the Claude app, a terminal), by id: their status there ("busy", "waiting", "idle").
-    private(set) var elsewhere: [String: String] = [:]
+    private(set) var elsewhere: [String: ChatElsewhere] = [:]
     /// When a chat started working elsewhere.
     private(set) var elsewhereSince: [String: Date] = [:]
-    func isWorkingElsewhere(_ thread: String) -> Bool { ["busy", "waiting"].contains(elsewhere[thread]) }
+    func isWorkingElsewhere(_ thread: String) -> Bool { elsewhere[thread]?.isWorking == true }
+    /// Open in the Claude app without Remote Control: nothing can be sent to it from here.
+    func isLockedElsewhere(_ thread: String) -> Bool { elsewhere[thread] != nil && elsewhere[thread]?.bridge == nil && !isRunning(thread) }
     /// Working here or elsewhere: for spinners.
     func isWorking(_ thread: String) -> Bool { isRunning(thread) || isWorkingElsewhere(thread) }
 
-    func setElsewhere(_ statuses: [String: String]) {
-        guard statuses != elsewhere else { return }
-        for (id, status) in statuses where ["busy", "waiting"].contains(status) && elsewhereSince[id] == nil { elsewhereSince[id] = Date() }
-        for id in elsewhereSince.keys where !["busy", "waiting"].contains(statuses[id]) { elsewhereSince[id] = nil }
-        elsewhere = statuses
+    func setElsewhere(_ chats: [String: ChatElsewhere]) {
+        guard chats != elsewhere else { return }
+        for (id, chat) in chats where chat.isWorking && elsewhereSince[id] == nil { elsewhereSince[id] = Date() }
+        for id in elsewhereSince.keys where chats[id]?.isWorking != true { elsewhereSince[id] = nil }
+        elsewhere = chats
+    }
+
+    /// Opens a chat in the Claude app.
+    func openInClaudeApp(_ thread: String) {
+        if let host = elsewhere[thread]?.host, let url = URL(string: "claude://code/continue?session=\(host)"),
+           NSWorkspace.shared.urlForApplication(toOpen: url) != nil {
+            NSWorkspace.shared.open(url)
+        } else if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") {
+            NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+        }
     }
 
     init(backend: ChatBackend) {
@@ -198,9 +210,31 @@ final class ChatStore {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !images.isEmpty else { return false }
         // Another app holds this chat: sending from here would quietly start a separate copy of it.
-        if let id = thread ?? selectedID, elsewhere[id] != nil, !isRunning(id) {
-            appendError(id, "Not sent: this chat is open in the Claude app. Continue it there, or fork it to go on here.")
-            return false
+        // Another app holds this chat (resuming it here would quietly start a copy): go through its Remote Control page.
+        if let id = thread ?? selectedID, let chat = elsewhere[id], !isRunning(id) {
+            guard let bridge = chat.bridge else {
+                appendError(id, "Not sent: this chat is open in the Claude app. Turn on Remote Control for it there to write from here.")
+                return false
+            }
+            guard images.isEmpty else {
+                appendError(id, "Not sent: pictures can't go through Remote Control. Add them in the Claude app.")
+                return false
+            }
+            let local = ChatEntry(id: "local-" + UUID().uuidString, kind: .user, text: trimmed, pending: true)
+            upsert(id, local)
+            do {
+                _ = try await RemoteControlSender.shared.send(trimmed, bridge: bridge)
+                // The chat's file brings the message back in a moment, as the Claude app wrote it.
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(4))
+                    self?.entries[id]?.removeAll { $0.id == local.id }
+                }
+                return true
+            } catch {
+                entries[id]?.removeAll { $0.id == local.id }
+                appendError(id, "Not sent: \(error.localizedDescription)")
+                return false
+            }
         }
         let local = ChatEntry(id: "local-" + UUID().uuidString, kind: .user, text: trimmed, images: images, pending: true)
         if let id = thread ?? selectedID { upsert(id, local) }
