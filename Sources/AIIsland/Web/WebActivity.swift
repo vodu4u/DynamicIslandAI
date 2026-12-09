@@ -10,6 +10,8 @@ final class WebActivity {
     private(set) var busyTabs: Set<String> = []
     /// Tabs that finished while the user wasn't looking at them.
     private(set) var unseenDone: Set<String> = []
+    /// Tabs with a checkmark: finished, and not yet looked at in the open island.
+    private(set) var checkedTabs: Set<String> = []
     /// A tab finished a reply.
     @ObservationIgnored var onDone: ((String) -> Void)?
 
@@ -18,6 +20,7 @@ final class WebActivity {
             busyTabs.insert(tab)
         } else if busyTabs.remove(tab) != nil {
             unseenDone.insert(tab)
+            checkedTabs.insert(tab)
             onDone?(tab)
         }
     }
@@ -27,6 +30,10 @@ final class WebActivity {
     }
 
     func markAllSeen() { unseenDone.removeAll() }
+
+    /// Finished somewhere the tab's busy state doesn't cover (a chat running in the Claude app).
+    func markDone(_ tab: String) { checkedTabs.insert(tab) }
+    func clearCheck(_ tab: String) { checkedTabs.remove(tab) }
 
     static let script = WKUserScript(source: """
     (() => {

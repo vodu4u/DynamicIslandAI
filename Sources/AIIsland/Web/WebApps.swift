@@ -122,7 +122,8 @@ struct WebAppSwitcher: View {
     }
 
     private func button(for tab: WebTab) -> some View {
-        WebTabButton(tab: tab, selected: !adding && settings.selectedTab.id == tab.id, busy: web.busyTabs.contains(tab.id)) {
+        WebTabButton(tab: tab, selected: !adding && settings.selectedTab.id == tab.id, busy: web.busyTabs.contains(tab.id),
+                     done: web.checkedTabs.contains(tab.id)) {
             settings.selectedTab = tab
             onPick()
         } reload: {
@@ -190,6 +191,8 @@ private struct WebTabButton: View {
     let tab: WebTab
     let selected: Bool
     let busy: Bool
+    /// Finished and not looked at yet: a checkmark on the icon.
+    var done = false
     let action: () -> Void
     let reload: () -> Void
     let remove: () -> Void
@@ -217,6 +220,13 @@ private struct WebTabButton: View {
             .contentShape(RoundedRectangle(cornerRadius: 7))
             .overlay(alignment: .topTrailing) {
                 if busy { Circle().fill(Color.blue).frame(width: 6, height: 6).offset(x: -1, y: 1) } // working
+                else if done {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 10, weight: .bold))
+                        .symbolRenderingMode(.palette).foregroundStyle(.white, Color.green)
+                        .background(Circle().fill(Color.black).padding(1))
+                        .offset(x: 3, y: -3)
+                        .transition(.scale(scale: 0.3).combined(with: .opacity))
+                }
             }
         }
         .buttonStyle(.plain)

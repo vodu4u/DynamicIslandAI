@@ -78,6 +78,14 @@ struct ExpandedIslandView: View {
         }
         .onChange(of: settings.selectedTab.id, initial: true) { _, id in model.liveTabs.insert(id) }
         .onChange(of: settings.selectedTab.id) { old, new in animateSwitch(from: old, to: new) }
+        // The open tab's checkmark goes a moment after you've seen it.
+        .task(id: "\(settings.selectedTab.id)|\(web.checkedTabs.contains(settings.selectedTab.id))|\(model.isExpanded)|\(addingTab)") {
+            let tab = settings.selectedTab.id
+            guard model.isExpanded, !addingTab, web.checkedTabs.contains(tab) else { return }
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.25)) { web.clearCheck(tab) }
+        }
         .onAppear {
             // The main page is ready before it's first opened.
             if settings.visibleTabs.contains(where: { $0.id == WebTab.claude.id }) { model.liveTabs.insert(WebTab.claude.id) }

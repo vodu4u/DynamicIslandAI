@@ -70,7 +70,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let shouldNotify = { [weak island] in settings.notifyWhenDone && island?.model.isExpanded == false }
         let claudeOn = { settings.claudeStatus && settings.isEnabled(.claude) }
         activity.onCompleted = { [weak island] title, bridge in
-            if claudeOn() { island?.playFinishFeedback(finished: IslandIndicator(kind: .completed, title: title, target: .claude(bridgeSessionID: bridge))) }
+            if claudeOn() {
+                island?.playFinishFeedback(finished: IslandIndicator(kind: .completed, title: title, target: .claude(bridgeSessionID: bridge)))
+                self.webActivity.markDone(WebTab.claude.id)
+            }
             if shouldNotify(), settings.claudeStatus, settings.isEnabled(.claude) { notifier.post(source: "Claude", title: title, target: .claude(bridgeSessionID: bridge)) }
         }
         codex.onTurnFinished = { [weak island] thread in
