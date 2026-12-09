@@ -13,5 +13,5 @@ ZIP="dist/AI-Island-macOS.zip"
 rm -f "$ZIP"
 # ditto keeps the bundle's extended attributes and code signature intact.
 ditto -c -k --sequesterRsrc --keepParent "build/AI Island.app" "$ZIP"
-shasum -a 256 "$ZIP" | tee "$ZIP.sha256"
+(cd dist && shasum -a 256 "$(basename "$ZIP")") | tee "$ZIP.sha256" # bare name: `shasum -c` works next to the download
 echo "Release archive: $ZIP (version $VERSION)"

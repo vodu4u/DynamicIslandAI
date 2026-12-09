@@ -85,9 +85,9 @@ reveals it in Finder instead of running it ([`Chat/MarkdownView.swift`](Sources/
 - **Open source.** All code is in this repository, in Swift, with no third-party packages
   ([`Package.swift`](Package.swift) has no dependencies).
 - **Built in public.** Each release is built from its tagged commit by GitHub Actions, and the run's log is
-  public. Compare the zip with its `.sha256` file:
+  public. Compare the zip with its `.sha256` file (the two lines must match):
   ```bash
-  shasum -a 256 AI-Island-macOS.zip
+  shasum -a 256 AI-Island-macOS.zip; cat AI-Island-macOS.zip.sha256
   ```
 - **Build it yourself** in one command, without Xcode (see [README → Build from source](README.md#build-from-source)).
 - **Not notarized by Apple.** The app is ad-hoc signed because the project has no paid Apple Developer
