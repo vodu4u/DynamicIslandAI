@@ -11,26 +11,8 @@ struct NotesPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                Text("Notes").font(.system(size: ChatTheme.s(13), weight: .semibold))
-                Spacer()
-                Button { NSWorkspace.shared.activateFileViewerSelecting([NotesStore.file]) } label: {
-                    Image(systemName: "folder").font(.system(size: ChatTheme.s(12))).frame(width: 16, height: 16)
-                }
-                .buttonStyle(SoftButtonStyle(horizontal: 4, vertical: 3)).help("Show the notes file in Finder")
-                Button(action: toggleExpanded) {
-                    Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: ChatTheme.s(11.5))).frame(width: 16, height: 16)
-                }
-                .buttonStyle(SoftButtonStyle(horizontal: 4, vertical: 3)).help(expanded ? "Back beside the chat" : "Use the whole island")
-                Button(action: close) {
-                    Image(systemName: "xmark").font(.system(size: ChatTheme.s(11), weight: .medium)).frame(width: 16, height: 16)
-                }
-                .buttonStyle(SoftButtonStyle(horizontal: 4, vertical: 3)).help("Close notes")
-            }
-            .padding(.leading, 14).padding(.trailing, 8).frame(height: 36)
-            Color.ink.opacity(0.07).frame(height: 1)
-            NotesEditor(model: model, reloadToken: reload)
+            NotesEditor(model: model, reloadToken: reload, expanded: expanded, toggleExpanded: toggleExpanded)
+                .padding(.top, 4)
         }
         .background(Color.surface(0.115))
         .onAppear { if NotesStore.shared.changedElsewhere { reload += 1 } }

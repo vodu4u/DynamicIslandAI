@@ -9,6 +9,9 @@ struct NotesEditor: NSViewRepresentable {
     var reloadToken: Int
     /// Settings → Text size.
     var scale: CGFloat = ChatTheme.scale
+    /// Over the whole island or beside the chat (switched from the right-click menu).
+    var expanded = false
+    var toggleExpanded: () -> Void = {}
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
@@ -43,6 +46,8 @@ struct NotesEditor: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: ComposerScrollView, context: Context) {
+        context.coordinator.expanded = expanded
+        context.coordinator.toggleExpanded = toggleExpanded
         if context.coordinator.lastScale != scale, let tv = scroll.documentView as? NotesTextView {
             context.coordinator.lastScale = scale
             NotesStyle.apply(to: tv)
@@ -58,6 +63,8 @@ struct NotesEditor: NSViewRepresentable {
         let model: IslandViewModel
         var lastToken = 0
         var lastScale = ChatTheme.scale
+        var expanded = false
+        var toggleExpanded: () -> Void = {}
         /// The notebook's own undo history (not the window's, which web pages also use).
         let undo = UndoManager()
 
@@ -382,8 +389,20 @@ final class NotesTextView: NSTextView {
         item.target = self
         menu.insertItem(item, at: 0)
         menu.insertItem(.separator(), at: 1)
+        // What the notes header used to hold.
+        menu.addItem(.separator())
+        let size = NSMenuItem(title: coordinator?.expanded == true ? "Back Beside the Chat" : "Use the Whole Island",
+                              action: #selector(toggleNotesSize(_:)), keyEquivalent: "")
+        size.target = self
+        menu.addItem(size)
+        let reveal = NSMenuItem(title: "Show Notes File in Finder", action: #selector(revealNotesFile(_:)), keyEquivalent: "")
+        reveal.target = self
+        menu.addItem(reveal)
         return menu
     }
+
+    @objc private func toggleNotesSize(_ sender: Any?) { coordinator?.toggleExpanded() }
+    @objc private func revealNotesFile(_ sender: Any?) { NSWorkspace.shared.activateFileViewerSelecting([NotesStore.file]) }
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
