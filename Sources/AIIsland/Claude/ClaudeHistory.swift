@@ -137,6 +137,8 @@ nonisolated enum ClaudeHistory {
     /// Builds entries from Claude Code messages in order; a tool's result updates its step.
     struct Mapper {
         var entries: [ChatEntry] = []
+        /// The task list of the latest turn (TodoWrite, or the Claude app's own list); nil when it has none.
+        var plan: [ChatPlanStep]?
         /// Entries added or changed since this was last emptied.
         var touched: [String] = []
         private var index: [String: Int] = [:]
@@ -151,7 +153,11 @@ nonisolated enum ClaudeHistory {
                 for (id, update) in ClaudeHistory.toolResults(message, extra: r["toolUseResult"]) {
                     if let i = index[id] { update(&entries[i]); touched.append(id) }
                 }
-                if var user = ClaudeHistory.userEntry(message, id: r["uuid"] as? String ?? UUID().uuidString) { user.date = date; append(user) }
+                if var user = ClaudeHistory.userEntry(message, id: r["uuid"] as? String ?? UUID().uuidString) {
+                    if user.kind == .user { plan = nil } // a new turn: its own list
+                    user.date = date
+                    append(user)
+                }
             case "assistant":
                 for var e in assistantEntries(message) { e.date = date; append(e) }
             default:
@@ -171,12 +177,47 @@ nonisolated enum ClaudeHistory {
                     let text = block["text"] as? String ?? ""
                     if !text.isEmpty { out.append(ChatEntry(id: "\(msgID)-t\(n)", kind: .agent, text: text)) }
                 case "tool_use":
+                    updatePlan(block)
                     if let e = ClaudeHistory.toolEntry(block) { out.append(e) }
                 default:
                     break
                 }
             }
             return out
+        }
+
+        /// TodoWrite sends the whole list; the Claude app's list comes as the whole list or as steps along it.
+        private mutating func updatePlan(_ block: [String: Any]) {
+            let name = block["name"] as? String ?? ""
+            let input = block["input"] as? [String: Any] ?? [:]
+            func status(_ s: Any?) -> ChatPlanStep.Status {
+                s as? String == "completed" ? .completed : s as? String == "in_progress" ? .inProgress : .pending
+            }
+            switch name {
+            case "TodoWrite":
+                plan = (input["todos"] as? [[String: Any]] ?? []).compactMap { t in
+                    (t["content"] as? String).map { ChatPlanStep(text: $0, status: status(t["status"])) }
+                }
+            case _ where name.hasSuffix("ccd_turn__update_plan"):
+                if let items = input["items"] as? [[String: Any]] {
+                    plan = items.compactMap { t in (t["content"] as? String).map { ChatPlanStep(text: $0, status: status(t["status"])) } }
+                }
+                guard var steps = plan else { return }
+                if input["advance"] as? Bool == true {
+                    if let i = steps.firstIndex(where: { $0.status == .inProgress }) { steps[i].status = .completed }
+                    if let next = steps.firstIndex(where: { $0.status == .pending }) { steps[next].status = .inProgress }
+                }
+                for n in input["done"] as? [Int] ?? [] where steps.indices.contains(n - 1) { steps[n - 1].status = .completed }
+                if let n = input["start"] as? Int, steps.indices.contains(n - 1) {
+                    for i in steps.indices where steps[i].status == .inProgress { steps[i].status = .completed }
+                    steps[n - 1].status = .inProgress
+                }
+                plan = steps
+            case _ where name.hasSuffix("ccd_turn__wrap_up"): // the turn's done: every step checked off
+                if var steps = plan { for i in steps.indices { steps[i].status = .completed }; plan = steps }
+            default:
+                break
+            }
         }
 
         func entry(_ id: String) -> ChatEntry? { index[id].map { entries[$0] } }

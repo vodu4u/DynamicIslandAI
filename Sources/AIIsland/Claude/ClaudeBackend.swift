@@ -166,6 +166,7 @@ final class ClaudeBackend: ChatBackend {
         }.value
         guard let store else { return false }
         store.showHistory(id, found?.loaded.mapper.entries ?? [])
+        store.setPlan(id, found?.loaded.mapper.plan)
         guard let found else { return true }
         // New messages go on in this chat's model and mode (as in the Claude app).
         if let model = found.loaded.model,
@@ -237,6 +238,7 @@ final class ClaudeBackend: ChatBackend {
             if let e = f.loaded.mapper.entry(id) { store.upsert(thread, e) }
         }
         if !ids.isEmpty { store.bump(thread) }
+        if store.plans[thread] != f.loaded.mapper.plan { store.setPlan(thread, f.loaded.mapper.plan) }
     }
 
     func newChat(in folder: URL) async -> ChatThread? {
@@ -292,6 +294,7 @@ final class ClaudeBackend: ChatBackend {
     func send(_ message: ChatMessage, to thread: String) async throws {
         let s = try await session(for: thread, message)
         s.idleTimer?.cancel()
+        if s.waiting == 0 { s.mapper.plan = nil; store?.setPlan(thread, nil) } // a new turn: a new task list
         if let model = message.model, model != s.model, (try? await s.process.control(["subtype": "set_model", "model": model])) != nil {
             s.model = model
         }
@@ -421,15 +424,8 @@ final class ClaudeBackend: ChatBackend {
                 s.contextTokens = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"]
                     .reduce(0) { $0 + (u[$1] as? Int ?? 0) }
             }
-            for block in message["content"] as? [[String: Any]] ?? [] where block["name"] as? String == "TodoWrite" {
-                let todos = (block["input"] as? [String: Any])?["todos"] as? [[String: Any]] ?? []
-                store.setPlan(thread, todos.compactMap { t in
-                    guard let text = t["content"] as? String else { return nil }
-                    return ChatPlanStep(text: text, status: t["status"] as? String == "completed" ? .completed
-                                        : t["status"] as? String == "in_progress" ? .inProgress : .pending)
-                })
-            }
             for var e in s.mapper.assistantEntries(message) { e.date = Date(); store.upsert(thread, e) }
+            if store.plans[thread] != s.mapper.plan { store.setPlan(thread, s.mapper.plan) }
         case "user":
             guard let message = m["message"] as? [String: Any], m["parent_tool_use_id"] as? String == nil else { return }
             for (id, update) in ClaudeHistory.toolResults(message, extra: m["tool_use_result"] ?? m["toolUseResult"]) {

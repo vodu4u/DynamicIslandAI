@@ -572,7 +572,7 @@ struct ChatConversation: View {
             if let first = waiting.first {
                 ApprovalCard(approval: first, more: waiting.count - 1, model: model) { store.answer(first, $0, values: $1) }
                     .id(first.id)
-            } else if let plan = store.plans[id], !plan.isEmpty, store.isRunning(id) {
+            } else if let plan = store.plans[id], !plan.isEmpty {
                 PlanCard(steps: plan)
             }
             if store.isLockedElsewhere(id) {

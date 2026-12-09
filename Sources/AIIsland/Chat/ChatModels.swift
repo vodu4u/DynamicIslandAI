@@ -154,8 +154,8 @@ struct ChatTokenUsage: Hashable {
 }
 
 /// One step of Codex's current plan.
-struct ChatPlanStep: Hashable {
-    enum Status: Hashable { case pending, inProgress, completed }
+nonisolated struct ChatPlanStep: Hashable, Sendable {
+    enum Status: Hashable, Sendable { case pending, inProgress, completed }
     var text: String
     var status: Status
 }

@@ -523,7 +523,7 @@ final class ChatStore {
 
     /// A turn started (`turn` given) or ended (nil).
     func setActive(_ thread: String, _ turn: String?) {
-        if turn == nil { turnStarted[thread] = nil; plans[thread] = nil; thinking[thread] = nil } else if turnStarted[thread] == nil { turnStarted[thread] = Date() }
+        if turn == nil { turnStarted[thread] = nil; thinking[thread] = nil } // the task list stays, checked off else if turnStarted[thread] == nil { turnStarted[thread] = Date() }
         let wasBusy = isBusy
         if let turn { activeTurns[thread] = turn } else { activeTurns[thread] = nil }
         if wasBusy != isBusy { onBusyChanged?(isBusy) }
