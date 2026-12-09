@@ -8,8 +8,6 @@ struct ChatView: View {
     let model: IslandViewModel
     /// The tab on screen (it stays alive in the background).
     var active = true
-    /// The colour the user gave the tab, in place of the AI's own.
-    var tint: Color? = nil
 
     @AppStorage("codexSidebarHidden") private var sidebarHidden = false
     /// Sidebar shown over the chat while the pointer is on its button or on it (sidebar hidden).
@@ -59,7 +57,7 @@ struct ChatView: View {
         .task { await store.connect() }
         // Opening the island re-reads the limits (the engine keeps it to once a minute).
         .onChange(of: model.isExpanded) { _, open in if open, active { Task { await store.refreshAccount() } } }
-        .environment(\.chatAccent, tint ?? store.info.accent)
+        .environment(\.chatAccent, store.info.accent)
     }
 
     /// The chat's name as a tab, the pinned chats beside it; with the sidebar hidden, its button and a new chat too.
@@ -479,7 +477,7 @@ private struct ChatTabs: View {
             HStack(spacing: 6) {
                 if tabs.isEmpty { Text(store.info.name).font(.system(size: ChatTheme.s(13), weight: .medium)).padding(.leading, 4) }
                 ForEach(tabs) { tab in
-                    PinnedTab(title: tab.title, selected: tab.id == store.selectedID, pinned: tab.pinned,
+                    PinnedTab(title: tab.title, selected: tab.id == store.selectedID, pinned: tab.pinned, tint: store.tabColor(tab.id),
                               running: store.isWorking(tab.id), unseen: store.unseenFinished?.id == tab.id,
                               waiting: store.approvals.contains { $0.threadID == tab.id },
                               unpin: { withAnimation(.easeOut(duration: 0.15)) { store.unpin(tab.id) } })
@@ -495,6 +493,13 @@ private struct ChatTabs: View {
                         }
                         .contextMenu {
                             if tab.pinned { Button("Unpin") { store.unpin(tab.id) } } else { Button("Pin") { store.pin(tab.id) } }
+                            Picker("Color", selection: Binding(get: { store.tabColor(tab.id) }, set: { store.setColor($0, for: tab.id) })) {
+                                Text("None").tag(TabColor?.none)
+                                Divider()
+                                ForEach(TabColor.allCases) { c in
+                                    Label { Text(c.title) } icon: { Image(nsImage: c.swatch) }.tag(Optional(c))
+                                }
+                            }
                         }
                 }
                 if dragging {
@@ -527,6 +532,8 @@ private struct PinnedTab: View {
     let selected: Bool
     /// The open chat that isn't pinned has no ×.
     let pinned: Bool
+    /// The colour the user gave this tab.
+    var tint: TabColor? = nil
     let running: Bool
     let unseen: Bool
     let waiting: Bool
@@ -551,8 +558,10 @@ private struct PinnedTab: View {
         }
         .padding(.leading, 11).padding(.trailing, pinned ? 5 : 11)
         .frame(height: ChatTheme.s(28))
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.ink.opacity(selected ? 0.1 : hovering ? 0.05 : 0)))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.ink.opacity(pinned ? 0.14 : 0)))
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(
+            tint.map { $0.color.opacity(selected ? 0.34 : hovering ? 0.26 : 0.18) } ?? Color.ink.opacity(selected ? 0.1 : hovering ? 0.05 : 0)))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(
+            tint.map { $0.color.opacity(selected ? 0.9 : 0.45) } ?? Color.ink.opacity(pinned ? 0.14 : 0)))
         .contentShape(Rectangle())
         .onPointerHover(clickable: true) { hovering = $0 }
         .help(title)

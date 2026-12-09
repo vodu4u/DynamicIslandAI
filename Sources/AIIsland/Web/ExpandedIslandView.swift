@@ -36,7 +36,7 @@ struct ExpandedIslandView: View {
                         let leaving = tab.id == leavingTab && !active
                         Group {
                             if tab.isNative {
-                                ChatView(store: chatStore(tab), model: model, active: active, tint: settings.tabColor(tab)?.color)
+                                ChatView(store: chatStore(tab), model: model, active: active)
                             } else {
                                 RemoteChatView(tab: tab, model: model, active: active, visible: model.webVisible)
                             }

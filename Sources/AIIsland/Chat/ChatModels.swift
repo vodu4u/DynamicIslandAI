@@ -18,6 +18,8 @@ struct ChatElsewhere: Equatable, Sendable {
 struct ChatPin: Codable, Equatable, Identifiable, Sendable {
     var id: String
     var title: String
+    /// A `TabColor` the user gave this tab.
+    var color: String? = nil
 }
 
 struct ChatThread: Identifiable, Hashable {
@@ -228,3 +230,36 @@ extension ChatApproval {
         }
     }
 }
+
+/// Colours a chat tab can be given from its right-click menu.
+enum TabColor: String, CaseIterable, Identifiable {
+    case red, orange, yellow, green, mint, teal, blue, indigo, purple, pink, brown, gray
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+    var color: Color {
+        switch self {
+        case .red: Color(red: 0.95, green: 0.33, blue: 0.31)
+        case .orange: Color(red: 0.97, green: 0.58, blue: 0.22)
+        case .yellow: Color(red: 0.96, green: 0.80, blue: 0.22)
+        case .green: Color(red: 0.30, green: 0.80, blue: 0.40)
+        case .mint: Color(red: 0.30, green: 0.85, blue: 0.75)
+        case .teal: Color(red: 0.22, green: 0.70, blue: 0.85)
+        case .blue: Color(red: 0.30, green: 0.55, blue: 1.0)
+        case .indigo: Color(red: 0.42, green: 0.42, blue: 0.95)
+        case .purple: Color(red: 0.70, green: 0.42, blue: 0.95)
+        case .pink: Color(red: 0.96, green: 0.40, blue: 0.62)
+        case .brown: Color(red: 0.70, green: 0.53, blue: 0.38)
+        case .gray: Color(white: 0.6)
+        }
+    }
+    /// A round swatch for the menu (menus draw images, not SwiftUI shapes).
+    var swatch: NSImage {
+        let image = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { rect in
+            NSColor(color).setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+            return true
+        }
+        return image
+    }
+}
+

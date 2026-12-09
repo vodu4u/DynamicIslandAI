@@ -123,8 +123,7 @@ struct WebAppSwitcher: View {
 
     private func button(for tab: WebTab) -> some View {
         WebTabButton(tab: tab, selected: !adding && settings.selectedTab.id == tab.id, busy: web.busyTabs.contains(tab.id),
-                     done: web.checkedTabs.contains(tab.id), tint: settings.tabColor(tab),
-                     setTint: { settings.tabColors[tab.id] = $0?.rawValue }) {
+                     done: web.checkedTabs.contains(tab.id)) {
             settings.selectedTab = tab
             onPick()
         } reload: {
@@ -194,9 +193,6 @@ struct WebTabButton: View {
     let busy: Bool
     /// Finished and not looked at yet: a checkmark on the icon.
     var done = false
-    /// The colour the user gave this tab.
-    var tint: TabColor? = nil
-    var setTint: (TabColor?) -> Void = { _ in }
     let action: () -> Void
     let reload: () -> Void
     let remove: () -> Void
@@ -218,11 +214,9 @@ struct WebTabButton: View {
                     Image(systemName: tab.isAgent ? AgentPreset.symbol(for: tab) : "globe").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.ink)
                 }
             }
-            .opacity(selected || hovering ? 1 : 0.55) // the icon dims; a tab's colour stays clear
             .frame(width: 26, height: 26)
-            .background(RoundedRectangle(cornerRadius: 7).fill(tint.map { $0.color.opacity(selected ? 0.42 : hovering ? 0.34 : 0.26) }
-                ?? Color.ink.opacity(selected ? 0.16 : (hovering ? 0.08 : 0))))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(tint.map { $0.color.opacity(selected ? 0.9 : 0) } ?? .clear, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 7).fill(Color.ink.opacity(selected ? 0.16 : (hovering ? 0.08 : 0))))
+            .opacity(selected || hovering ? 1 : 0.55)
             .contentShape(RoundedRectangle(cornerRadius: 7))
             .overlay(alignment: .bottomTrailing) {
                 TabStatus(busy: busy, done: done).offset(x: 2, y: 2)
@@ -234,14 +228,6 @@ struct WebTabButton: View {
         .onPointerHover(clickable: true) { hovering = $0 }
         .help(tab.title)
         .contextMenu {
-            Picker("Color", selection: Binding(get: { tint }, set: setTint)) {
-                Text("Default").tag(TabColor?.none)
-                Divider()
-                ForEach(TabColor.allCases) { c in
-                    Label { Text(c.title) } icon: { Image(nsImage: c.swatch) }.tag(Optional(c))
-                }
-            }
-            Divider()
             Button("Reload", action: reload)
             Button("Close", role: .destructive, action: remove)
         }
@@ -268,38 +254,6 @@ private struct TabStatus: View {
                     .transition(.scale(scale: 0.3).combined(with: .opacity))
             }
         }
-    }
-}
-
-/// Colours a tab can be given from its right-click menu; also the accent of its chat.
-enum TabColor: String, CaseIterable, Identifiable {
-    case red, orange, yellow, green, mint, teal, blue, indigo, purple, pink, brown, gray
-    var id: String { rawValue }
-    var title: String { rawValue.capitalized }
-    var color: Color {
-        switch self {
-        case .red: Color(red: 0.95, green: 0.33, blue: 0.31)
-        case .orange: Color(red: 0.97, green: 0.58, blue: 0.22)
-        case .yellow: Color(red: 0.96, green: 0.80, blue: 0.22)
-        case .green: Color(red: 0.30, green: 0.80, blue: 0.40)
-        case .mint: Color(red: 0.30, green: 0.85, blue: 0.75)
-        case .teal: Color(red: 0.22, green: 0.70, blue: 0.85)
-        case .blue: Color(red: 0.30, green: 0.55, blue: 1.0)
-        case .indigo: Color(red: 0.42, green: 0.42, blue: 0.95)
-        case .purple: Color(red: 0.70, green: 0.42, blue: 0.95)
-        case .pink: Color(red: 0.96, green: 0.40, blue: 0.62)
-        case .brown: Color(red: 0.70, green: 0.53, blue: 0.38)
-        case .gray: Color(white: 0.6)
-        }
-    }
-    /// A round swatch for the menu (menus draw images, not SwiftUI shapes).
-    var swatch: NSImage {
-        let image = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { rect in
-            NSColor(color).setFill()
-            NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
-            return true
-        }
-        return image
     }
 }
 

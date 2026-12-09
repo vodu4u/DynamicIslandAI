@@ -115,7 +115,7 @@ final class ChatStore {
         if let old { list.remove(at: old) }
         var at = index ?? list.count
         if let old, let index, old < index { at -= 1 } // the gap it left
-        list.insert(ChatPin(id: id, title: title), at: max(0, min(at, list.count)))
+        list.insert(ChatPin(id: id, title: title, color: pins.first { $0.id == id }?.color), at: max(0, min(at, list.count)))
         savePins(list)
     }
 
@@ -133,6 +133,14 @@ final class ChatStore {
     }
 
     func unpin(_ id: String) { savePins(pins.filter { $0.id != id }) }
+
+    /// Gives a chat's tab a colour (nil: none). A chat that isn't pinned gets pinned, so the colour has a tab to stay on.
+    func setColor(_ color: TabColor?, for id: String) {
+        if !isPinned(id) { pin(id) }
+        savePins(pins.map { var p = $0; if p.id == id { p.color = color?.rawValue }; return p })
+    }
+
+    func tabColor(_ id: String) -> TabColor? { pins.first { $0.id == id }?.color.flatMap(TabColor.init(rawValue:)) }
 
     func isPinned(_ id: String) -> Bool { pins.contains { $0.id == id } }
 
@@ -197,7 +205,7 @@ final class ChatStore {
         guard let list = await backend.listThreads() else { return }
         threads = list
         // Pinned chats keep their current names.
-        savePins(pins.map { pin in ChatPin(id: pin.id, title: list.first { $0.id == pin.id }?.title ?? pin.title) })
+        savePins(pins.map { pin in var p = pin; p.title = list.first { $0.id == pin.id }?.title ?? pin.title; return p })
         if selectedID == nil { // just started: the chat that was open last time
             let last = AppSettings.shared.reopenLastChat ? UserDefaults.standard.string(forKey: key("LastChat")) : nil
             selectedID = threads.first { $0.id == last }?.id ?? threads.first?.id
@@ -366,7 +374,7 @@ final class ChatStore {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let i = threads.firstIndex(where: { $0.id == thread.id }) else { return }
         threads[i].title = name
-        savePins(pins.map { $0.id == thread.id ? ChatPin(id: $0.id, title: name) : $0 })
+        savePins(pins.map { var p = $0; if p.id == thread.id { p.title = name }; return p })
         await backend.rename(thread.id, to: name)
     }
 
