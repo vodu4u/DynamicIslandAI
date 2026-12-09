@@ -193,19 +193,19 @@ enum ListEditing {
 
 /// How the draft looks while typing: bold is bold, code is code, list items hang under their text.
 enum DraftStyle {
-    static let font = NSFont.systemFont(ofSize: 13.5)
-    static let base: [NSAttributedString.Key: Any] = {
+    static var font: NSFont { NSFont.systemFont(ofSize: ChatTheme.s(13.5)) }
+    static var base: [NSAttributedString.Key: Any] {
         let p = NSMutableParagraphStyle()
-        p.lineSpacing = 2
-        return [.font: font, .foregroundColor: NSColor.white, .paragraphStyle: p]
-    }()
+        p.lineSpacing = 2 * ChatTheme.scale
+        return [.font: font, .foregroundColor: NSColor.ink, .paragraphStyle: p]
+    }
     private static let fence = try! NSRegularExpression(pattern: #"```[\s\S]*?(?:```|\z)"#)
     private static let inline = try! NSRegularExpression(pattern: #"(`)([^`\n]+)`|(\*\*)(?=\S)([^\n]+?)(?<=\S)\*\*|(?<![\*\w])(\*)(?=[^\s*])([^*\n]+?)(?<=\S)\*(?![\*\w])"#)
 
     static func apply(to view: NSTextView) {
         guard !view.hasMarkedText(), let storage = view.textStorage, storage.length < 20_000 else { return }
         let s = storage.string as NSString, all = NSRange(location: 0, length: s.length)
-        let dim = NSColor.white.withAlphaComponent(0.35), code = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        let dim = NSColor.ink.withAlphaComponent(0.35), code = NSFont.monospacedSystemFont(ofSize: ChatTheme.s(12.5), weight: .regular)
         // Pictures (in the notebook) keep their attachment through restyling.
         var attachments: [(NSRange, Any)] = []
         storage.enumerateAttribute(.attachment, in: all) { value, range, _ in if let value { attachments.append((range, value)) } }
@@ -213,14 +213,14 @@ enum DraftStyle {
         storage.setAttributes(base, range: all)
         for (range, value) in attachments { storage.addAttribute(.attachment, value: value, range: range) }
         let fences = fence.matches(in: s as String, range: all).map(\.range)
-        for r in fences { storage.addAttributes([.font: code, .foregroundColor: NSColor(white: 0.85, alpha: 1)], range: r) }
+        for r in fences { storage.addAttributes([.font: code, .foregroundColor: NSColor.ink.withAlphaComponent(0.85)], range: r) }
         func fenced(_ r: NSRange) -> Bool { fences.contains { NSIntersectionRange($0, r).length > 0 } }
         for m in inline.matches(in: s as String, range: all) where !fenced(m.range) {
             let group = [1, 3, 5].first { m.range(at: $0).location != NSNotFound } ?? 1
             let mark = m.range(at: group).length, inner = m.range(at: group + 1)
             switch group {
-            case 1: storage.addAttributes([.font: code, .backgroundColor: NSColor.white.withAlphaComponent(0.1)], range: m.range)
-            case 3: storage.addAttribute(.font, value: NSFont.systemFont(ofSize: 13.5, weight: .bold), range: inner)
+            case 1: storage.addAttributes([.font: code, .backgroundColor: NSColor.ink.withAlphaComponent(0.1)], range: m.range)
+            case 3: storage.addAttribute(.font, value: NSFont.systemFont(ofSize: ChatTheme.s(13.5), weight: .bold), range: inner)
             default: storage.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask), range: inner)
             }
             storage.addAttribute(.foregroundColor, value: dim, range: NSRange(location: m.range.location, length: mark))
@@ -236,7 +236,7 @@ enum DraftStyle {
                 p.firstLineHeadIndent = 6
                 p.headIndent = 6 + (s.substring(with: prefix) as NSString).size(withAttributes: [.font: font]).width
                 storage.addAttribute(.paragraphStyle, value: p, range: line)
-                storage.addAttribute(.foregroundColor, value: NSColor.white.withAlphaComponent(0.6), range: prefix)
+                storage.addAttribute(.foregroundColor, value: NSColor.ink.withAlphaComponent(0.6), range: prefix)
             }
             position = NSMaxRange(line)
         }

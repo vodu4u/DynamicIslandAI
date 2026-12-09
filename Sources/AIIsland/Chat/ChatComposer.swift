@@ -3,22 +3,54 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum ChatTheme {
-    static let background = Color(white: 0.1)
-    static let field = Color(white: 0.19)
-    static let fieldBorder = Color(white: 0.27)
-    /// Widest comfortable line of text; wider islands centre the conversation.
-    static let column: CGFloat = 760
-    static let text = Color(white: 0.875) // #dfdfdf, as Codex
+    static let background = Color.surface(0.1)
+    static let field = Color.surface(0.19)
+    static let fieldBorder = Color.line(0.27)
+    /// Widest comfortable line of text; wider islands centre the conversation (grows with the text).
+    static var column: CGFloat { 760 * scale }
+    static let text = Color(nsColor: NSColor(name: nil) { $0.isDark ? NSColor(white: 0.875, alpha: 1) : NSColor(white: 0.1, alpha: 1) }) // #dfdfdf, as Codex
     static let accentNS = NSColor(red: 0.36, green: 0.55, blue: 0.94, alpha: 1)
     static let accent = Color(red: 0.36, green: 0.55, blue: 0.94)
 
+    /// Settings → Appearance → Text size (read inside a view's body, so views redraw when it changes).
+    static var scale: CGFloat { CGFloat(AppSettings.shared.textScale) }
+    /// A designed size, at the chosen text size.
+    static func s(_ size: CGFloat) -> CGFloat { (size * scale * 2).rounded() / 2 }
+
     /// Reading text, set like the Codex app: the system font, lines 8pt taller than the text.
-    static let textSize: CGFloat = 14
-    static let lineSpacing: CGFloat = 5.5
+    static var textSize: CGFloat { s(14) }
+    static var lineSpacing: CGFloat { 5.5 * scale }
     /// "Ran 3 commands ›", "Edited a file ›": about the text's size, quieter.
-    static let stepSize: CGFloat = 13.5
+    static var stepSize: CGFloat { s(13.5) }
     static func prose(serif: Bool, size: CGFloat = textSize, weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight, design: serif ? .serif : .default)
+    }
+}
+
+extension NSAppearance {
+    var isDark: Bool { bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
+}
+
+extension NSColor {
+    /// White on the dark theme, black on the light one: for text, hover shading, lines.
+    static let ink = NSColor(name: "ink") { $0.isDark ? .white : .black }
+}
+
+extension Color {
+    static let ink = Color(nsColor: .ink)
+    /// The opposite of `ink`: text on an ink-filled button.
+    static let inkInverse = Color(nsColor: NSColor(name: nil) { $0.isDark ? .black : .white })
+    /// A surface designed as grey `w` on the dark theme (0.1 = the chat's background, higher = raised);
+    /// on the light theme the same step away from a near-white background.
+    static func surface(_ w: CGFloat) -> Color {
+        Color(nsColor: NSColor(name: nil) { $0.isDark ? NSColor(white: w, alpha: 1) : NSColor(white: 0.985 - abs(w - 0.1) * 0.45, alpha: 1) })
+    }
+    /// A border designed as grey `w` on the dark theme.
+    static func line(_ w: CGFloat) -> Color {
+        Color(nsColor: NSColor(name: nil) { $0.isDark ? NSColor(white: w, alpha: 1) : NSColor(white: 1.1 - w, alpha: 1) })
+    }
+    static func adaptive(dark: NSColor, light: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { $0.isDark ? dark : light })
     }
 }
 
@@ -111,7 +143,7 @@ struct ChatComposer: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "plus").font(.system(size: 15, weight: .regular)).frame(width: 26, height: 26)
+                    Image(systemName: "plus").font(.system(size: ChatTheme.s(15), weight: .regular)).frame(width: 26, height: 26)
                 }
                 .softMenu(SoftButtonStyle(radius: 8, horizontal: 0, vertical: 0))
                 .help("Add files and more")
@@ -137,7 +169,7 @@ struct ChatComposer: View {
 
                 if running {
                     Button { Task { await store.stop() } } label: {
-                        RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Color.white.opacity(0.95))
+                        RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Color.ink.opacity(0.95))
                             .frame(width: 12, height: 12).frame(width: 26, height: 26)
                     }
                     .buttonStyle(SoftButtonStyle(radius: 8, horizontal: 0, vertical: 0)).help("Stop (Esc)")
@@ -148,14 +180,14 @@ struct ChatComposer: View {
                         if running { Button("Queue   ⌘↩", systemImage: "text.line.last.and.arrowtriangle.forward") { send(.queue) } }
                         Button("Fork with this prompt", systemImage: "arrow.triangle.branch") { send(.fork) }
                     } label: {
-                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).frame(width: 14, height: 26)
+                        Image(systemName: "chevron.down").font(.system(size: ChatTheme.s(9), weight: .semibold)).frame(width: 14, height: 26)
                     }
                     .softMenu(SoftButtonStyle(radius: 8, horizontal: 0, vertical: 0))
                     .help(running ? "Send now, queue, or fork into a new chat" : "Send, or fork into a new chat")
                 }
                 if !running || canSend {
                     Button { send() } label: {
-                        Image(systemName: "return").font(.system(size: 13, weight: .medium)).frame(width: 26, height: 26)
+                        Image(systemName: "return").font(.system(size: ChatTheme.s(13), weight: .medium)).frame(width: 26, height: 26)
                     }
                     .buttonStyle(SoftButtonStyle(radius: 8, horizontal: 0, vertical: 0, selected: canSend))
                     .disabled(!canSend).help(running ? "Add to the running task (↩) · queue ⌘↩" : "Send (↩) · new line ⇧↩")
@@ -165,7 +197,7 @@ struct ChatComposer: View {
         .padding(.horizontal, 9).padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ChatTheme.field))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .stroke(dropTargeted ? accent : focused ? Color(white: 0.4) : hovering ? Color(white: 0.34) : ChatTheme.fieldBorder, lineWidth: 1))
+            .stroke(dropTargeted ? accent : focused ? Color.line(0.4) : hovering ? Color.line(0.34) : ChatTheme.fieldBorder, lineWidth: 1))
         .animation(.easeOut(duration: 0.12), value: focused)
         .animation(.easeOut(duration: 0.12), value: hovering)
         .contentShape(Rectangle())
@@ -299,9 +331,9 @@ private struct Thumbnail: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             FileThumbnail(url: url, size: 48)
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(hovering ? 0.35 : 0.12)))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.ink.opacity(hovering ? 0.35 : 0.12)))
             Button(action: remove) {
-                Image(systemName: "xmark.circle.fill").font(.system(size: 14))
+                Image(systemName: "xmark.circle.fill").font(.system(size: ChatTheme.s(14)))
                     .symbolRenderingMode(.palette).foregroundStyle(.white, Color.black.opacity(0.75))
             }
             .buttonStyle(.plain).onPointerHover(clickable: true) { _ in }
@@ -322,7 +354,7 @@ private struct ComposerOptions: View {
             if let thread = store.selected, !thread.cwd.isEmpty {
                 Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: thread.cwd)]) } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "folder").font(.system(size: 10.5))
+                        Image(systemName: "folder").font(.system(size: ChatTheme.s(10.5)))
                         Text((thread.cwd as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle)
                     }
                 }
@@ -368,7 +400,7 @@ private struct ComposerOptions: View {
             .softMenu().help(store.permission.detail)
             UsageRing(usage: store.tokenUsage[threadID], limits: store.limits) { store.showingLimits = true }
         }
-        .font(.system(size: 12.5))
+        .font(.system(size: ChatTheme.s(12.5)))
     }
 
     private var effort: String? { store.effort ?? store.currentModel?.defaultEffort }
@@ -389,7 +421,7 @@ private struct UsageRing: View {
 
     var body: some View {
         ZStack {
-            Circle().stroke(Color.white.opacity(hovering ? 0.32 : 0.2), lineWidth: 2)
+            Circle().stroke(Color.ink.opacity(hovering ? 0.32 : 0.2), lineWidth: 2)
             Circle().trim(from: 0, to: max(fraction, usage == nil ? 0 : 0.02))
                 .stroke(fraction > 0.85 ? Color.orange : accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 .rotationEffect(.degrees(-90))
@@ -398,7 +430,7 @@ private struct UsageRing: View {
         .frame(width: 13, height: 13)
         .padding(6)
         .contentShape(Rectangle())
-        .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(hovering ? 0.08 : 0)))
+        .background(RoundedRectangle(cornerRadius: 7).fill(Color.ink.opacity(hovering ? 0.08 : 0)))
         .onPointerHover(clickable: true) { hovering = $0 }
         .onTapGesture(perform: showAll)
         .overlay(alignment: .bottomTrailing) {
@@ -418,13 +450,13 @@ private struct UsageRing: View {
                 line("Context", "Nothing yet")
             }
             ForEach(limits) { limit in line("\(limit.label) limit", "\(limit.leftPercent)% left") }
-            Text("Click to see all limits").font(.system(size: 10.5)).foregroundStyle(.tertiary)
+            Text("Click to see all limits").font(.system(size: ChatTheme.s(10.5))).foregroundStyle(.tertiary)
         }
-        .font(.system(size: 11.5)).monospacedDigit()
+        .font(.system(size: ChatTheme.s(11.5))).monospacedDigit()
         .padding(.horizontal, 11).padding(.vertical, 9)
         .frame(width: 210)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(white: 0.17)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.12)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.surface(0.17)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.ink.opacity(0.12)))
         .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
     }
 
@@ -449,7 +481,7 @@ private struct QueuedList: View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(items) { item in
                 HStack(spacing: 6) {
-                    Image(systemName: "text.line.last.and.arrowtriangle.forward").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Image(systemName: "text.line.last.and.arrowtriangle.forward").font(.system(size: ChatTheme.s(10))).foregroundStyle(.secondary)
                     Text(item.text.isEmpty ? "\(item.images.count) image(s)" : item.text.replacingOccurrences(of: "\n", with: " "))
                         .lineLimit(1).truncationMode(.tail).foregroundStyle(.secondary)
                     Spacer(minLength: 4)
@@ -459,12 +491,12 @@ private struct QueuedList: View {
                     Button { remove(item) } label: { Image(systemName: "xmark") }
                         .buttonStyle(SoftButtonStyle(radius: 6, horizontal: 5, vertical: 3)).help("Remove from the queue")
                 }
-                .font(.system(size: 11.5))
+                .font(.system(size: ChatTheme.s(11.5)))
             }
             Text(running ? "Sent when the current task finishes" : "Stopped — send them when you're ready")
-                .font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                .font(.system(size: ChatTheme.s(10.5))).foregroundStyle(.tertiary)
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.ink.opacity(0.05)))
     }
 }

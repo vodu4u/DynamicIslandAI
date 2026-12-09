@@ -36,7 +36,8 @@ struct MiniMarkdown: View {
     }
 
     static func parsed(_ text: String) -> Parsed {
-        if let hit = cache.object(forKey: text as NSString) { return hit }
+        let key = "\(ChatTheme.scale)|" + text as NSString // sizes are baked in
+        if let hit = cache.object(forKey: key) { return hit }
         var out = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
         var links = false
@@ -49,8 +50,8 @@ struct MiniMarkdown: View {
         }
         for run in out.runs {
             if run.inlinePresentationIntent?.contains(.code) == true {
-                out[run.range].backgroundColor = Color.white.opacity(0.11)
-                out[run.range].font = .system(size: 12.5, design: .monospaced)
+                out[run.range].backgroundColor = Color.ink.opacity(0.11)
+                out[run.range].font = .system(size: ChatTheme.s(12.5), design: .monospaced)
             }
             if run.link != nil {
                 links = true
@@ -59,7 +60,7 @@ struct MiniMarkdown: View {
             }
         }
         let parsed = Parsed(out, hasLinks: links)
-        cache.setObject(parsed, forKey: text as NSString)
+        cache.setObject(parsed, forKey: key)
         return parsed
     }
 }
@@ -157,8 +158,8 @@ private struct MarkdownBlockView: View, Equatable {
         switch block {
         case .heading(let level, let text):
             InlineText(text)
-                .font(ChatTheme.prose(serif: serif, size: level == 1 ? 19 : level == 2 ? 16.5 : 14.5, weight: .semibold))
-                .foregroundStyle(.white)
+                .font(ChatTheme.prose(serif: serif, size: ChatTheme.s(level == 1 ? 19 : level == 2 ? 16.5 : 14.5), weight: .semibold))
+                .foregroundStyle(Color.ink)
                 .padding(.top, level <= 2 ? 8 : 5).padding(.bottom, -2)
         case .paragraph(let text):
             InlineText(text).font(ChatTheme.prose(serif: serif)).lineSpacing(ChatTheme.lineSpacing).foregroundStyle(ChatTheme.text).fixedSize(horizontal: false, vertical: true)
@@ -166,7 +167,7 @@ private struct MarkdownBlockView: View, Equatable {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(item.marker).font(ChatTheme.prose(serif: serif, size: item.marker == "•" ? 16 : ChatTheme.textSize))
+                        Text(item.marker).font(ChatTheme.prose(serif: serif, size: item.marker == "•" ? ChatTheme.s(16) : ChatTheme.textSize))
                             .foregroundStyle(item.marker == "•" ? AnyShapeStyle(ChatTheme.text) : AnyShapeStyle(.secondary)).monospacedDigit()
                             .frame(minWidth: 18, alignment: .trailing)
                         InlineText(item.text).font(ChatTheme.prose(serif: serif)).lineSpacing(ChatTheme.lineSpacing).foregroundStyle(ChatTheme.text).fixedSize(horizontal: false, vertical: true)
@@ -177,9 +178,9 @@ private struct MarkdownBlockView: View, Equatable {
         case .quote(let text):
             InlineText(text).font(ChatTheme.prose(serif: serif)).lineSpacing(ChatTheme.lineSpacing).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, 13).padding(.vertical, 2)
-                .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 1.5).fill(Color.white.opacity(0.22)).frame(width: 3) }
+                .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 1.5).fill(Color.ink.opacity(0.22)).frame(width: 3) }
         case .rule:
-            Color.white.opacity(0.1).frame(height: 1).padding(.vertical, 6)
+            Color.ink.opacity(0.1).frame(height: 1).padding(.vertical, 6)
         case .code(let text, let language):
             CodeBlock(text: text, language: language)
         case .table(let rows):
@@ -284,18 +285,18 @@ private struct MarkdownTable: View {
                     GridRow {
                         ForEach(0..<columns, id: \.self) { c in
                             InlineText(c < row.count ? row[c] : "")
-                                .font(ChatTheme.prose(serif: false, size: 14, weight: r == 0 ? .semibold : .regular))
+                                .font(ChatTheme.prose(serif: false, size: ChatTheme.s(14), weight: r == 0 ? .semibold : .regular))
                                 .foregroundStyle(r == 0 ? Color.white : ChatTheme.text)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.leading, 12).padding(.trailing, 20).padding(.vertical, 7)
-                                .background(Color.white.opacity(r == 0 ? 0.06 : 0))
-                                .overlay(alignment: .top) { if r > 0 { Color.white.opacity(0.08).frame(height: 1) } }
+                                .background(Color.ink.opacity(r == 0 ? 0.06 : 0))
+                                .overlay(alignment: .top) { if r > 0 { Color.ink.opacity(0.08).frame(height: 1) } }
                         }
                     }
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.white.opacity(0.11)))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.ink.opacity(0.11)))
         }
     }
 }

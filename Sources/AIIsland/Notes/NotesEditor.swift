@@ -7,6 +7,8 @@ struct NotesEditor: NSViewRepresentable {
     let model: IslandViewModel
     /// Bump to reload the file (e.g. it was edited in another app).
     var reloadToken: Int
+    /// Settings → Text size.
+    var scale: CGFloat = ChatTheme.scale
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
@@ -18,7 +20,7 @@ struct NotesEditor: NSViewRepresentable {
         tv.importsGraphics = false
         tv.allowsUndo = true
         tv.drawsBackground = false
-        tv.insertionPointColor = .white
+        tv.insertionPointColor = .ink
         tv.textContainerInset = NSSize(width: 14, height: 12)
         tv.textContainer?.lineFragmentPadding = 0
         tv.isVerticallyResizable = true
@@ -41,6 +43,11 @@ struct NotesEditor: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: ComposerScrollView, context: Context) {
+        if context.coordinator.lastScale != scale, let tv = scroll.documentView as? NotesTextView {
+            context.coordinator.lastScale = scale
+            tv.typingAttributes = DraftStyle.base
+            NotesStyle.apply(to: tv)
+        }
         guard context.coordinator.lastToken != reloadToken, let tv = scroll.documentView as? NotesTextView else { return }
         context.coordinator.lastToken = reloadToken
         context.coordinator.load(into: tv)
@@ -51,6 +58,7 @@ struct NotesEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         let model: IslandViewModel
         var lastToken = 0
+        var lastScale = ChatTheme.scale
         /// The notebook's own undo history (not the window's, which web pages also use).
         let undo = UndoManager()
 
@@ -142,7 +150,7 @@ final class NoteImageCell: NSTextAttachmentCell {
         NSGraphicsContext.restoreGraphicsState()
         let outline = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 7.5, yRadius: 7.5)
         outline.lineWidth = 1
-        NSColor.white.withAlphaComponent(0.14).setStroke()
+        NSColor.ink.withAlphaComponent(0.14).setStroke()
         outline.stroke()
     }
 }
@@ -205,18 +213,18 @@ enum NotesStyle {
             if done {
                 let line = s.lineRange(for: m.range)
                 let rest = NSRange(location: NSMaxRange(m.range), length: max(0, NSMaxRange(line) - NSMaxRange(m.range)))
-                storage.addAttributes([.foregroundColor: NSColor.white.withAlphaComponent(0.4), .strikethroughStyle: NSUnderlineStyle.single.rawValue], range: rest)
+                storage.addAttributes([.foregroundColor: NSColor.ink.withAlphaComponent(0.4), .strikethroughStyle: NSUnderlineStyle.single.rawValue], range: rest)
             }
         }
         // ~~Done~~: faded and struck through, the marks themselves barely visible.
         for m in struck.matches(in: s as String, range: NSRange(location: 0, length: s.length)) {
-            storage.addAttributes([.foregroundColor: NSColor.white.withAlphaComponent(0.4), .strikethroughStyle: NSUnderlineStyle.single.rawValue], range: m.range(at: 2))
-            for i in [1, 3] { storage.addAttribute(.foregroundColor, value: NSColor.white.withAlphaComponent(0.18), range: m.range(at: i)) }
+            storage.addAttributes([.foregroundColor: NSColor.ink.withAlphaComponent(0.4), .strikethroughStyle: NSUnderlineStyle.single.rawValue], range: m.range(at: 2))
+            for i in [1, 3] { storage.addAttribute(.foregroundColor, value: NSColor.ink.withAlphaComponent(0.18), range: m.range(at: i)) }
         }
         for m in heading.matches(in: s as String, range: NSRange(location: 0, length: s.length)) {
             let level = m.range(at: 1).length
-            storage.addAttribute(.font, value: NSFont.systemFont(ofSize: level == 1 ? 18 : level == 2 ? 16 : 14.5, weight: .semibold), range: m.range)
-            storage.addAttribute(.foregroundColor, value: NSColor.white.withAlphaComponent(0.35), range: m.range(at: 1))
+            storage.addAttribute(.font, value: NSFont.systemFont(ofSize: ChatTheme.s(level == 1 ? 18 : level == 2 ? 16 : 14.5), weight: .semibold), range: m.range)
+            storage.addAttribute(.foregroundColor, value: NSColor.ink.withAlphaComponent(0.35), range: m.range(at: 1))
         }
         storage.endEditing()
     }

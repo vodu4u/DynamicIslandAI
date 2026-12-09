@@ -125,7 +125,7 @@ struct WebAppSwitcher: View {
 /// Separates groups in the island's top bar.
 struct HeaderDivider: View {
     var body: some View {
-        RoundedRectangle(cornerRadius: 0.5).fill(Color.white.opacity(0.16)).frame(width: 1, height: 16).padding(.horizontal, 3)
+        RoundedRectangle(cornerRadius: 0.5).fill(Color.ink.opacity(0.16)).frame(width: 1, height: 16).padding(.horizontal, 3)
     }
 }
 
@@ -139,9 +139,9 @@ private struct AddTabButton: View {
         Button(action: action) {
             Image(systemName: "plus")
                 .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(.white.opacity(hovering || selected ? 1 : 0.6))
+                .foregroundStyle(Color.ink.opacity(hovering || selected ? 1 : 0.6))
                 .frame(width: 26, height: 26)
-                .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(selected ? 0.16 : hovering ? 0.14 : 0)))
+                .background(RoundedRectangle(cornerRadius: 7).fill(Color.ink.opacity(selected ? 0.16 : hovering ? 0.14 : 0)))
                 .contentShape(RoundedRectangle(cornerRadius: 7))
         }
         .buttonStyle(.plain)
@@ -172,11 +172,11 @@ private struct WebTabButton: View {
                             .clipShape(RoundedRectangle(cornerRadius: 3.5))
                     }
                 } else {
-                    Image(systemName: "globe").font(.system(size: 13, weight: .medium)).foregroundStyle(.white)
+                    Image(systemName: "globe").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.ink)
                 }
             }
             .frame(width: 26, height: 26)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(selected ? 0.16 : (hovering ? 0.08 : 0))))
+            .background(RoundedRectangle(cornerRadius: 7).fill(Color.ink.opacity(selected ? 0.16 : (hovering ? 0.08 : 0))))
             .opacity(selected || hovering ? 1 : 0.55)
             .contentShape(RoundedRectangle(cornerRadius: 7))
             .overlay(alignment: .topTrailing) {
@@ -220,7 +220,7 @@ struct AddTabForm: View {
         }
         .padding(20)
         .frame(width: 360)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color(white: 0.12)))
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.surface(0.12)))
     }
 
     private func add() {
@@ -266,8 +266,8 @@ struct EmptyIslandView: View {
         TextField(placeholder, text: text)
             .textFieldStyle(.plain).font(.system(size: 13))
             .padding(.horizontal, 11).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.07)))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.white.opacity(0.12)))
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.ink.opacity(0.07)))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.ink.opacity(0.12)))
             .simultaneousGesture(TapGesture().onEnded { model.makeKey() }) // typing needs keyboard focus
             .onSubmit(add)
     }

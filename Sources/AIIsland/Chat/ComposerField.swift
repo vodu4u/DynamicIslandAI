@@ -10,6 +10,8 @@ struct ComposerField: NSViewRepresentable {
     @Binding var height: CGFloat
     @Binding var isFocused: Bool
     var placeholder: String
+    /// Settings → Text size (read by the parent, so a change redraws the field).
+    var scale: CGFloat = ChatTheme.scale
     /// Bump to put the cursor in the field.
     var focusToken: Int
     var onSubmit: () -> Void
@@ -35,8 +37,8 @@ struct ComposerField: NSViewRepresentable {
         tv.drawsBackground = false
         tv.font = DraftStyle.font
         tv.typingAttributes = DraftStyle.base
-        tv.textColor = .white
-        tv.insertionPointColor = .white
+        tv.textColor = .ink
+        tv.insertionPointColor = .ink
         tv.textContainerInset = NSSize(width: 0, height: 3)
         tv.textContainer?.lineFragmentPadding = 0
         tv.isVerticallyResizable = true
@@ -63,6 +65,12 @@ struct ComposerField: NSViewRepresentable {
     func updateNSView(_ scroll: ComposerScrollView, context: Context) {
         context.coordinator.parent = self
         guard let tv = scroll.documentView as? ComposerTextView else { return }
+        if context.coordinator.lastScale != scale {
+            context.coordinator.lastScale = scale
+            tv.typingAttributes = DraftStyle.base
+            DraftStyle.apply(to: tv)
+            context.coordinator.recalcHeight(tv)
+        }
         if tv.string != text {
             context.coordinator.undo.removeAllActions() // its steps would point at text that's gone
             tv.string = text
@@ -83,6 +91,7 @@ struct ComposerField: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ComposerField
         var lastFocusToken = 0
+        var lastScale = ChatTheme.scale
         /// The field's own undo history. Shared with the window's, a web page's ⌘Z could replay these
         /// steps against text that has since changed — which crashed the app.
         let undo = UndoManager()

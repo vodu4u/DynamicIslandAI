@@ -47,10 +47,10 @@ private struct StudioBadge: View {
             MCPList(servers: mcp, divided: false)
             if studio.mcpClients.isEmpty {
                 Text("No AI can see Studio yet. It connects when a chat uses a Studio tool.")
-                    .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(.system(size: ChatTheme.s(11))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if let rojo = studio.rojo {
-                Color.white.opacity(0.1).frame(height: 1).padding(.vertical, 2)
+                Color.ink.opacity(0.1).frame(height: 1).padding(.vertical, 2)
                 CardRow(title: "Rojo", value: rojo.running ? (rojo.project.map { "Serving \($0)" } ?? "Running") : "Not running",
                         color: rojo.running ? .green : .secondary)
             }
@@ -89,8 +89,8 @@ private struct MCPList: View {
 
     var body: some View {
         if !servers.isEmpty {
-            if divided { Color.white.opacity(0.1).frame(height: 1).padding(.vertical, 2) }
-            Text("MCP servers").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
+            if divided { Color.ink.opacity(0.1).frame(height: 1).padding(.vertical, 2) }
+            Text("MCP servers").font(.system(size: ChatTheme.s(10.5), weight: .semibold)).foregroundStyle(.secondary)
             ForEach(servers) { server in
                 CardRow(title: server.name.replacingOccurrences(of: "_", with: " "), value: status(server),
                         color: server.runningFor.isEmpty ? .secondary : .green)
@@ -117,7 +117,7 @@ private struct BadgeShell<Card: View>: View {
     var body: some View {
         Group {
             if let symbol {
-                Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                Image(systemName: symbol).font(.system(size: ChatTheme.s(12), weight: .medium)).foregroundStyle(.secondary)
             } else {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: appPath)).resizable().interpolation(.high)
             }
@@ -130,16 +130,16 @@ private struct BadgeShell<Card: View>: View {
                 }
             }
             .padding(.horizontal, 5).padding(.vertical, 3)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(hovering ? 0.1 : 0)))
+            .background(RoundedRectangle(cornerRadius: 7).fill(Color.ink.opacity(hovering ? 0.1 : 0)))
             .onPointerHover { hovering = $0 }
             .overlay(alignment: .topTrailing) {
                 if hovering || forced {
                     VStack(alignment: .leading, spacing: 6) { card }
-                        .font(.system(size: 11.5))
+                        .font(.system(size: ChatTheme.s(11.5)))
                         .padding(.horizontal, 11).padding(.vertical, 9)
                         .frame(width: 270, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(white: 0.16)))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.12)))
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.surface(0.16)))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.ink.opacity(0.12)))
                         .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
                         .fixedSize()
                         .offset(y: 30)

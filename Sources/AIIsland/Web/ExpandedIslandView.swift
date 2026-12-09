@@ -161,7 +161,7 @@ struct IconButton: View {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .medium))
                 .frame(width: 22, height: 22)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(hovering ? 0.1 : 0)))
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.ink.opacity(hovering ? 0.1 : 0)))
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)

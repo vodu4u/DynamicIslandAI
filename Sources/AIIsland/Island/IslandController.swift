@@ -930,9 +930,29 @@ final class IslandController {
         if hoverKeysOn { hoverKeysOn = false; updateHoverKeys() } // pick up changed keys
         pinHotKey?.register(settings.shortcuts[.pin])
         panel.shortcuts = settings.shortcuts.filter { !$0.key.global }
+        applyTheme()
         let wasExpanded = model.isExpanded
         layoutPanel()
         if wasExpanded { model.isHovering = isMouseOverPanel || model.isHovering }
+    }
+
+    private var systemAppearance: NSKeyValueObservation?
+
+    /// Dark, light or the system's: the window's appearance drives colours, text views and web pages alike.
+    private func applyTheme() {
+        if settings.theme == "system" {
+            if systemAppearance == nil {
+                systemAppearance = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
+                    Task { @MainActor in self?.applyTheme() }
+                }
+            }
+        } else {
+            systemAppearance = nil
+        }
+        let dark = settings.theme == "light" ? false : settings.theme == "dark" ? true : NSApp.effectiveAppearance.isDark
+        if model.darkTheme != dark { model.darkTheme = dark }
+        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        if panel.appearance?.name != appearance?.name { panel.appearance = appearance }
     }
 
     /// Re-layout when the indicator changes (wings appear/disappear) — event-driven, no polling.

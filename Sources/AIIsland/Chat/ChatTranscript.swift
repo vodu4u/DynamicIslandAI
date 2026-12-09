@@ -82,7 +82,7 @@ struct ChatTranscript: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if rows.count > showCount {
                     Button("Show earlier messages") { following = false; showCount += page }
-                        .buttonStyle(SoftButtonStyle()).font(.system(size: 12)).frame(maxWidth: .infinity).padding(.bottom, 14)
+                        .buttonStyle(SoftButtonStyle()).font(.system(size: ChatTheme.s(12))).frame(maxWidth: .infinity).padding(.bottom, 14)
                 }
                 ForEach(Array(rows.enumerated()).suffix(showCount), id: \.element.id) { i, row in
                     Group {
@@ -150,11 +150,11 @@ struct ChatTranscript: View {
         .overlay(alignment: .bottom) {
             if !following {
                 Button { setFollowing(true); withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(edge: .bottom) } } label: {
-                    Image(systemName: "arrow.down").font(.system(size: 12, weight: .semibold)).frame(width: 18, height: 20)
+                    Image(systemName: "arrow.down").font(.system(size: ChatTheme.s(12), weight: .semibold)).frame(width: 18, height: 20)
                 }
                 .buttonStyle(SoftButtonStyle(radius: 15, horizontal: 6, vertical: 5))
-                .background(Circle().fill(Color(white: 0.17)))
-                .overlay(Circle().stroke(Color.white.opacity(0.14)))
+                .background(Circle().fill(Color.surface(0.17)))
+                .overlay(Circle().stroke(Color.ink.opacity(0.14)))
                 .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
                 .padding(.bottom, 8)
                 .help("Jump to the latest message")
@@ -187,9 +187,9 @@ private struct EmptyCodexHint: View {
     var body: some View {
         VStack(spacing: 8) {
             Text(folder.map { "What should we build in \($0)?" } ?? "What should we build?")
-                .font(.system(size: 21, weight: .medium, design: .serif)).multilineTextAlignment(.center)
+                .font(.system(size: ChatTheme.s(21), weight: .medium, design: .serif)).multilineTextAlignment(.center)
             Text(!connected ? "Starting \(name)…" : folder == nil ? "Pick a project folder with New." : "\(name) works right in this folder.")
-                .font(.system(size: 12.5)).foregroundStyle(.secondary)
+                .font(.system(size: ChatTheme.s(12.5))).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 30)
     }
@@ -276,7 +276,7 @@ private struct UserText: View {
                 .frame(maxHeight: long && !expanded ? 240 : nil, alignment: .top).clipped()
             if long {
                 Button(expanded ? "Show less" : "Show more") { expanded.toggle() }
-                    .buttonStyle(SoftButtonStyle(radius: 6, horizontal: 5, vertical: 2)).font(.system(size: 11.5)).offset(x: -5)
+                    .buttonStyle(SoftButtonStyle(radius: 6, horizontal: 5, vertical: 2)).font(.system(size: ChatTheme.s(11.5))).offset(x: -5)
             }
         }
     }
@@ -312,7 +312,7 @@ private struct EntryView: View, Equatable {
                     if !entry.text.isEmpty {
                         UserText(text: entry.text)
                             .padding(.horizontal, 16).padding(.vertical, 11)
-                            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(white: 0.19)))
+                            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.surface(0.19)))
                     }
                 }
             }
@@ -329,7 +329,7 @@ private struct EntryView: View, Equatable {
                         CopyButton(text: entry.text)
                         if let date = entry.date {
                             TimelineView(.periodic(from: .now, by: 30)) { _ in
-                                Text(ChatEntry.ago(date)).font(.system(size: 11.5)).foregroundStyle(.tertiary)
+                                Text(ChatEntry.ago(date)).font(.system(size: ChatTheme.s(11.5))).foregroundStyle(.tertiary)
                             }
                         }
                     }
@@ -339,8 +339,8 @@ private struct EntryView: View, Equatable {
             .onPointerHover { hovering = $0 }
         case .error:
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(.red.opacity(0.9))
-                Text(entry.text).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: ChatTheme.s(11))).foregroundStyle(.red.opacity(0.9))
+                Text(entry.text).font(.system(size: ChatTheme.s(12.5))).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 11).padding(.vertical, 8)
@@ -364,7 +364,7 @@ struct CopyButton: View {
             copied = true
             Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
         } label: {
-            Image(systemName: copied ? "checkmark" : "square.on.square").font(.system(size: 11.5)).frame(width: 14, height: 14)
+            Image(systemName: copied ? "checkmark" : "square.on.square").font(.system(size: ChatTheme.s(11.5))).frame(width: 14, height: 14)
                 .foregroundStyle(copied ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
         }
         .buttonStyle(SoftButtonStyle(radius: 6, horizontal: 5, vertical: 4))
@@ -399,7 +399,7 @@ private struct StepsView: View, Equatable {
                 if expanded {
                     VStack(alignment: .leading, spacing: 4) { ForEach(steps) { StepRow(entry: $0) } }
                         .padding(.leading, 12)
-                        .overlay(alignment: .leading) { Rectangle().fill(Color.white.opacity(0.1)).frame(width: 1) }
+                        .overlay(alignment: .leading) { Rectangle().fill(Color.ink.opacity(0.1)).frame(width: 1) }
                 }
             }
         }
@@ -430,7 +430,7 @@ private struct Chevron: View {
     let lit: Bool
 
     var body: some View {
-        Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+        Image(systemName: "chevron.right").font(.system(size: ChatTheme.s(8), weight: .bold))
             .rotationEffect(.degrees(open ? 90 : 0)).opacity(lit || open ? 0.9 : 0.4)
     }
 }
@@ -471,9 +471,9 @@ private struct StepRow: View {
                     Text(entry.stepTitle.replacingOccurrences(of: "\n", with: " ")).lineLimit(1).truncationMode(.middle)
                     if hasDetail { Chevron(open: expanded, lit: hovering) }
                     if !entry.finished { ProgressView().controlSize(.mini) }
-                    else if entry.failed { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.red.opacity(0.85)) }
+                    else if entry.failed { Image(systemName: "xmark").font(.system(size: ChatTheme.s(9), weight: .bold)).foregroundStyle(.red.opacity(0.85)) }
                 }
-                .font(.system(size: 12.5)).foregroundStyle(hovering && hasDetail ? .primary : .secondary)
+                .font(.system(size: ChatTheme.s(12.5))).foregroundStyle(hovering && hasDetail ? .primary : .secondary)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

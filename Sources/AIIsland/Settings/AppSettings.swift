@@ -213,6 +213,10 @@ final class AppSettings {
     var animationSpeed: Double { didSet { d.set(animationSpeed, forKey: "animationSpeed"); changed() } }
     var cornerRadius: Double { didSet { d.set(cornerRadius, forKey: "cornerRadius"); changed() } }
     var liquidGlass: Bool { didSet { d.set(liquidGlass, forKey: "liquidGlass"); changed() } }
+    /// "dark", "light" or "system": the open island's colours (the notch itself always stays black).
+    var theme: String { didSet { d.set(theme, forKey: "theme"); changed() } }
+    /// Text in chats and notes, 1 = as designed.
+    var textScale: Double { didSet { d.set(textScale, forKey: "textScale"); changed() } }
     var openAnimationRaw: String { didSet { d.set(openAnimationRaw, forKey: "openAnimation"); changed() } }
     var closeAnimationRaw: String { didSet { d.set(closeAnimationRaw, forKey: "closeAnimation"); changed() } }
     var openAnimation: IslandAnimation {
@@ -281,7 +285,7 @@ final class AppSettings {
             "activationDelayMs": 0.0, "closingDelayMs": 300.0, "showInFullscreen": true, "showInScreenshots": true,
             "selectedWebApp": WebTab.claude.id,
             "panelWidth": 800.0, "panelHeight": 600.0, "animationSpeed": 1.0, "cornerRadius": 22.0,
-            "liquidGlass": false, "compactIndicator": false, "openAnimation": "island", "closeAnimation": "island",
+            "liquidGlass": false, "theme": "dark", "textScale": 1.0, "compactIndicator": false, "openAnimation": "island", "closeAnimation": "island",
             "notifyWhenDone": false, "checkForUpdates": true, "claudeStatus": true, "finishSound": false, "finishSoundName": "Glass", "finishAnimation": true, "finishAnimationStyle": "glow", "reopenLastChat": true, "claudeTabNative": true, "swipeTabs": true, "mouseSwipeButton": "wheel", "swipeClose": false, "tabAnimation": "slide",
         ])
         launchAtLogin = d.bool(forKey: "launchAtLogin")
@@ -302,6 +306,8 @@ final class AppSettings {
         animationSpeed = d.double(forKey: "animationSpeed")
         cornerRadius = d.double(forKey: "cornerRadius")
         liquidGlass = d.bool(forKey: "liquidGlass")
+        theme = d.string(forKey: "theme") ?? "dark"
+        textScale = min(1.4, max(0.8, d.double(forKey: "textScale")))
         compactIndicator = d.bool(forKey: "compactIndicator")
         notifyWhenDone = d.bool(forKey: "notifyWhenDone")
         checkForUpdates = d.bool(forKey: "checkForUpdates")

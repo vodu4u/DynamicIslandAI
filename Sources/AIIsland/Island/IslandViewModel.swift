@@ -6,6 +6,8 @@ import Observation
 final class IslandViewModel {
     var geometry = NotchGeometry.current()
     var isExpanded = false
+    /// Settings → Appearance → Theme, resolved ("Match macOS" follows the system).
+    var darkTheme = true
     /// Content fades in slightly after the shape starts growing, and out before it shrinks.
     var contentVisible = false
     /// For presentation styles (fade/slide/zoom): the whole panel is shown or hidden as one piece.

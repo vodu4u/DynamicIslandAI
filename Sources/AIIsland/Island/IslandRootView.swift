@@ -16,7 +16,7 @@ struct IslandRootView: View {
         let glass = settings.liquidGlass && expanded
 
         ZStack(alignment: .top) {
-            IslandBackground(shape: shape, glass: glass)
+            IslandBackground(shape: shape, glass: glass, light: expanded && !model.darkTheme)
                 .shadow(color: .black.opacity(expanded ? (glass ? 0.25 : 0.45) : 0), radius: 18, y: 8)
 
             ZStack(alignment: .top) {
@@ -31,6 +31,7 @@ struct IslandRootView: View {
 
                 CollapsedIndicatorView(indicator: model.shownIndicator, notchWidth: model.geometry.notchWidth,
                                        height: model.geometry.notchHeight, compact: settings.compactIndicator)
+                    .environment(\.colorScheme, .dark) // on the black notch whatever the theme
                     .padding(.horizontal, topEar)
                     .frame(width: model.collapsedWidth)
                     .opacity(model.wingsVisible && model.wingContentVisible ? 1 : 0)
@@ -53,7 +54,7 @@ struct IslandRootView: View {
         .scaleEffect(x: model.finishScale.width, y: model.finishScale.height, anchor: .top)
         .offset(model.finishOffset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, model.darkTheme ? .dark : .light)
     }
 }
 
@@ -62,14 +63,18 @@ struct IslandRootView: View {
 struct IslandBackground: View {
     let shape: IslandShape
     let glass: Bool
+    /// The open island on the light theme: a light panel (the notch itself stays black).
+    var light = false
 
     var body: some View {
         ZStack {
             if #available(macOS 26.0, *), glass {
-                Color.clear.glassEffect(.regular.tint(.black.opacity(0.25)), in: shape)
+                Color.clear.glassEffect(.regular.tint(light ? .white.opacity(0.35) : .black.opacity(0.25)), in: shape)
             }
-            shape.fill(Color.black).opacity(glass ? 0 : 1)
+            shape.fill(Color.black).opacity(glass || light ? 0 : 1)
+            shape.fill(Color(white: 0.985)).opacity(light && !glass ? 1 : 0)
         }
+        .animation(.easeOut(duration: 0.2), value: light)
     }
 }
 

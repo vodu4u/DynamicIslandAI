@@ -86,7 +86,7 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
         // Public-API only: keep the page invisible until its first frame is committed, so there's
         // no white flash while it loads (instead of the private `drawsBackground` key).
         web.alphaValue = 0
-        web.underPageBackgroundColor = .black
+        web.underPageBackgroundColor = NSColor(name: nil) { $0.isDark ? .black : .white }
         web.allowsBackForwardNavigationGestures = false
         web.load(URLRequest(url: LastChat.page(for: tab) ?? url))
         if tab.id == WebTab.claude.id { web.rememberLastChat() }

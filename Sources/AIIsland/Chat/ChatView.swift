@@ -21,8 +21,8 @@ struct ChatView: View {
             if !sidebarHidden {
                 ChatSidebar(store: store, model: model, hide: toggleSidebar)
                     .frame(width: 230)
-                    .background(Color(white: 0.122))
-                    .overlay(alignment: .trailing) { Color.white.opacity(0.08).frame(width: 1) }
+                    .background(Color.surface(0.122))
+                    .overlay(alignment: .trailing) { Color.ink.opacity(0.08).frame(width: 1) }
                     .transition(.move(edge: .leading))
             }
             VStack(spacing: 0) {
@@ -35,8 +35,8 @@ struct ChatView: View {
                 ChatSidebar(store: store, model: model, hide: { withAnimation(.easeOut(duration: 0.15)) { peeking = false } })
                     .frame(width: 230)
                     .frame(maxHeight: .infinity)
-                    .background(Color(white: 0.122))
-                    .overlay(alignment: .trailing) { Color.white.opacity(0.1).frame(width: 1) }
+                    .background(Color.surface(0.122))
+                    .overlay(alignment: .trailing) { Color.ink.opacity(0.1).frame(width: 1) }
                     .shadow(color: .black.opacity(0.45), radius: 16, x: 4)
                     .onPointerHover { overPeek = $0; updatePeek() }
                     .transition(.move(edge: .leading).combined(with: .opacity))
@@ -63,10 +63,10 @@ struct ChatView: View {
         HStack(spacing: 6) {
             SidebarToggle(hidden: true, action: toggleSidebar)
                 .onPointerHover { overButton = $0; updatePeek() }
-            Text(store.selected?.title ?? store.info.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+            Text(store.selected?.title ?? store.info.name).font(.system(size: ChatTheme.s(13), weight: .medium)).lineLimit(1)
             Spacer(minLength: 8)
             Button { store.startNewChat(model: model) } label: {
-                Image(systemName: "square.and.pencil").font(.system(size: 13)).frame(width: 18, height: 18)
+                Image(systemName: "square.and.pencil").font(.system(size: ChatTheme.s(13))).frame(width: 18, height: 18)
             }
             .buttonStyle(SoftButtonStyle(horizontal: 5, vertical: 4)).help("New chat (⌘N)")
         }
@@ -100,7 +100,7 @@ private struct SidebarToggle: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "sidebar.left").font(.system(size: 14)).frame(width: 18, height: 18)
+            Image(systemName: "sidebar.left").font(.system(size: ChatTheme.s(14))).frame(width: 18, height: 18)
         }
         .buttonStyle(SoftButtonStyle(horizontal: 5, vertical: 4))
         .help(hidden ? "Show sidebar" : "Hide sidebar")
@@ -166,7 +166,7 @@ struct ChatSidebar: View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 6) {
                 SidebarToggle(hidden: false, action: hide)
-                Text(store.info.name).font(.system(size: 20, weight: .medium, design: .serif))
+                Text(store.info.name).font(.system(size: ChatTheme.s(20), weight: .medium, design: .serif))
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10).padding(.bottom, 8)
@@ -186,15 +186,15 @@ struct ChatSidebar: View {
 
             if searching {
                 HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 13)).frame(width: 16).foregroundStyle(.secondary)
-                    TextField("Search chats", text: $query).textFieldStyle(.plain).font(.system(size: 13))
+                    Image(systemName: "magnifyingglass").font(.system(size: ChatTheme.s(13))).frame(width: 16).foregroundStyle(.secondary)
+                    TextField("Search chats", text: $query).textFieldStyle(.plain).font(.system(size: ChatTheme.s(13)))
                         .focused($searchFocused)
                         .onExitCommand { stopSearching() }
-                    Button(action: stopSearching) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 14, height: 14) }
+                    Button(action: stopSearching) { Image(systemName: "xmark").font(.system(size: ChatTheme.s(9), weight: .bold)).frame(width: 14, height: 14) }
                         .buttonStyle(SoftButtonStyle(radius: 5, horizontal: 2, vertical: 2)).help("Close search")
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.06)))
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.ink.opacity(0.06)))
                 .padding(.horizontal, 6)
                 .simultaneousGesture(TapGesture().onEnded { model.makeKey() })
             } else {
@@ -213,7 +213,7 @@ struct ChatSidebar: View {
                         ProjectSection(project: project, store: store, forceExpanded: !query.isEmpty, model: model)
                     }
                     if !query.isEmpty, filtered.isEmpty {
-                        Text("No chats match “\(query)”").font(.system(size: 11)).foregroundStyle(.tertiary).padding(10)
+                        Text("No chats match “\(query)”").font(.system(size: ChatTheme.s(11))).foregroundStyle(.tertiary).padding(10)
                     }
                 }
                 .padding(.horizontal, 6).padding(.vertical, 10)
@@ -222,8 +222,8 @@ struct ChatSidebar: View {
             if let error = store.lastError, !store.isConnected {
                 VStack(alignment: .leading, spacing: 6) {
                     Label("\(store.info.name) didn't start", systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.orange)
-                    Text(error).font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .font(.system(size: ChatTheme.s(11.5), weight: .semibold)).foregroundStyle(.orange)
+                    Text(error).font(.system(size: ChatTheme.s(10.5))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Button("Retry") { Task { await store.connect() } }.controlSize(.small)
                 }
                 .padding(10)
@@ -249,8 +249,8 @@ private struct SidebarLabel: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol).font(.system(size: 13)).frame(width: 16)
-            Text(title).font(.system(size: 13.5))
+            Image(systemName: symbol).font(.system(size: ChatTheme.s(13))).frame(width: 16)
+            Text(title).font(.system(size: ChatTheme.s(13.5)))
             Spacer(minLength: 0)
         }
         .foregroundStyle(.primary)
@@ -313,14 +313,14 @@ private struct ProjectSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 5) {
-                Image(systemName: collapsed ? "folder" : "folder.fill").font(.system(size: 10.5)).frame(width: 14)
-                Text(project.label).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                Image(systemName: collapsed ? "folder" : "folder.fill").font(.system(size: ChatTheme.s(10.5))).frame(width: 14)
+                Text(project.label).font(.system(size: ChatTheme.s(12), weight: .medium)).lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: ChatTheme.s(8), weight: .semibold))
                     .rotationEffect(.degrees(collapsed ? -90 : 0))
                 Spacer(minLength: 0)
                 if !project.isScratch, !project.path.isEmpty {
                     Button { Task { await store.newChat(in: URL(fileURLWithPath: project.path)) } } label: {
-                        Image(systemName: "plus").font(.system(size: 10, weight: .semibold)).frame(width: 18, height: 16)
+                        Image(systemName: "plus").font(.system(size: ChatTheme.s(10), weight: .semibold)).frame(width: 18, height: 16)
                     }
                     .buttonStyle(SoftButtonStyle(radius: 5, horizontal: 0, vertical: 0))
                     .opacity(hovering ? 1 : 0)
@@ -340,9 +340,9 @@ private struct ProjectSection: View {
                 ForEach(forceExpanded ? project.threads : visible) { thread in
                     if renaming == thread.id {
                         TextField("Chat name", text: $newName)
-                            .textFieldStyle(.plain).font(.system(size: 12))
+                            .textFieldStyle(.plain).font(.system(size: ChatTheme.s(12)))
                             .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.3)))
+                            .background(RoundedRectangle(cornerRadius: 8).stroke(Color.ink.opacity(0.3)))
                             .onSubmit { commitRename(thread) }
                             .onExitCommand { renaming = nil }
                     } else {
@@ -363,14 +363,14 @@ private struct ProjectSection: View {
                 }
                 if project.threads.count > pageSize, !forceExpanded {
                     Button(showAll ? "Show less" : "Show \(project.threads.count - pageSize) more") { showAll.toggle() }
-                        .buttonStyle(SoftButtonStyle(radius: 6, vertical: 3)).font(.system(size: 11))
+                        .buttonStyle(SoftButtonStyle(radius: 6, vertical: 3)).font(.system(size: ChatTheme.s(11)))
                         .padding(.leading, 3)
                 }
                 }
                 // A project's chats hang under it, with a thin line down the left like a tree.
                 .padding(.leading, 18)
                 .overlay(alignment: .leading) {
-                    Rectangle().fill(Color.white.opacity(0.12)).frame(width: 1).padding(.leading, 16.5).padding(.vertical, 4)
+                    Rectangle().fill(Color.ink.opacity(0.12)).frame(width: 1).padding(.leading, 16.5).padding(.vertical, 4)
                 }
             }
         }
@@ -408,18 +408,18 @@ private struct ThreadRow: View {
     var body: some View {
         HStack(spacing: 6) {
             // Long names fade out at the edge instead of ending in "…".
-            Text(thread.title).font(.system(size: 13)).lineLimit(1).fixedSize()
+            Text(thread.title).font(.system(size: ChatTheme.s(13))).lineLimit(1).fixedSize()
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .mask(LinearGradient(stops: [.init(color: .black, location: 0.88), .init(color: .clear, location: 1)],
                                      startPoint: .leading, endPoint: .trailing))
-            if waiting { Image(systemName: "hand.raised.fill").font(.system(size: 10)).foregroundStyle(.orange) }
+            if waiting { Image(systemName: "hand.raised.fill").font(.system(size: ChatTheme.s(10))).foregroundStyle(.orange) }
             else if running { ProgressView().controlSize(.mini) }
             else if unseen { Circle().fill(accent).frame(width: 6, height: 6) }
-            else if hovering { Text(Self.ago(thread.updatedAt)).font(.system(size: 10.5)).foregroundStyle(.tertiary).monospacedDigit() }
+            else if hovering { Text(Self.ago(thread.updatedAt)).font(.system(size: ChatTheme.s(10.5))).foregroundStyle(.tertiary).monospacedDigit() }
         }
         .padding(.horizontal, 10)
         .frame(height: 31)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(selected ? 0.1 : (hovering ? 0.05 : 0))))
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.ink.opacity(selected ? 0.1 : (hovering ? 0.05 : 0))))
         .contentShape(Rectangle())
         .onPointerHover(clickable: true) { hovering = $0 }
         .help(thread.title)
@@ -474,18 +474,18 @@ private struct LockedElsewhereBar: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            Image(systemName: "antenna.radiowaves.left.and.right.slash").font(.system(size: 14)).foregroundStyle(.secondary)
+            Image(systemName: "antenna.radiowaves.left.and.right.slash").font(.system(size: ChatTheme.s(14))).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 2) {
-                Text("This chat is open in the Claude app").font(.system(size: 12.5, weight: .medium))
+                Text("This chat is open in the Claude app").font(.system(size: ChatTheme.s(12.5), weight: .medium))
                 Text("Turn on Remote Control for it there to write from here.")
-                    .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    .font(.system(size: ChatTheme.s(11.5))).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            Button("Open in Claude app", action: open).buttonStyle(SoftButtonStyle()).font(.system(size: 12))
+            Button("Open in Claude app", action: open).buttonStyle(SoftButtonStyle()).font(.system(size: ChatTheme.s(12)))
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.ink.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.ink.opacity(0.08)))
         .padding(.horizontal, 20).padding(.bottom, 14).padding(.top, 6)
     }
 }
@@ -504,10 +504,10 @@ struct FileChangeCard: View {
                     Text(title).lineLimit(1).truncationMode(.middle)
                     let total = entry.files.reduce((0, 0)) { ($0.0 + $1.added, $0.1 + $1.removed) }
                     DiffCounts(added: total.0, removed: total.1)
-                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+                    Image(systemName: "chevron.right").font(.system(size: ChatTheme.s(8), weight: .bold))
                         .rotationEffect(.degrees(open ? 90 : 0)).opacity(hovering || open ? 0.9 : 0.4)
                     if !entry.finished { ProgressView().controlSize(.mini) }
-                    else if entry.failed { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.red.opacity(0.85)) }
+                    else if entry.failed { Image(systemName: "xmark").font(.system(size: ChatTheme.s(9), weight: .bold)).foregroundStyle(.red.opacity(0.85)) }
                 }
                 .font(ChatTheme.prose(serif: false, size: ChatTheme.stepSize)).foregroundStyle(hovering ? .primary : .secondary)
                 .contentShape(Rectangle())
@@ -526,27 +526,27 @@ struct FileChangeCard: View {
     private var files: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(entry.files) { file in
-                if file.id != entry.files.first?.id { Divider().overlay(Color.white.opacity(0.05)) }
+                if file.id != entry.files.first?.id { Divider().overlay(Color.ink.opacity(0.05)) }
                 Button {
                     withAnimation(.easeOut(duration: 0.15)) {
                         if expanded.contains(file.id) { expanded.remove(file.id) } else { expanded.insert(file.id) }
                     }
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(.tertiary)
+                        Image(systemName: "chevron.right").font(.system(size: ChatTheme.s(8), weight: .bold)).foregroundStyle(.tertiary)
                             .rotationEffect(.degrees(expanded.contains(file.id) ? 90 : 0)).frame(width: 14)
-                        Text(file.name).font(.system(size: 12, weight: .medium))
+                        Text(file.name).font(.system(size: ChatTheme.s(12), weight: .medium))
                         if file.kind != .update {
-                            Text(file.kind == .add ? "new" : "deleted").font(.system(size: 9.5, weight: .semibold))
+                            Text(file.kind == .add ? "new" : "deleted").font(.system(size: ChatTheme.s(9.5), weight: .semibold))
                                 .foregroundStyle(file.kind == .add ? .green : .red)
                         }
-                        Text(Self.folder(of: file.path)).font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                        Text(Self.folder(of: file.path)).font(.system(size: ChatTheme.s(10.5))).foregroundStyle(.tertiary)
                             .lineLimit(1).truncationMode(.head)
                         Spacer()
                         DiffCounts(added: file.added, removed: file.removed)
                         if file.kind != .delete {
                             Button { NSWorkspace.shared.open(URL(fileURLWithPath: file.path)) } label: {
-                                Image(systemName: "arrow.up.forward.square").font(.system(size: 11))
+                                Image(systemName: "arrow.up.forward.square").font(.system(size: ChatTheme.s(11)))
                             }
                             .buttonStyle(SoftButtonStyle(radius: 5, horizontal: 4, vertical: 2)).help("Open \(file.name)")
                         }
@@ -557,7 +557,7 @@ struct FileChangeCard: View {
                 if expanded.contains(file.id) { DiffView(diff: file.diff, kind: file.kind) }
             }
         }
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.ink.opacity(0.05)))
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
@@ -574,7 +574,7 @@ private struct FileRowStyle: ButtonStyle {
         @State private var hovering = false
         var body: some View {
             label.padding(.horizontal, 10).padding(.vertical, 6)
-                .background(Color.white.opacity(hovering ? 0.05 : 0))
+                .background(Color.ink.opacity(hovering ? 0.05 : 0))
                 .onPointerHover(clickable: true) { hovering = $0 }
         }
     }
@@ -589,7 +589,7 @@ private struct DiffCounts: View {
             if added > 0 { Text("+\(added)").foregroundStyle(.green.opacity(0.9)) }
             if removed > 0 { Text("−\(removed)").foregroundStyle(.red.opacity(0.9)) }
         }
-        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+        .font(.system(size: ChatTheme.s(10.5), weight: .medium, design: .monospaced))
     }
 }
 
@@ -606,7 +606,7 @@ private struct DiffView: View {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     let style = style(for: line, unified: unified)
                     Text(line.isEmpty ? " " : String(line))
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.system(size: ChatTheme.s(11), design: .monospaced))
                         .foregroundStyle(style.fg)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 10)
@@ -616,7 +616,7 @@ private struct DiffView: View {
             .padding(.vertical, 6)
         }
         .frame(maxHeight: 320)
-        .background(Color.black.opacity(0.25))
+        .background(Color.adaptive(dark: .black.withAlphaComponent(0.25), light: .black.withAlphaComponent(0.035)))
     }
 
     private func style(for line: Substring, unified: Bool) -> (fg: Color, bg: Color) {
@@ -638,27 +638,27 @@ struct CodeBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             if !language.isEmpty {
                 HStack {
-                    Text(language).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(language).font(.system(size: ChatTheme.s(11))).foregroundStyle(.secondary)
                     Spacer()
                     CopyButton(text: text).opacity(hovering ? 1 : 0.5)
                 }
                 .padding(.leading, 12).padding(.trailing, 5).padding(.vertical, 3)
-                .background(Color.white.opacity(0.04))
+                .background(Color.ink.opacity(0.04))
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(CodeHighlighter.highlight(text, language: language))
-                    .font(.system(size: 12.5, design: .monospaced)).lineSpacing(3)
+                    .font(.system(size: ChatTheme.s(12.5), design: .monospaced)).lineSpacing(3)
                     .padding(.horizontal, 12).padding(.vertical, 10).padding(.trailing, language.isEmpty ? 24 : 0)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(white: 0.075))
+        .background(Color.surface(0.075))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.1)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.ink.opacity(0.1)))
         .overlay(alignment: .topTrailing) {
             if language.isEmpty {
                 CopyButton(text: text)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color(white: 0.16)))
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.surface(0.16)))
                     .padding(5).opacity(hovering ? 1 : 0)
             }
         }
@@ -674,7 +674,7 @@ private struct AccountFooter: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Color.white.opacity(0.1).frame(height: 1)
+            Color.ink.opacity(0.1).frame(height: 1)
             Group {
                 if let account = store.account {
                     Menu {
@@ -691,21 +691,21 @@ private struct AccountFooter: View {
                         }
                     } label: {
                         HStack(spacing: 8) {
-                            Text(String(name(account).prefix(1)).uppercased()).font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.white)
+                            Text(String(name(account).prefix(1)).uppercased()).font(.system(size: ChatTheme.s(10), weight: .semibold))
+                                .foregroundStyle(Color.ink)
                                 .frame(width: 21, height: 21)
                                 .background(Circle().fill(Color(red: 0.27, green: 0.6, blue: 0.5)))
-                            Text(name(account)).font(.system(size: 13)).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
-                            Text("· \(account.plan)").font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize()
+                            Text(name(account)).font(.system(size: ChatTheme.s(13))).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
+                            Text("· \(account.plan)").font(.system(size: ChatTheme.s(11.5))).foregroundStyle(.secondary).fixedSize()
                             Spacer(minLength: 0)
-                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                            Image(systemName: "chevron.down").font(.system(size: ChatTheme.s(9), weight: .semibold)).foregroundStyle(.secondary)
                         }
                     }
                     .menuStyle(.button)
                     .buttonStyle(SoftButtonStyle(radius: 8, horizontal: 8, vertical: 6))
                     .menuIndicator(.hidden)
                 } else if store.signingIn {
-                    Label("Finish signing in in your browser…", systemImage: "safari").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Label("Finish signing in in your browser…", systemImage: "safari").font(.system(size: ChatTheme.s(11))).foregroundStyle(.secondary)
                         .padding(8)
                 } else if store.isConnected {
                     Button { Task { await store.signIn() } } label: {
@@ -736,8 +736,8 @@ private struct LimitsSheet: View {
             Color.black.opacity(0.45).contentShape(Rectangle()).onTapGesture(perform: close)
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    Text("Usage limits").font(.system(size: 15, weight: .semibold))
-                    if let plan = store.account?.plan { Text(plan).font(.system(size: 12)).foregroundStyle(.secondary) }
+                    Text("Usage limits").font(.system(size: ChatTheme.s(15), weight: .semibold))
+                    if let plan = store.account?.plan { Text(plan).font(.system(size: ChatTheme.s(12))).foregroundStyle(.secondary) }
                     Spacer()
                     Button { Task { await store.refreshAccount() } } label: { Image(systemName: "arrow.clockwise") }
                         .buttonStyle(SoftButtonStyle()).help("Refresh")
@@ -750,26 +750,26 @@ private struct LimitsSheet: View {
                     VStack(alignment: .leading, spacing: 12) {
                         if store.limitGroups.count > 1 || group.reached {
                             HStack {
-                                Text(group.name).font(.system(size: 12.5, weight: .medium))
-                                if group.reached { Text("Limit reached").font(.system(size: 11)).foregroundStyle(.orange) }
+                                Text(group.name).font(.system(size: ChatTheme.s(12.5), weight: .medium))
+                                if group.reached { Text("Limit reached").font(.system(size: ChatTheme.s(11))).foregroundStyle(.orange) }
                             }
                         }
                         ForEach(group.limits) { LimitBar(limit: $0) }
                     }
                 }
                 if let balance = store.creditBalance {
-                    HStack { Text("Credits").foregroundStyle(.secondary); Spacer(); Text(balance) }.font(.system(size: 12.5))
+                    HStack { Text("Credits").foregroundStyle(.secondary); Spacer(); Text(balance) }.font(.system(size: ChatTheme.s(12.5)))
                 }
                 resets
                 if let updated = store.limitsUpdated {
                     Text("Updated \(updated.formatted(date: .omitted, time: .shortened))")
-                        .font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                        .font(.system(size: ChatTheme.s(10.5))).foregroundStyle(.tertiary)
                 }
             }
             .padding(18)
             .frame(width: 380)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(white: 0.15)))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.12)))
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.surface(0.15)))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.ink.opacity(0.12)))
             .shadow(color: .black.opacity(0.5), radius: 20, y: 8)
         }
         .onExitCommand(perform: close)
@@ -779,14 +779,14 @@ private struct LimitsSheet: View {
     @ViewBuilder private var resets: some View {
         if store.resetCreditCount > 0 || message != nil {
             VStack(alignment: .leading, spacing: 8) {
-                Color.white.opacity(0.08).frame(height: 1)
+                Color.ink.opacity(0.08).frame(height: 1)
                 Text(store.resetCreditCount == 1 ? "1 free limit reset" : "\(store.resetCreditCount) free limit resets")
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: ChatTheme.s(12.5), weight: .medium))
                 let rows: [ChatResetCredit?] = store.resetCredits.isEmpty ? (store.resetCreditCount > 0 ? [nil] : []) : store.resetCredits
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, credit in
                     resetRow(credit)
                 }
-                if let message { Text(message).font(.system(size: 11.5)).foregroundStyle(.secondary) }
+                if let message { Text(message).font(.system(size: ChatTheme.s(11.5))).foregroundStyle(.secondary) }
             }
         }
     }
@@ -795,22 +795,22 @@ private struct LimitsSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(credit?.title ?? "Limit reset").font(.system(size: 12))
+                    Text(credit?.title ?? "Limit reset").font(.system(size: ChatTheme.s(12)))
                     if let expires = credit?.expiresAt {
                         Text("Expires \(expires.formatted(date: .abbreviated, time: .omitted))")
-                            .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                            .font(.system(size: ChatTheme.s(10.5))).foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
                 if confirming != credit?.id {
                     Button("Reset now") { confirming = credit?.id; message = nil }
-                        .buttonStyle(SoftButtonStyle(base: 0.08)).font(.system(size: 12)).disabled(working)
+                        .buttonStyle(SoftButtonStyle(base: 0.08)).font(.system(size: ChatTheme.s(12))).disabled(working)
                 }
             }
             if confirming == credit?.id {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Use this reset now? Your limits go back to 0% used. It can't be undone.")
-                        .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .font(.system(size: ChatTheme.s(11.5))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     HStack {
                         Button(working ? "Resetting…" : "Use reset") {
                             working = true
@@ -823,7 +823,7 @@ private struct LimitsSheet: View {
                         .buttonStyle(SoftButtonStyle(base: 0.14, selected: true)).disabled(working)
                         Button("Cancel") { confirming = .none }.buttonStyle(SoftButtonStyle()).disabled(working)
                     }
-                    .font(.system(size: 12))
+                    .font(.system(size: ChatTheme.s(12)))
                 }
             }
         }
@@ -840,13 +840,13 @@ private struct LimitBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text(limit.title).font(.system(size: 12.5))
+                Text(limit.title).font(.system(size: ChatTheme.s(12.5)))
                 Spacer()
-                Text("\(Int(limit.usedPercent.rounded()))% used").font(.system(size: 12)).monospacedDigit()
+                Text("\(Int(limit.usedPercent.rounded()))% used").font(.system(size: ChatTheme.s(12))).monospacedDigit()
             }
             GeometryReader { g in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.1))
+                    Capsule().fill(Color.ink.opacity(0.1))
                     Capsule().fill(limit.usedPercent >= 90 ? Color.orange : accent)
                         .frame(width: max(4, g.size.width * min(1, limit.usedPercent / 100)))
                 }
@@ -855,7 +855,7 @@ private struct LimitBar: View {
             if let resets = limit.resetsAt {
                 TimelineView(.periodic(from: .now, by: 30)) { context in
                     Text("Resets \(Self.until(resets, now: context.date)) · \(resets.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                        .font(.system(size: ChatTheme.s(10.5))).foregroundStyle(.secondary)
                 }
             }
         }

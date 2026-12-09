@@ -34,10 +34,15 @@ enum Diagnostics {
                 let size = chat ? NSSize(width: 820, height: 1100) : NSSize(width: 260, height: 760)
                 let view = chat ? AnyView(ChatConversation(store: store, model: IslandViewModel()))
                     : AnyView(ChatSidebar(store: store, model: IslandViewModel(), hide: {}))
+                // AIISLAND_DIAG_THEME=light, AIISLAND_DIAG_SCALE=1.2: how it looks with other settings.
+                let env = ProcessInfo.processInfo.environment
+                let light = env["AIISLAND_DIAG_THEME"] == "light"
+                let savedScale = AppSettings.shared.textScale
+                if let scale = env["AIISLAND_DIAG_SCALE"].flatMap(Double.init) { AppSettings.shared.textScale = scale }
                 let host = NSHostingView(rootView: view.environment(\.chatAccent, store.info.accent)
-                    .frame(width: size.width, height: size.height).background(ChatTheme.background).environment(\.colorScheme, .dark))
+                    .frame(width: size.width, height: size.height).background(ChatTheme.background).environment(\.colorScheme, light ? .light : .dark))
                 let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -3000, y: -3000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-                window.appearance = NSAppearance(named: .darkAqua)
+                window.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
                 window.contentView = host
                 window.orderFrontRegardless()
                 try? await Task.sleep(for: .seconds(1.5))
@@ -45,6 +50,7 @@ enum Diagnostics {
                     host.cacheDisplay(in: host.bounds, to: rep)
                     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
                 }
+                AppSettings.shared.textScale = savedScale
                 exit(0)
             }
             return true

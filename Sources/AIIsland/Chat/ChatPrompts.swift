@@ -16,11 +16,11 @@ struct PillButtonStyle: ButtonStyle {
         var body: some View {
             let lit = hovering && enabled
             configuration.label
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: ChatTheme.s(12), weight: .medium))
                 .padding(.horizontal, 12).padding(.vertical, 5)
-                .foregroundStyle(prominent ? Color.black : Color.white)
+                .foregroundStyle(prominent ? Color.inkInverse : Color.ink)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.white.opacity(prominent ? (configuration.isPressed ? 0.7 : lit ? 1 : 0.88)
+                    .fill(Color.ink.opacity(prominent ? (configuration.isPressed ? 0.7 : lit ? 1 : 0.88)
                                               : (configuration.isPressed ? 0.2 : lit ? 0.14 : 0.08))))
                 .opacity(enabled ? 1 : 0.4)
                 .onPointerHover(clickable: enabled) { hovering = $0 }
@@ -58,12 +58,12 @@ struct ApprovalCard: View {
                 Image(systemName: symbol).foregroundStyle(.orange)
                 Text(approval.title)
                 Spacer()
-                if more > 0 { Text("+\(more) more").font(.system(size: 11)).foregroundStyle(.secondary) }
+                if more > 0 { Text("+\(more) more").font(.system(size: ChatTheme.s(11))).foregroundStyle(.secondary) }
             }
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: ChatTheme.s(13), weight: .medium))
             if !approval.detail.isEmpty {
                 CappedScroll(limit: 150) { detail }
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.075)))
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.surface(0.075)))
             }
             if !approval.fields.isEmpty {
                 CappedScroll(limit: 260) {
@@ -73,7 +73,7 @@ struct ApprovalCard: View {
                 }
             }
             if approval.unsupported {
-                Text("AI Island can't show this form. Answer it in the Codex app, or decline.").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                Text("AI Island can't show this form. Answer it in the Codex app, or decline.").font(.system(size: ChatTheme.s(11.5))).foregroundStyle(.secondary)
             }
             HStack(spacing: 7) {
                 if let url = approval.url {
@@ -91,7 +91,7 @@ struct ApprovalCard: View {
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(white: 0.15)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.surface(0.15)))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.orange.opacity(0.4)))
         .frame(maxWidth: ChatTheme.column + 20)
         .frame(maxWidth: .infinity)
@@ -99,7 +99,7 @@ struct ApprovalCard: View {
     }
 
     private var detail: some View {
-        Text(approval.detail).font(.system(size: 12, design: approval.kind == .mcp ? .default : .monospaced))
+        Text(approval.detail).font(.system(size: ChatTheme.s(12), design: approval.kind == .mcp ? .default : .monospaced))
             .textSelection(.enabled).padding(9).frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -130,18 +130,18 @@ private struct FieldRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            if field.kind != .toggle { Text(field.title).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true) }
+            if field.kind != .toggle { Text(field.title).font(.system(size: ChatTheme.s(12.5))).fixedSize(horizontal: false, vertical: true) }
             switch field.kind {
             case .toggle:
-                Toggle(field.title, isOn: Binding(get: { value == "true" }, set: { value = $0 ? "true" : "false" })).font(.system(size: 12.5))
+                Toggle(field.title, isOn: Binding(get: { value == "true" }, set: { value = $0 ? "true" : "false" })).font(.system(size: ChatTheme.s(12.5)))
             case .choice:
                 ForEach(field.options, id: \.value) { option in
                     Button { value = option.value } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 7) {
-                            Image(systemName: value == option.value ? "largecircle.fill.circle" : "circle").font(.system(size: 11))
+                            Image(systemName: value == option.value ? "largecircle.fill.circle" : "circle").font(.system(size: ChatTheme.s(11)))
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(option.label).font(.system(size: 12.5))
-                                if !option.detail.isEmpty { Text(option.detail).font(.system(size: 11)).foregroundStyle(.secondary) }
+                                Text(option.label).font(.system(size: ChatTheme.s(12.5)))
+                                if !option.detail.isEmpty { Text(option.detail).font(.system(size: ChatTheme.s(11))).foregroundStyle(.secondary) }
                             }
                             Spacer(minLength: 0)
                         }
@@ -160,15 +160,15 @@ private struct FieldRow: View {
     }
 
     private func text(_ placeholder: String, _ binding: Binding<String>) -> some View {
-        TextField(placeholder, text: binding).textFieldStyle(.plain).font(.system(size: 12.5)).modifier(FieldBox(model: model))
+        TextField(placeholder, text: binding).textFieldStyle(.plain).font(.system(size: ChatTheme.s(12.5))).modifier(FieldBox(model: model))
     }
 
     private struct FieldBox: ViewModifier {
         let model: IslandViewModel
         func body(content: Content) -> some View {
             content.padding(.horizontal, 9).padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.1)))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.14)))
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.surface(0.1)))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.ink.opacity(0.14)))
                 .simultaneousGesture(TapGesture().onEnded { model.makeKey() })
         }
     }
@@ -186,13 +186,13 @@ struct PlanCard: View {
         VStack(alignment: .leading, spacing: 5) {
             Button { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: "checklist").font(.system(size: 11))
+                    Image(systemName: "checklist").font(.system(size: ChatTheme.s(11)))
                     Text(open ? "Plan" : current?.text ?? "Plan").lineLimit(1)
                     Spacer(minLength: 6)
                     Text("\(done)/\(steps.count)").monospacedDigit().foregroundStyle(.secondary)
-                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).rotationEffect(.degrees(open ? 0 : -90))
+                    Image(systemName: "chevron.down").font(.system(size: ChatTheme.s(8), weight: .semibold)).rotationEffect(.degrees(open ? 0 : -90))
                 }
-                .font(.system(size: 12))
+                .font(.system(size: ChatTheme.s(12)))
             }
             .buttonStyle(SoftButtonStyle(radius: 8, horizontal: 8, vertical: 5))
             if open {
@@ -200,8 +200,8 @@ struct PlanCard: View {
             }
         }
         .padding(4)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(white: 0.13)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.07)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.surface(0.13)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.ink.opacity(0.07)))
         .frame(maxWidth: ChatTheme.column + 20)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 14).padding(.top, 4)
@@ -212,9 +212,9 @@ struct PlanCard: View {
             ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: step.status == .completed ? "checkmark.circle.fill" : step.status == .inProgress ? "circle.dotted.circle" : "circle")
-                        .font(.system(size: 11))
+                        .font(.system(size: ChatTheme.s(11)))
                         .foregroundStyle(step.status == .inProgress ? AnyShapeStyle(accent) : AnyShapeStyle(.secondary))
-                    Text(step.text).font(.system(size: 12))
+                    Text(step.text).font(.system(size: ChatTheme.s(12)))
                         .foregroundStyle(step.status == .inProgress ? .primary : .secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
@@ -236,9 +236,9 @@ struct MentionList: View {
             ForEach(Array(files.enumerated()), id: \.element.id) { i, file in
                 Button { pick(file) } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: file.isFolder ? "folder" : "doc").font(.system(size: 10.5)).frame(width: 14)
-                        Text(file.name).font(.system(size: 12.5)).lineLimit(1).layoutPriority(1)
-                        Text(file.folder).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.head)
+                        Image(systemName: file.isFolder ? "folder" : "doc").font(.system(size: ChatTheme.s(10.5))).frame(width: 14)
+                        Text(file.name).font(.system(size: ChatTheme.s(12.5))).lineLimit(1).layoutPriority(1)
+                        Text(file.folder).font(.system(size: ChatTheme.s(11))).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.head)
                         Spacer(minLength: 0)
                     }
                 }
@@ -246,8 +246,8 @@ struct MentionList: View {
             }
         }
         .padding(5)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(white: 0.16)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.13)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.surface(0.16)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.ink.opacity(0.13)))
         .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
     }
 }
@@ -261,7 +261,7 @@ struct FileThumbnail: View {
 
     var body: some View {
         ZStack {
-            Color.white.opacity(0.06)
+            Color.ink.opacity(0.06)
             if let image { Image(nsImage: image).resizable().scaledToFill() }
             else if missing { Image(systemName: "photo").foregroundStyle(.tertiary) }
         }

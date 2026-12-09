@@ -329,6 +329,19 @@ private struct AppearanceSettings: View {
     var body: some View {
         Form {
             Section {
+                Picker("Theme", selection: $settings.theme) {
+                    Text("Dark").tag("dark")
+                    Text("Light").tag("light")
+                    Text("Match macOS").tag("system")
+                }
+                LabeledContent("Text size") {
+                    HStack(spacing: 8) {
+                        Text("A").font(.system(size: 10))
+                        Slider(value: $settings.textScale, in: 0.8...1.4, step: 0.05).frame(width: 160)
+                        Text("A").font(.system(size: 15))
+                        Text("\(Int((settings.textScale * 100).rounded()))%").monospacedDigit().foregroundStyle(.secondary).frame(width: 40, alignment: .trailing)
+                    }
+                }
                 slider("Corner radius", $settings.cornerRadius, 8...36, "pt")
                 Toggle("Liquid Glass panel (macOS 26)", isOn: $settings.liquidGlass)
                 Toggle("Compact status indicator", isOn: $settings.compactIndicator)
