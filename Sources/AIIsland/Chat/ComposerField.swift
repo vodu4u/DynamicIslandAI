@@ -13,6 +13,8 @@ struct ComposerField: NSViewRepresentable {
     /// Bump to put the cursor in the field.
     var focusToken: Int
     var onSubmit: () -> Void
+    /// ⌘↩ (queue the message while a task runs).
+    var onQueue: () -> Void = {}
     var onAttachImages: ([URL]) -> Void
     var onType: () -> Void
     /// ↑ in an empty field (e.g. bring back the last message).

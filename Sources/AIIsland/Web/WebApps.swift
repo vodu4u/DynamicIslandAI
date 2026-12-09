@@ -18,7 +18,8 @@ struct WebTab: Codable, Hashable, Identifiable {
     static let codex = WebTab(id: "codex", title: "Codex", urlString: "aiisland://codex", isBuiltIn: true)
     static let builtIns = [claude, codex]
 
-    var isNative: Bool { id == WebTab.codex.id }
+    /// Codex always; Claude unless the claude.ai page is chosen in Settings.
+    var isNative: Bool { id == WebTab.codex.id || (id == WebTab.claude.id && AppSettings.shared.claudeTabNative) }
 
     /// Turns what the user typed ("discord.com/app") into a tab.
     static func custom(title: String, address: String) -> WebTab? {

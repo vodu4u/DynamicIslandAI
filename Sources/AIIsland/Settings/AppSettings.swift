@@ -241,6 +241,8 @@ final class AppSettings {
     var claudeStatus: Bool { didSet { d.set(claudeStatus, forKey: "claudeStatus"); changed() } }
     /// Open the chat that was open last time (in every AI tab) when the app starts.
     var reopenLastChat: Bool { didSet { d.set(reopenLastChat, forKey: "reopenLastChat"); changed() } }
+    /// The Claude tab runs Claude Code on this Mac (AI Island's own chat screen); off = the claude.ai/code page.
+    var claudeTabNative: Bool { didSet { d.set(claudeTabNative, forKey: "claudeTabNative"); changed() } }
     /// What each mouse button does over the island.
     var mouseActions: [String: String] { didSet { d.set(mouseActions, forKey: "mouseActions"); changed() } }
     func action(for button: MouseButton) -> IslandAction { mouseActions[button.rawValue].flatMap(IslandAction.init) ?? button.defaultAction }
@@ -280,7 +282,7 @@ final class AppSettings {
             "selectedWebApp": WebTab.claude.id,
             "panelWidth": 800.0, "panelHeight": 600.0, "animationSpeed": 1.0, "cornerRadius": 22.0,
             "liquidGlass": false, "compactIndicator": false, "openAnimation": "island", "closeAnimation": "island",
-            "notifyWhenDone": false, "checkForUpdates": true, "claudeStatus": true, "finishSound": false, "finishSoundName": "Glass", "finishAnimation": true, "finishAnimationStyle": "glow", "reopenLastChat": true, "swipeTabs": true, "mouseSwipeButton": "wheel", "swipeClose": false, "tabAnimation": "slide",
+            "notifyWhenDone": false, "checkForUpdates": true, "claudeStatus": true, "finishSound": false, "finishSoundName": "Glass", "finishAnimation": true, "finishAnimationStyle": "glow", "reopenLastChat": true, "claudeTabNative": true, "swipeTabs": true, "mouseSwipeButton": "wheel", "swipeClose": false, "tabAnimation": "slide",
         ])
         launchAtLogin = d.bool(forKey: "launchAtLogin")
         showMenuBarIcon = d.bool(forKey: "showMenuBarIcon")
@@ -310,6 +312,7 @@ final class AppSettings {
         finishAnimationStyle = d.string(forKey: "finishAnimationStyle") ?? "glow"
         reopenLastChat = d.object(forKey: "claudeReopenLast") as? Bool ?? d.bool(forKey: "reopenLastChat")
         d.removeObject(forKey: "claudeReopenLast")
+        claudeTabNative = d.bool(forKey: "claudeTabNative")
         tabAnimationRaw = d.string(forKey: "tabAnimation") ?? "slide"
         mouseActions = d.dictionary(forKey: "mouseActions") as? [String: String] ?? [:]
         swipeTabs = d.bool(forKey: "swipeTabs")

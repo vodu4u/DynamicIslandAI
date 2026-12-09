@@ -46,10 +46,10 @@ private struct CappedScroll<Content: View>: View {
 /// Codex is waiting for a decision: approve a command, an edit, an MCP tool, or answer a question.
 /// Sits right above the message box, so it's always in view.
 struct ApprovalCard: View {
-    let approval: CodexApproval
+    let approval: ChatApproval
     let more: Int
     let model: IslandViewModel
-    let decide: (CodexAnswer, [String: String]) -> Void
+    let decide: (ChatAnswer, [String: String]) -> Void
     @State private var values: [String: String] = [:]
 
     var body: some View {
@@ -93,7 +93,7 @@ struct ApprovalCard: View {
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(white: 0.15)))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.orange.opacity(0.4)))
-        .frame(maxWidth: CodexTheme.column + 20)
+        .frame(maxWidth: ChatTheme.column + 20)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 14).padding(.top, 4)
     }
@@ -118,13 +118,13 @@ struct ApprovalCard: View {
         }
     }
 
-    private func binding(_ f: CodexField) -> Binding<String> {
+    private func binding(_ f: ChatField) -> Binding<String> {
         Binding(get: { values[f.id] ?? f.initial }, set: { values[f.id] = $0 })
     }
 }
 
 private struct FieldRow: View {
-    let field: CodexField
+    let field: ChatField
     let model: IslandViewModel
     @Binding var value: String
 
@@ -176,7 +176,8 @@ private struct FieldRow: View {
 
 /// Codex's plan for the running task; folds to its current step.
 struct PlanCard: View {
-    let steps: [CodexPlanStep]
+    @Environment(\.chatAccent) private var accent
+    let steps: [ChatPlanStep]
     @AppStorage("codexPlanOpen") private var open = true
 
     var body: some View {
@@ -201,7 +202,7 @@ struct PlanCard: View {
         .padding(4)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(white: 0.13)))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.07)))
-        .frame(maxWidth: CodexTheme.column + 20)
+        .frame(maxWidth: ChatTheme.column + 20)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 14).padding(.top, 4)
     }
@@ -212,7 +213,7 @@ struct PlanCard: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: step.status == .completed ? "checkmark.circle.fill" : step.status == .inProgress ? "circle.dotted.circle" : "circle")
                         .font(.system(size: 11))
-                        .foregroundStyle(step.status == .inProgress ? AnyShapeStyle(CodexTheme.accent) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(step.status == .inProgress ? AnyShapeStyle(accent) : AnyShapeStyle(.secondary))
                     Text(step.text).font(.system(size: 12))
                         .foregroundStyle(step.status == .inProgress ? .primary : .secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -226,9 +227,9 @@ struct PlanCard: View {
 
 /// Project files matching "@…" in the message box.
 struct MentionList: View {
-    let files: [CodexFileMatch]
+    let files: [ChatFileMatch]
     let selection: Int
-    let pick: (CodexFileMatch) -> Void
+    let pick: (ChatFileMatch) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {

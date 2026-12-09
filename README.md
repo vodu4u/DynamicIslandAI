@@ -27,15 +27,20 @@ and when it closes your keystrokes go straight back to where you were.
 
 - **Lives in the notch** — blends into it when idle; opens on hover, a click, a scroll or only with <kbd>⌃</kbd><kbd>⌥</kbd><kbd>I</kbd> (your choice),
   closes with <kbd>Esc</kbd>, a click outside or when the cursor leaves.
-- **One click between AIs** — Claude Code (its official web app), a native **Codex** tab, and any site you
-  add with **+** (e.g. Discord); each stays signed in and keeps its page while you switch.
+- **One click between AIs** — native **Claude Code** and **Codex** tabs (or the claude.ai web app, if you
+  prefer), and any site you add with **+** (e.g. Discord); each stays signed in and keeps its page while you switch.
+- **Claude Code on this Mac** — the same chat screen as Codex, running the Claude Code that comes with the
+  Claude app, signed in with its account: your Claude Code chats grouped by project, streaming replies,
+  approvals for commands and edits, Claude's questions, Ask / Accept edits / Plan / Full access modes,
+  model and effort pickers, queue, stop and fork, 5-hour and weekly limits, context usage. Chats stay Claude
+  Code's own, so they also show up in the Claude app and `claude --resume`.
 - **Codex on this Mac** — chats grouped by project folder, running Codex locally in your project with your
   ChatGPT account (via the official `codex app-server`): diffs of every edited file, model / reasoning /
   permission pickers, approvals, image attachments, plan limits and token usage.
 - **A real chat for Codex** — live plan and progress, approvals for commands, edits and MCP tools, lists and
   formatting as you type, `@` to mention project files, image and file drops, highlighted code.
-- **Same chat as Claude Desktop** — chats with Remote Control on are the very same live chat: write in Claude
-  Desktop, continue from the notch, see the answer back in Desktop.
+- **Same chat as Claude Desktop** — with the Claude tab set to claude.ai, chats with Remote Control on are the
+  very same live chat: write in Claude Desktop, continue from the notch, see the answer back in Desktop.
 - **Status in the notch** — a spinner while Claude or Codex is working, an orange hand when one waits for your
   decision, a check mark when it's done; opening the island jumps to that chat. When one finishes while another
   still works, the finished one shows for a moment, with an optional sound and a Siri-like glow around the
@@ -65,14 +70,19 @@ and when it closes your keystrokes go straight back to where you were.
    xattr -dr com.apple.quarantine "/Applications/AI Island.app"
    ```
 3. Hover the notch and sign in to the services you use. The Codex tab needs the ChatGPT app or the Codex
-   CLI installed and uses its sign-in. For claude.ai, sign in with the **e-mailed code**
+   CLI installed and uses its sign-in; the Claude tab needs the Claude app (it includes Claude Code) and uses
+   its sign-in. For claude.ai, sign in with the **e-mailed code**
    (Google sign-in isn't available in embedded web views).
 
 ### Use it with Claude Desktop
 
-Turn on **Remote Control** for a chat in Claude Desktop (the switch in the chat's toolbar), or enable
-*Settings → Claude Code → Connect new sessions to Remote Control*. Those chats then appear in Claude Code
-inside the island as the same live session.
+The Claude tab lists your Claude Code chats. If a chat is open in the Claude app at the same time, Claude Code
+continues it from the island as a copy, so finish it in one place.
+
+To use the claude.ai page instead, choose *AI Island Settings → Tabs & AI → Claude tab shows → claude.ai page*.
+Then turn on **Remote Control** for a chat in Claude Desktop (the switch in the chat's toolbar), or enable
+*Claude Desktop Settings → Claude Code → Connect new sessions to Remote Control*. Those chats then appear in
+the island as the same live session.
 
 ## Build from source
 
@@ -93,7 +103,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it works.
 
 AI Island is an independent project and is not affiliated with, endorsed by or sponsored by Anthropic or
 OpenAI. Claude, Claude Code, ChatGPT and Codex are trademarks of their respective owners. AI Island only
-displays their official web apps, which you sign in to yourself; service icons are read from the apps
+displays their official web apps and runs their official command-line tools already on your Mac, which you
+sign in to yourself; service icons are read from the apps
 installed on your Mac and are not included in this repository.
 
 ## License

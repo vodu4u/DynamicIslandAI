@@ -3,7 +3,8 @@ import SwiftUI
 struct IslandRootView: View {
     @Bindable var model: IslandViewModel
     let web: WebActivity
-    let codex: CodexStore
+    let codex: ChatStore
+    let claude: ChatStore
     @Bindable var settings: AppSettings
 
     private let topEar: CGFloat = 8
@@ -21,7 +22,7 @@ struct IslandRootView: View {
             ZStack(alignment: .top) {
                 // Always mounted at full size: opening only animates the mask, so the hosted web page
                 // is never torn down or re-laid out (no flash, no reload).
-                ExpandedIslandView(model: model, web: web, codex: codex, settings: settings)
+                ExpandedIslandView(model: model, web: web, codex: codex, claude: claude, settings: settings)
                     .padding(.horizontal, topEar)
                     .frame(width: model.expandedSize.width, height: model.expandedSize.height, alignment: .top)
                     .opacity(model.contentVisible ? 1 : 0)

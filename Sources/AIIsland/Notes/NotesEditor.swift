@@ -201,7 +201,7 @@ enum NotesStyle {
         for m in box.matches(in: s as String, range: NSRange(location: 0, length: s.length)) {
             let done = s.substring(with: m.range(at: 1)) != " "
             let mark = NSRange(location: m.range(at: 1).location - 1, length: 3)
-            storage.addAttribute(.foregroundColor, value: done ? NSColor.systemGreen : CodexTheme.accentNS, range: mark)
+            storage.addAttribute(.foregroundColor, value: done ? NSColor.systemGreen : ChatTheme.accentNS, range: mark)
             if done {
                 let line = s.lineRange(for: m.range)
                 let rest = NSRange(location: NSMaxRange(m.range), length: max(0, NSMaxRange(line) - NSMaxRange(m.range)))

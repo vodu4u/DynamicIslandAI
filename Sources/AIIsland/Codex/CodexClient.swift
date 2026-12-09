@@ -170,5 +170,5 @@ enum RPCID: Hashable {
 
 extension Data {
     /// Decodes a JSON object result.
-    var jsonObject: [String: Any] { (try? JSONSerialization.jsonObject(with: self)) as? [String: Any] ?? [:] }
+    nonisolated var jsonObject: [String: Any] { (try? JSONSerialization.jsonObject(with: self)) as? [String: Any] ?? [:] }
 }

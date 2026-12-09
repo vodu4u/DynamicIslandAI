@@ -20,6 +20,8 @@ enum IslandTarget: Equatable {
     /// A Claude Desktop chat; with Remote Control on it has a claude.ai/code page.
     case claude(bridgeSessionID: String?)
     case codex(threadID: String)
+    /// A Claude Code chat run by AI Island itself (the Claude tab's own chat screen).
+    case claudeCode(threadID: String)
     case tab(String)
 }
 
@@ -47,6 +49,9 @@ final class DesktopActivity {
 
     /// A chat started waiting for the user.
     @ObservationIgnored var onWaiting: ((WaitingChat) -> Void)?
+
+    /// Every live chat's status, by session id ("busy", "waiting", "idle"…), whenever it changes.
+    @ObservationIgnored var onStatuses: (([String: String]) -> Void)?
 
     var indicator: IslandIndicator {
         if let chat = waiting.first {
@@ -133,6 +138,7 @@ final class DesktopActivity {
         let before = Set(waiting.map(\.id))
         if nowWaiting != waiting { waiting = nowWaiting }
         for chat in nowWaiting where !before.contains(chat.id) { onWaiting?(chat) }
+        if latest != statuses { onStatuses?(latest) }
         statuses = latest
         info.merge(latestInfo) { $1 }
         let busy = latest.values.filter { $0 == "busy" }.count

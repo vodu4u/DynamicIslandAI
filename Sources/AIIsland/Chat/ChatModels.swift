@@ -1,0 +1,211 @@
+import AppKit
+import SwiftUI
+
+// What every chat engine (Codex, Claude Code) shows: chats, their messages, limits, approvals.
+
+struct ChatThread: Identifiable, Hashable {
+    var id: String
+    var title: String
+    var cwd: String
+    var updatedAt: Date
+
+    var folderName: String { (cwd as NSString).lastPathComponent }
+}
+
+/// One visible line of a conversation.
+nonisolated struct ChatEntry: Identifiable, Hashable {
+    enum Kind: Hashable { case user, agent, command, fileChange, tool, plan, error, stopped }
+    var id: String
+    var kind: Kind
+    var text: String
+    /// Tools: a short title ("Ran `git status`", "Edited 2 files").
+    var title = ""
+    var detail = ""
+    var finished = true
+    var failed = false
+    /// Attached images that are files on this Mac, and how many others there are.
+    var images: [URL] = []
+    var otherImages = 0
+    /// Shown right away, before Codex confirms it.
+    var pending = false
+    /// File changes: one per file, with its diff.
+    var files: [ChatFileChange] = []
+    /// When it was written, when the engine says (shown under answers: "2 minutes ago").
+    var date: Date?
+}
+
+nonisolated struct ChatFileChange: Hashable, Identifiable {
+    enum Kind: Hashable { case add, delete, update }
+    var path: String
+    var kind: Kind
+    var diff: String
+    var id: String { path }
+    var name: String { (path as NSString).lastPathComponent }
+
+    /// Lines added / removed.
+    let added: Int
+    let removed: Int
+    var counts: (added: Int, removed: Int) { (added, removed) }
+
+    /// Counted once; a huge diff (e.g. an encoded file) is kept only as far as it can be shown.
+    init(path: String, kind: Kind, diff: String) {
+        self.path = path
+        self.kind = kind
+        var a = 0, r = 0
+        let unified = diff.contains("@@")
+        for l in diff.utf8.split(separator: 10, omittingEmptySubsequences: false) where !diff.isEmpty {
+            if !unified { if kind == .delete { r += 1 } else { a += 1 } }
+            else if l.starts(with: "+".utf8), !l.starts(with: "+++".utf8) { a += 1 }
+            else if l.starts(with: "-".utf8), !l.starts(with: "---".utf8) { r += 1 }
+        }
+        added = a
+        removed = r
+        self.diff = diff.utf8.count > 120_000 ? String(diff.prefix(120_000)) + "\n…" : diff
+    }
+}
+
+struct ChatModel: Identifiable, Hashable {
+    var id: String
+    var name: String
+    var efforts: [String]
+    var defaultEffort: String?
+    var isDefault: Bool
+}
+
+/// A message waiting for the running turn to finish; it's sent as the next turn.
+struct ChatQueued: Identifiable, Hashable {
+    let id = UUID()
+    var text: String
+    var images: [URL]
+}
+
+struct ChatAccount: Hashable {
+    var email: String?
+    /// "plus", "pro", "team"… (ChatGPT plan), or "API key".
+    var plan: String
+}
+
+/// One usage window of the ChatGPT plan (e.g. 5 hours, 1 week).
+struct ChatLimit: Hashable, Identifiable {
+    var usedPercent: Double
+    var windowMinutes: Int
+    var resetsAt: Date?
+    var id: Int { windowMinutes }
+
+    var label: String {
+        switch windowMinutes {
+        case 0..<120: "\(windowMinutes)m"
+        case 120..<1440: "\(windowMinutes / 60)h"
+        case 10080: "Week"
+        default: "\(windowMinutes / 1440)d"
+        }
+    }
+    var leftPercent: Int { max(0, 100 - Int(usedPercent.rounded())) }
+    /// "5-hour limit", "Weekly limit".
+    var title: String {
+        switch windowMinutes {
+        case 10080: "Weekly limit"
+        case 1440: "Daily limit"
+        case 0..<120: "\(windowMinutes)-minute limit"
+        case 120..<1440: "\(windowMinutes / 60)-hour limit"
+        default: "\(windowMinutes / 1440)-day limit"
+        }
+    }
+}
+
+/// One metered bucket (usually just "Codex"), with its windows.
+struct ChatLimitGroup: Identifiable, Hashable {
+    var id: String
+    var name: String
+    var limits: [ChatLimit]
+    var reached: Bool
+}
+
+/// A free "reset my limits" the account has been given.
+struct ChatResetCredit: Identifiable, Hashable {
+    var id: String
+    var title: String
+    var detail: String?
+    var expiresAt: Date?
+}
+
+struct ChatTokenUsage: Hashable {
+    var totalTokens: Int
+    var contextWindow: Int?
+    /// Tokens of the latest turn — roughly how full the context is now.
+    var lastTokens: Int
+}
+
+/// One step of Codex's current plan.
+struct ChatPlanStep: Hashable {
+    enum Status: Hashable { case pending, inProgress, completed }
+    var text: String
+    var status: Status
+}
+
+struct ChatFileMatch: Hashable, Identifiable {
+    var path: String
+    var isFolder: Bool
+    var id: String { path }
+    var name: String { (path as NSString).lastPathComponent }
+    var folder: String { (path as NSString).deletingLastPathComponent }
+}
+
+/// Something the AI is waiting for the user to decide. Nothing is ever answered automatically.
+struct ChatApproval: Identifiable, Hashable {
+    enum Kind: Hashable {
+        case command, fileChange
+        /// Extra folders/network for the sandbox.
+        case permissions
+        /// An MCP server (e.g. Roblox Studio) asks to run a tool or for some input.
+        case mcp
+        /// Codex asks the user a question.
+        case question
+    }
+    /// The engine's own handle for answering it.
+    var requestID: String
+    var threadID: String
+    var kind: Kind
+    var title: String
+    var detail: String
+    var fields: [ChatField] = []
+    /// A page to finish something on (MCP "url" requests).
+    var url: URL?
+    /// "Allow for this chat" makes sense.
+    var canRemember = false
+    /// Can't be filled in here (an unusual form): only declining is offered.
+    var unsupported = false
+    /// permissions: the profile to grant, as sent by Codex.
+    var payload = Data()
+    var id: String { requestID }
+}
+
+struct ChatField: Identifiable, Hashable {
+    enum Kind: Hashable { case text, secret, number, integer, toggle, choice }
+    struct Option: Hashable { var value: String; var label: String; var detail = "" }
+    var id: String
+    var title: String
+    var detail = ""
+    var kind: Kind
+    var options: [Option] = []
+    var allowsOther = false
+    var required = true
+    var initial = ""
+}
+
+enum ChatAnswer { case allow, allowForChat, decline }
+
+extension ChatApproval {
+    /// Whether these values are enough to accept.
+    func isComplete(_ values: [String: String]) -> Bool {
+        fields.allSatisfy { f in
+            let v = (values[f.id] ?? f.initial).trimmingCharacters(in: .whitespacesAndNewlines)
+            if v.isEmpty { return !f.required }
+            switch f.kind {
+            case .number: return Double(v) != nil
+            case .integer: return Int(v) != nil
+            default: return true
+            }
+        }
+    }
+}

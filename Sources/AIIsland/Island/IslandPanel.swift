@@ -60,6 +60,8 @@ final class IslandPanel: NSPanel {
             case (26, true): field.toggleList(numbered: true); return true  // ⇧7
             case (28, true): field.toggleList(numbered: false); return true // ⇧8
             case (7, true) where field is NotesTextView: field.toggleStrikethroughMarkdown(nil); return true // ⇧X
+            case (36, false) where field is ComposerTextView:                                                  // ↩
+                (field as? ComposerTextView)?.coordinator?.parent.onQueue(); return true
             default: break
             }
         }

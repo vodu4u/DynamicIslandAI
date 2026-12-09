@@ -2,9 +2,9 @@ import AppKit
 import SwiftUI
 
 /// What the transcript shows: messages as they are, runs of commands/tools folded into one line.
-enum CodexRow: Identifiable, Hashable {
-    case entry(CodexEntry)
-    case steps([CodexEntry])
+enum ChatRow: Identifiable, Hashable {
+    case entry(ChatEntry)
+    case steps([ChatEntry])
 
     var id: String {
         switch self {
@@ -26,16 +26,16 @@ enum CodexRow: Identifiable, Hashable {
     }
 
     /// Room above a row: steps sit close together, each question starts a new section.
-    func spacing(after previous: CodexRow?) -> CGFloat {
+    func spacing(after previous: ChatRow?) -> CGFloat {
         guard let previous else { return 0 }
         if isUser { return 24 }
         if previous.isUser { return 18 }
         return isStep && previous.isStep ? 7 : 14
     }
 
-    static func rows(from entries: [CodexEntry]) -> [CodexRow] {
-        var out: [CodexRow] = []
-        var steps: [CodexEntry] = []
+    static func rows(from entries: [ChatEntry]) -> [ChatRow] {
+        var out: [ChatRow] = []
+        var steps: [ChatEntry] = []
         func flush() {
             if !steps.isEmpty { out.append(.steps(steps)); steps = [] }
         }
@@ -53,8 +53,8 @@ enum CodexRow: Identifiable, Hashable {
 }
 
 /// The messages of one chat. Sticks to the bottom while new text arrives, unless you scroll up.
-struct CodexTranscript: View {
-    let store: CodexStore
+struct ChatTranscript: View {
+    let store: ChatStore
     /// Bumped when a message is sent: always jump to the end.
     let sendToken: Int
 
@@ -74,7 +74,7 @@ struct CodexTranscript: View {
     }
 
     var body: some View {
-        let rows = CodexRow.rows(from: store.entries[key] ?? [])
+        let rows = ChatRow.rows(from: store.entries[key] ?? [])
         let running = store.isRunning(key)
         ScrollView {
             // Lazy: every row drawn at once exhausts the window server's surfaces and freezes tab switches.
@@ -98,13 +98,18 @@ struct CodexTranscript: View {
                     .padding(.top, row.spacing(after: i > 0 ? rows[i - 1] : nil))
                 }
                 if running { WorkingRow(since: store.turnStarted[key], activity: store.thinking[key]).padding(.top, rows.isEmpty ? 0 : 14) }
+                else if store.isWorkingElsewhere(key) {
+                    WorkingRow(since: store.elsewhereSince[key],
+                               activity: store.elsewhere[key] == "waiting" ? "Waiting for you in the Claude app" : "Working in the Claude app")
+                        .padding(.top, rows.isEmpty ? 0 : 14)
+                }
             }
-            .frame(maxWidth: CodexTheme.column, alignment: .leading)
+            .frame(maxWidth: ChatTheme.column, alignment: .leading)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 20)
             .background(OverlayScrollers())
             .textSelection(.enabled)
-            .environment(\.codexFolder, store.selected?.cwd ?? "")
+            .environment(\.chatFolder, store.selected?.cwd ?? "")
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -132,7 +137,7 @@ struct CodexTranscript: View {
         .overlay {
             if store.selected == nil || rows.isEmpty {
                 if store.loading.contains(key) { ProgressView().controlSize(.small) }
-                else { EmptyCodexHint(folder: folderName, connected: store.isConnected) }
+                else { EmptyCodexHint(name: store.info.name, folder: folderName, connected: store.isConnected) }
             }
         }
         .overlay(alignment: .top) { EdgeFade(edge: .top) }
@@ -174,6 +179,7 @@ struct CodexTranscript: View {
 }
 
 private struct EmptyCodexHint: View {
+    let name: String
     let folder: String?
     let connected: Bool
 
@@ -181,7 +187,7 @@ private struct EmptyCodexHint: View {
         VStack(spacing: 8) {
             Text(folder.map { "What should we build in \($0)?" } ?? "What should we build?")
                 .font(.system(size: 21, weight: .medium, design: .serif)).multilineTextAlignment(.center)
-            Text(!connected ? "Starting Codex…" : folder == nil ? "Pick a project folder with New." : "Codex works right in this folder.")
+            Text(!connected ? "Starting \(name)…" : folder == nil ? "Pick a project folder with New." : "\(name) works right in this folder.")
                 .font(.system(size: 12.5)).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 30)
@@ -193,7 +199,7 @@ private struct EdgeFade: View {
     let edge: VerticalEdge
 
     var body: some View {
-        LinearGradient(colors: [CodexTheme.background, CodexTheme.background.opacity(0)],
+        LinearGradient(colors: [ChatTheme.background, ChatTheme.background.opacity(0)],
                        startPoint: edge == .top ? .top : .bottom, endPoint: edge == .top ? .bottom : .top)
             .frame(height: edge == .top ? 10 : 18)
             .padding(.trailing, 12) // not over the scroller
@@ -223,13 +229,14 @@ private struct OverlayScrollers: NSViewRepresentable {
 }
 
 private struct WorkingRow: View {
+    @Environment(\.chatAccent) private var accent
     let since: Date?
     /// What Codex is thinking about, if it says.
     let activity: String?
 
     var body: some View {
         HStack(spacing: 8) {
-            Spinner(size: 13, color: NSColor(CodexTheme.accent))
+            Spinner(size: 13, color: NSColor(accent))
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let s = since.map { Int(context.date.timeIntervalSince($0)) } ?? 0
                 HStack(spacing: 6) {
@@ -239,7 +246,7 @@ private struct WorkingRow: View {
             }
             .foregroundStyle(.secondary)
         }
-        .font(.system(size: 12.5))
+        .font(ChatTheme.prose(serif: false, size: ChatTheme.stepSize))
     }
 }
 
@@ -249,7 +256,7 @@ private struct StoppedRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text("Stopped").font(.system(size: 12.5)).foregroundStyle(.tertiary)
+            Text("Stopped").font(ChatTheme.prose(serif: false, size: ChatTheme.stepSize)).foregroundStyle(.tertiary)
             if canContinue { Button("Continue", action: resume).buttonStyle(PillButtonStyle()) }
         }
     }
@@ -276,7 +283,7 @@ private struct UserText: View {
 
 /// One message. Equatable, so a streaming reply redraws only itself.
 private struct EntryView: View, Equatable {
-    let entry: CodexEntry
+    let entry: ChatEntry
     let closesAnswer: Bool
     @State private var hovering = false
 
@@ -303,8 +310,8 @@ private struct EntryView: View, Equatable {
                     }
                     if !entry.text.isEmpty {
                         UserText(text: entry.text)
-                            .padding(.horizontal, 14).padding(.vertical, 10)
-                            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: 0.17)))
+                            .padding(.horizontal, 16).padding(.vertical, 11)
+                            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(white: 0.19)))
                     }
                 }
             }
@@ -315,7 +322,18 @@ private struct EntryView: View, Equatable {
         case .agent, .plan:
             VStack(alignment: .leading, spacing: 4) {
                 MiniMarkdown(text: entry.text)
-                if closesAnswer { CopyButton(text: entry.text).opacity(hovering ? 1 : 0.45).offset(x: -5).padding(.bottom, -6) }
+                if closesAnswer {
+                    // Under an answer, as in Claude's app: copy, and how long ago it was written.
+                    HStack(spacing: 6) {
+                        CopyButton(text: entry.text)
+                        if let date = entry.date {
+                            TimelineView(.periodic(from: .now, by: 30)) { _ in
+                                Text(ChatEntry.ago(date)).font(.system(size: 11.5)).foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                    .opacity(hovering ? 1 : 0.6).offset(x: -5).padding(.top, 2).padding(.bottom, -6)
+                }
             }
             .onPointerHover { hovering = $0 }
         case .error:
@@ -345,7 +363,7 @@ struct CopyButton: View {
             copied = true
             Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
         } label: {
-            Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 11)).frame(width: 14, height: 14)
+            Image(systemName: copied ? "checkmark" : "square.on.square").font(.system(size: 11.5)).frame(width: 14, height: 14)
                 .foregroundStyle(copied ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
         }
         .buttonStyle(SoftButtonStyle(radius: 6, horizontal: 5, vertical: 4))
@@ -355,7 +373,7 @@ struct CopyButton: View {
 
 /// "Ran 3 commands, used 2 tools ›": click to see each one.
 private struct StepsView: View, Equatable {
-    let steps: [CodexEntry]
+    let steps: [ChatEntry]
     @State private var expanded = false
     @State private var hovering = false
 
@@ -372,7 +390,7 @@ private struct StepsView: View, Equatable {
                         Chevron(open: expanded, lit: hovering)
                         if steps.contains(where: { !$0.finished }) { ProgressView().controlSize(.mini) }
                     }
-                    .font(.system(size: 12.5)).foregroundStyle(hovering ? .primary : .secondary)
+                    .font(ChatTheme.prose(serif: false, size: ChatTheme.stepSize)).foregroundStyle(hovering ? .primary : .secondary)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -389,12 +407,18 @@ private struct StepsView: View, Equatable {
     private var summary: String {
         if let current = steps.last(where: { !$0.finished }) { return current.stepTitle }
         let commands = steps.filter { $0.kind == .command }.count
-        let tools = steps.filter { $0.kind == .tool }.count
-        let edits = steps.count - commands - tools
+        // Files read and edited are named when there's one: "read tree.png", "edited ChatView.swift".
+        let reads = steps.filter { $0.kind == .tool && $0.title.hasPrefix("Read ") }
+        let edits = steps.filter { $0.kind == .fileChange }
+        let tools = steps.filter { $0.kind == .tool }.count - reads.count
         func part(_ n: Int, _ verb: String, _ noun: String) -> String? {
             n == 0 ? nil : "\(verb) \(n == 1 ? "a" : "\(n)") \(noun)\(n == 1 ? "" : "s")"
         }
-        let text = [part(commands, "ran", "command"), part(tools, "used", "tool"), part(edits, "made", "edit")]
+        let editedFiles = Set(edits.flatMap { $0.files.map(\.name) })
+        let read = reads.count == 1 ? "read " + reads[0].title.dropFirst(5) : reads.isEmpty ? nil : "read \(reads.count) files"
+        let edited = editedFiles.count == 1 ? "edited \(editedFiles.first!)" : editedFiles.isEmpty ? part(edits.count, "made", "edit")
+            : "edited \(editedFiles.count) files"
+        let text = [part(commands, "ran", "command"), read, edited, part(tools, "used", "tool")]
             .compactMap { $0 }.joined(separator: ", ")
         return text.prefix(1).uppercased() + text.dropFirst()
     }
@@ -410,7 +434,16 @@ private struct Chevron: View {
     }
 }
 
-extension CodexEntry {
+extension ChatEntry {
+    /// "just now", "2 minutes ago", "3 hours ago", "yesterday".
+    static func ago(_ date: Date) -> String {
+        if Date().timeIntervalSince(date) < 45 { return "just now" }
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .full
+        f.locale = Locale(identifier: "en_US")
+        return f.localizedString(for: date, relativeTo: Date())
+    }
+
     /// "Ran git status" — without the shell Codex wraps commands in.
     var stepTitle: String {
         guard kind == .command else { return title }
@@ -426,7 +459,7 @@ extension CodexEntry {
 }
 
 private struct StepRow: View {
-    let entry: CodexEntry
+    let entry: ChatEntry
     @State private var expanded = false
     @State private var hovering = false
 
@@ -454,6 +487,6 @@ private struct StepRow: View {
     private var detail: String {
         let output = entry.detail.count > 8000 ? String(entry.detail.prefix(8000)) + "\n…" : entry.detail
         guard entry.kind == .command else { return output }
-        return "$ " + CodexEntry.unwrapped(String(entry.title.prefix(8000))) + (output.isEmpty ? "" : "\n" + output)
+        return "$ " + ChatEntry.unwrapped(String(entry.title.prefix(8000))) + (output.isEmpty ? "" : "\n" + output)
     }
 }

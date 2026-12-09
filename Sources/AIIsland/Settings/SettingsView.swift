@@ -6,12 +6,14 @@ import WebKit
 final class SettingsWindowController {
     private var window: NSWindow?
     private let settings: AppSettings
-    private let codex: CodexStore
+    private let codex: ChatStore
+    private let claude: ChatStore
     private var page = 0
 
-    init(settings: AppSettings, codex: CodexStore) {
+    init(settings: AppSettings, codex: ChatStore, claude: ChatStore) {
         self.settings = settings
         self.codex = codex
+        self.claude = claude
     }
 
     /// The settings window is a normal window, so opening it (explicitly) activates the app.
@@ -22,7 +24,7 @@ final class SettingsWindowController {
                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
             w.title = "AI Island Settings"
             w.isReleasedWhenClosed = false
-            w.contentViewController = NSHostingController(rootView: SettingsView(settings: settings, codex: codex, tab: self.page))
+            w.contentViewController = NSHostingController(rootView: SettingsView(settings: settings, codex: codex, claude: claude, tab: self.page))
             w.center()
             window = w
         }
@@ -33,7 +35,8 @@ final class SettingsWindowController {
 
 struct SettingsView: View {
     @Bindable var settings: AppSettings
-    let codex: CodexStore
+    let codex: ChatStore
+    let claude: ChatStore
     @State var tab = 0
 
     private static let sections: [(title: String, symbol: String)] = [
@@ -54,7 +57,7 @@ struct SettingsView: View {
             Divider()
             Group {
                 switch tab {
-                case 1: TabsSettings(settings: settings, codex: codex)
+                case 1: TabsSettings(settings: settings, codex: codex, claude: claude)
                 case 2: NotificationSettings(settings: settings)
                 case 3: ShortcutSettings(settings: settings)
                 case 4: AppearanceSettings(settings: settings)
@@ -71,13 +74,27 @@ struct SettingsView: View {
 /// The island's tabs: Claude and Codex (each one's options shown only while it's on) and your own sites.
 private struct TabsSettings: View {
     @Bindable var settings: AppSettings
-    @Bindable var codex: CodexStore
+    @Bindable var codex: ChatStore
+    @Bindable var claude: ChatStore
 
     var body: some View {
         Form {
             Section {
-                toggle(.claude, detail: "claude.ai/code — the same chats as Claude Desktop (Remote Control)")
+                toggle(.claude, detail: settings.claudeTabNative
+                       ? (ClaudeProcess.executable() == nil ? "Needs the Claude app (it includes Claude Code)" : "Runs Claude Code on this Mac with the Claude app's account")
+                       : "claude.ai/code — the same chats as Claude Desktop (Remote Control)")
                 if settings.isEnabled(.claude) {
+                    Picker("Claude tab shows", selection: $settings.claudeTabNative) {
+                        Text("Claude Code").tag(true)
+                        Text("claude.ai page").tag(false)
+                    }
+                    if settings.claudeTabNative {
+                        Picker("Permissions for new messages", selection: $claude.permissionID) {
+                            ForEach(claude.info.permissions) { Text($0.label).tag($0.id) }
+                        }
+                        Text(claude.permission.detail + ". Chats are Claude Code's own: they also appear in the Claude app and `claude --resume`.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                     Toggle("Show Claude Desktop chats' status in the notch", isOn: $settings.claudeStatus)
                         .help("Working, done, or waiting for you — read from Claude Code's own session list, never changed.")
                 }
@@ -85,10 +102,10 @@ private struct TabsSettings: View {
             Section {
                 toggle(.codex, detail: CodexClient.executable() == nil ? "Needs the ChatGPT app or the Codex CLI" : "Runs Codex on this Mac with your ChatGPT account")
                 if settings.isEnabled(.codex) {
-                    Picker("Permissions for new messages", selection: $codex.permissions) {
-                        ForEach(CodexPermissions.allCases) { Text($0.label).tag($0) }
+                    Picker("Permissions for new messages", selection: $codex.permissionID) {
+                        ForEach(codex.info.permissions) { Text($0.label).tag($0.id) }
                     }
-                    Text(codex.permissions.detail).font(.caption).foregroundStyle(.secondary)
+                    Text(codex.permission.detail).font(.caption).foregroundStyle(.secondary)
                 }
             }
             Section("Your tabs") {
@@ -365,12 +382,14 @@ private struct PrivacySettings: View {
             }
             Section("What AI Island reads") {
                 LabeledContent("Claude Desktop", value: "~/.claude/sessions, read-only, for the status in the notch")
+                LabeledContent("Claude Code chats", value: "~/.claude/projects, for the Claude tab's chat list and history. Deleting a chat moves its file to the Trash")
                 LabeledContent("MCP servers", value: "Only their names, from ~/.codex/config.toml, ~/.claude.json and Claude Desktop's config")
                 LabeledContent("Game engines", value: "Whether Roblox Studio or Unity is running (process names)")
                 LabeledContent("Notes", value: "~/Documents/AI Island Notes")
             }
             Section("What AI Island uses") {
                 LabeledContent("Codex", value: "Runs the Codex app on this Mac; it talks to OpenAI with your ChatGPT account")
+                LabeledContent("Claude Code", value: "Runs the Claude Code that comes with the Claude app; it talks to Anthropic with the Claude app's account")
                 LabeledContent("Network", value: "The hosted services, and GitHub once a day to check for updates")
                 LabeledContent("Accessibility", value: "Not used")
                 LabeledContent("Full Disk Access", value: "Not used")

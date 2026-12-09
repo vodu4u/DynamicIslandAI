@@ -3,8 +3,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The native Codex tab: chats in local project folders, run by Codex on this Mac.
-struct CodexView: View {
-    @Bindable var store: CodexStore
+struct ChatView: View {
+    @Bindable var store: ChatStore
     let model: IslandViewModel
     /// The tab on screen (it stays alive in the background).
     var active = true
@@ -19,7 +19,7 @@ struct CodexView: View {
     var body: some View {
         HStack(spacing: 0) {
             if !sidebarHidden {
-                CodexSidebar(store: store, model: model, hide: toggleSidebar)
+                ChatSidebar(store: store, model: model, hide: toggleSidebar)
                     .frame(width: 230)
                     .background(Color(white: 0.122))
                     .overlay(alignment: .trailing) { Color.white.opacity(0.08).frame(width: 1) }
@@ -27,12 +27,12 @@ struct CodexView: View {
             }
             VStack(spacing: 0) {
                 if sidebarHidden { compactHeader }
-                CodexConversation(store: store, model: model, active: active)
+                ChatConversation(store: store, model: model, active: active)
             }
         }
         .overlay(alignment: .topLeading) {
             if sidebarHidden, peeking {
-                CodexSidebar(store: store, model: model, hide: { withAnimation(.easeOut(duration: 0.15)) { peeking = false } })
+                ChatSidebar(store: store, model: model, hide: { withAnimation(.easeOut(duration: 0.15)) { peeking = false } })
                     .frame(width: 230)
                     .frame(maxHeight: .infinity)
                     .background(Color(white: 0.122))
@@ -42,13 +42,20 @@ struct CodexView: View {
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
         }
+        .overlay {
+            if store.showingLimits {
+                LimitsSheet(store: store).transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: store.showingLimits)
         .onChange(of: store.selectedID) { if peeking { withAnimation(.easeOut(duration: 0.15)) { peeking = false } } } // picked a chat
         .clipped()
-        .background(CodexTheme.background) // opaque, like a web page — nothing behind shows through
+        .background(ChatTheme.background) // opaque, like a web page — nothing behind shows through
         .onReceive(NotificationCenter.default.publisher(for: .aiislandNewChat)) { _ in
             if active { store.startNewChat(model: model) }
         }
         .task { await store.connect() }
+        .environment(\.chatAccent, store.info.accent)
     }
 
     /// With the sidebar hidden: bring it back, the chat's name, a new chat.
@@ -56,7 +63,7 @@ struct CodexView: View {
         HStack(spacing: 6) {
             SidebarToggle(hidden: true, action: toggleSidebar)
                 .onPointerHover { overButton = $0; updatePeek() }
-            Text(store.selected?.title ?? "Codex").font(.system(size: 13, weight: .medium)).lineLimit(1)
+            Text(store.selected?.title ?? store.info.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
             Spacer(minLength: 8)
             Button { store.startNewChat(model: model) } label: {
                 Image(systemName: "square.and.pencil").font(.system(size: 13)).frame(width: 18, height: 18)
@@ -100,7 +107,7 @@ private struct SidebarToggle: View {
     }
 }
 
-extension CodexStore {
+extension ChatStore {
     /// New chat in the last used folder; asks for one the first time.
     func startNewChat(model: IslandViewModel) {
         if let folder = newChatFolder { Task { await newChat(in: folder) } } else { chooseChatFolder(model: model) }
@@ -110,8 +117,8 @@ extension CodexStore {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
-        panel.prompt = "Start Codex here"
-        panel.message = "Choose the project folder Codex should work in"
+        panel.prompt = "Start \(info.name) here"
+        panel.message = "Choose the project folder \(info.name) should work in"
         // The island never activates the app, so a plain open panel would appear behind other windows.
         // Bring the app forward for this explicit choice and keep the panel above the island.
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
@@ -130,15 +137,15 @@ extension CodexStore {
 
 // MARK: - Sidebar
 
-private struct CodexSidebar: View {
-    @Bindable var store: CodexStore
+struct ChatSidebar: View {
+    @Bindable var store: ChatStore
     let model: IslandViewModel
     let hide: () -> Void
     @State private var query = ""
     @State private var searching = false
     @FocusState private var searchFocused: Bool
 
-    private var filtered: [CodexThread] {
+    private var filtered: [ChatThread] {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return store.threads }
         return store.threads.filter {
@@ -159,7 +166,7 @@ private struct CodexSidebar: View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 6) {
                 SidebarToggle(hidden: false, action: hide)
-                Text("Codex").font(.system(size: 20, weight: .medium, design: .serif))
+                Text(store.info.name).font(.system(size: 20, weight: .medium, design: .serif))
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10).padding(.bottom, 8)
@@ -202,7 +209,7 @@ private struct CodexSidebar: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(CodexProject.group(filtered)) { project in
+                    ForEach(ChatProject.group(filtered)) { project in
                         ProjectSection(project: project, store: store, forceExpanded: !query.isEmpty, model: model)
                     }
                     if !query.isEmpty, filtered.isEmpty {
@@ -214,7 +221,7 @@ private struct CodexSidebar: View {
             .scrollIndicators(.never)
             if let error = store.lastError, !store.isConnected {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("Codex didn't start", systemImage: "exclamationmark.triangle.fill")
+                    Label("\(store.info.name) didn't start", systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.orange)
                     Text(error).font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Button("Retry") { Task { await store.connect() } }.controlSize(.small)
@@ -251,9 +258,9 @@ private struct SidebarLabel: View {
 }
 
 /// Chats grouped by their project folder, most recently active project first.
-struct CodexProject: Identifiable {
+struct ChatProject: Identifiable {
     let path: String
-    var threads: [CodexThread]
+    var threads: [ChatThread]
     var disambiguate = false
     var id: String { path }
 
@@ -278,10 +285,10 @@ struct CodexProject: Identifiable {
         p.hasPrefix("/private/tmp/") || p.hasPrefix("/tmp/") || p.hasPrefix("/private/var/folders/") || p.hasPrefix("/var/folders/")
     }
 
-    static func group(_ threads: [CodexThread]) -> [CodexProject] {
-        var byPath: [String: [CodexThread]] = [:]
+    static func group(_ threads: [ChatThread]) -> [ChatProject] {
+        var byPath: [String: [ChatThread]] = [:]
         for t in threads { byPath[isScratchPath(t.cwd) ? scratchKey : t.cwd, default: []].append(t) }
-        var projects = byPath.map { CodexProject(path: $0.key, threads: $0.value.sorted { $0.updatedAt > $1.updatedAt }) }
+        var projects = byPath.map { ChatProject(path: $0.key, threads: $0.value.sorted { $0.updatedAt > $1.updatedAt }) }
         projects.sort { ($0.threads.first?.updatedAt ?? .distantPast) > ($1.threads.first?.updatedAt ?? .distantPast) }
         let counts = Dictionary(grouping: projects, by: \.baseLabel).mapValues(\.count)
         for i in projects.indices where counts[projects[i].baseLabel, default: 0] > 1 { projects[i].disambiguate = true }
@@ -290,8 +297,8 @@ struct CodexProject: Identifiable {
 }
 
 private struct ProjectSection: View {
-    let project: CodexProject
-    @Bindable var store: CodexStore
+    let project: ChatProject
+    @Bindable var store: ChatStore
     var forceExpanded = false
     let model: IslandViewModel
     @State private var renaming: String?
@@ -306,7 +313,8 @@ private struct ProjectSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 5) {
-                Text(project.label).font(.system(size: 11.5)).lineLimit(1)
+                Image(systemName: collapsed ? "folder" : "folder.fill").font(.system(size: 10.5)).frame(width: 14)
+                Text(project.label).font(.system(size: 12, weight: .medium)).lineLimit(1)
                 Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
                     .rotationEffect(.degrees(collapsed ? -90 : 0))
                 Spacer(minLength: 0)
@@ -320,13 +328,14 @@ private struct ProjectSection: View {
                 }
             }
             .foregroundStyle(hovering ? .primary : .secondary)
-            .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 5)
+            .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 4)
             .contentShape(Rectangle())
             .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { toggle() } }
             .onPointerHover(clickable: true) { hovering = $0 }
             .help(project.isScratch ? "Temporary folders" : project.path)
 
             if !collapsed {
+                VStack(alignment: .leading, spacing: 1) {
                 let visible = showAll ? project.threads : Array(project.threads.prefix(pageSize))
                 ForEach(forceExpanded ? project.threads : visible) { thread in
                     if renaming == thread.id {
@@ -337,7 +346,7 @@ private struct ProjectSection: View {
                             .onSubmit { commitRename(thread) }
                             .onExitCommand { renaming = nil }
                     } else {
-                        ThreadRow(thread: thread, selected: thread.id == store.selectedID, running: store.isRunning(thread.id),
+                        ThreadRow(thread: thread, selected: thread.id == store.selectedID, running: store.isWorking(thread.id),
                                   unseen: store.unseenFinished?.id == thread.id,
                                   waiting: store.approvals.contains { $0.threadID == thread.id })
                             .onTapGesture { Task { await store.open(thread.id) } }
@@ -357,17 +366,24 @@ private struct ProjectSection: View {
                         .buttonStyle(SoftButtonStyle(radius: 6, vertical: 3)).font(.system(size: 11))
                         .padding(.leading, 3)
                 }
+                }
+                // A project's chats hang under it, with a thin line down the left like a tree.
+                .padding(.leading, 18)
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(Color.white.opacity(0.12)).frame(width: 1).padding(.leading, 16.5).padding(.vertical, 4)
+                }
             }
         }
+        .padding(.bottom, 10) // space between projects
     }
 
-    private func startRename(_ thread: CodexThread) {
+    private func startRename(_ thread: ChatThread) {
         newName = thread.title
         renaming = thread.id
         model.makeKey()
     }
 
-    private func commitRename(_ thread: CodexThread) {
+    private func commitRename(_ thread: ChatThread) {
         let name = newName
         renaming = nil
         Task { await store.rename(thread, to: name) }
@@ -381,7 +397,8 @@ private struct ProjectSection: View {
 }
 
 private struct ThreadRow: View {
-    let thread: CodexThread
+    @Environment(\.chatAccent) private var accent
+    let thread: ChatThread
     let selected: Bool
     let running: Bool
     let unseen: Bool
@@ -397,7 +414,7 @@ private struct ThreadRow: View {
                                      startPoint: .leading, endPoint: .trailing))
             if waiting { Image(systemName: "hand.raised.fill").font(.system(size: 10)).foregroundStyle(.orange) }
             else if running { ProgressView().controlSize(.mini) }
-            else if unseen { Circle().fill(CodexTheme.accent).frame(width: 6, height: 6) }
+            else if unseen { Circle().fill(accent).frame(width: 6, height: 6) }
             else if hovering { Text(Self.ago(thread.updatedAt)).font(.system(size: 10.5)).foregroundStyle(.tertiary).monospacedDigit() }
         }
         .padding(.horizontal, 10)
@@ -424,8 +441,8 @@ private struct ThreadRow: View {
 
 // MARK: - Conversation
 
-struct CodexConversation: View {
-    @Bindable var store: CodexStore
+struct ChatConversation: View {
+    @Bindable var store: ChatStore
     let model: IslandViewModel
     var active = true
     @State private var sendToken = 0
@@ -433,7 +450,7 @@ struct CodexConversation: View {
     var body: some View {
         VStack(spacing: 0) {
             let id = store.selectedID ?? ""
-            CodexTranscript(store: store, sendToken: sendToken)
+            ChatTranscript(store: store, sendToken: sendToken)
                 .id(id) // a fresh scroll state per chat, starting at the end
             let waiting = store.approvals.filter { $0.threadID == id }
             if let first = waiting.first {
@@ -442,14 +459,14 @@ struct CodexConversation: View {
             } else if let plan = store.plans[id], !plan.isEmpty, store.isRunning(id) {
                 PlanCard(steps: plan)
             }
-            CodexComposer(store: store, model: model, active: active) { sendToken += 1 }
+            ChatComposer(store: store, model: model, active: active) { sendToken += 1 }
         }
     }
 }
 
 /// "Edited 2 files +10 −3 ›": click for the files, click a file for its diff.
 struct FileChangeCard: View {
-    let entry: CodexEntry
+    let entry: ChatEntry
     @State private var open = false
     @State private var hovering = false
     @State private var expanded: Set<String> = []
@@ -466,7 +483,7 @@ struct FileChangeCard: View {
                     if !entry.finished { ProgressView().controlSize(.mini) }
                     else if entry.failed { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.red.opacity(0.85)) }
                 }
-                .font(.system(size: 12.5)).foregroundStyle(hovering ? .primary : .secondary)
+                .font(ChatTheme.prose(serif: false, size: ChatTheme.stepSize)).foregroundStyle(hovering ? .primary : .secondary)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -553,7 +570,7 @@ private struct DiffCounts: View {
 /// Unified diff with green/red lines (an added or deleted file shows its whole content).
 private struct DiffView: View {
     let diff: String
-    let kind: CodexFileChange.Kind
+    let kind: ChatFileChange.Kind
 
     var body: some View {
         let lines = Array(diff.split(separator: "\n", omittingEmptySubsequences: false).prefix(600))
@@ -627,7 +644,7 @@ struct CodeBlock: View {
 
 /// Bottom of the sidebar: the ChatGPT account Codex uses; click for limits and sign-out.
 private struct AccountFooter: View {
-    @Bindable var store: CodexStore
+    @Bindable var store: ChatStore
 
     var body: some View {
         VStack(spacing: 0) {
@@ -640,9 +657,12 @@ private struct AccountFooter: View {
                             Text("\(limit.label) limit: \(limit.leftPercent)% left"
                                  + (limit.resetsAt.map { " · resets \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""))
                         }
+                        Button("See all limits…") { store.showingLimits = true }
                         Button("Refresh limits") { Task { await store.refreshAccount() } }
-                        Divider()
-                        Button("Sign out of Codex", role: .destructive) { Task { await store.signOut() } }
+                        if store.info.canSignOut {
+                            Divider()
+                            Button("Sign out of \(store.info.name)", role: .destructive) { Task { await store.signOut() } }
+                        }
                     } label: {
                         HStack(spacing: 8) {
                             Text(String(name(account).prefix(1)).uppercased()).font(.system(size: 10, weight: .semibold))
@@ -663,7 +683,7 @@ private struct AccountFooter: View {
                         .padding(8)
                 } else if store.isConnected {
                     Button { Task { await store.signIn() } } label: {
-                        SidebarLabel(title: "Sign in with ChatGPT", symbol: "person.crop.circle.badge.plus")
+                        SidebarLabel(title: "Sign in with \(store.info.accountName)", symbol: "person.crop.circle.badge.plus")
                     }
                     .buttonStyle(SoftButtonStyle(radius: 8, horizontal: 8, vertical: 7))
                 }
@@ -672,7 +692,153 @@ private struct AccountFooter: View {
         }
     }
 
-    private func name(_ account: CodexAccount) -> String {
-        account.email?.split(separator: "@").first.map(String.init) ?? "ChatGPT"
+    private func name(_ account: ChatAccount) -> String {
+        account.email?.split(separator: "@").first.map(String.init) ?? store.info.accountName
+    }
+}
+
+/// "See all limits": every usage window with how much is used and when it resets, paid credits,
+/// and the free limit resets the account has (with a way to use one).
+private struct LimitsSheet: View {
+    @Bindable var store: ChatStore
+    @State private var confirming: ChatResetCredit.ID??
+    @State private var working = false
+    @State private var message: String?
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.45).contentShape(Rectangle()).onTapGesture(perform: close)
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text("Usage limits").font(.system(size: 15, weight: .semibold))
+                    if let plan = store.account?.plan { Text(plan).font(.system(size: 12)).foregroundStyle(.secondary) }
+                    Spacer()
+                    Button { Task { await store.refreshAccount() } } label: { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(SoftButtonStyle()).help("Refresh")
+                    Button(action: close) { Image(systemName: "xmark") }.buttonStyle(SoftButtonStyle()).help("Close (Esc)")
+                }
+                if store.limitGroups.isEmpty {
+                    Text("No limits reported yet.").foregroundStyle(.secondary)
+                }
+                ForEach(store.limitGroups) { group in
+                    VStack(alignment: .leading, spacing: 12) {
+                        if store.limitGroups.count > 1 || group.reached {
+                            HStack {
+                                Text(group.name).font(.system(size: 12.5, weight: .medium))
+                                if group.reached { Text("Limit reached").font(.system(size: 11)).foregroundStyle(.orange) }
+                            }
+                        }
+                        ForEach(group.limits) { LimitBar(limit: $0) }
+                    }
+                }
+                if let balance = store.creditBalance {
+                    HStack { Text("Credits").foregroundStyle(.secondary); Spacer(); Text(balance) }.font(.system(size: 12.5))
+                }
+                resets
+                if let updated = store.limitsUpdated {
+                    Text("Updated \(updated.formatted(date: .omitted, time: .shortened))")
+                        .font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                }
+            }
+            .padding(18)
+            .frame(width: 380)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(white: 0.15)))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.12)))
+            .shadow(color: .black.opacity(0.5), radius: 20, y: 8)
+        }
+        .onExitCommand(perform: close)
+        .task { await store.refreshAccount() }
+    }
+
+    @ViewBuilder private var resets: some View {
+        if store.resetCreditCount > 0 || message != nil {
+            VStack(alignment: .leading, spacing: 8) {
+                Color.white.opacity(0.08).frame(height: 1)
+                Text(store.resetCreditCount == 1 ? "1 free limit reset" : "\(store.resetCreditCount) free limit resets")
+                    .font(.system(size: 12.5, weight: .medium))
+                let rows: [ChatResetCredit?] = store.resetCredits.isEmpty ? (store.resetCreditCount > 0 ? [nil] : []) : store.resetCredits
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, credit in
+                    resetRow(credit)
+                }
+                if let message { Text(message).font(.system(size: 11.5)).foregroundStyle(.secondary) }
+            }
+        }
+    }
+
+    private func resetRow(_ credit: ChatResetCredit?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(credit?.title ?? "Limit reset").font(.system(size: 12))
+                    if let expires = credit?.expiresAt {
+                        Text("Expires \(expires.formatted(date: .abbreviated, time: .omitted))")
+                            .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if confirming != credit?.id {
+                    Button("Reset now") { confirming = credit?.id; message = nil }
+                        .buttonStyle(SoftButtonStyle(base: 0.08)).font(.system(size: 12)).disabled(working)
+                }
+            }
+            if confirming == credit?.id {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Use this reset now? Your limits go back to 0% used. It can't be undone.")
+                        .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button(working ? "Resetting…" : "Use reset") {
+                            working = true
+                            Task {
+                                message = await store.useResetCredit(credit)
+                                working = false
+                                confirming = .none
+                            }
+                        }
+                        .buttonStyle(SoftButtonStyle(base: 0.14, selected: true)).disabled(working)
+                        Button("Cancel") { confirming = .none }.buttonStyle(SoftButtonStyle()).disabled(working)
+                    }
+                    .font(.system(size: 12))
+                }
+            }
+        }
+    }
+
+    private func close() { store.showingLimits = false }
+}
+
+/// One usage window: a bar, % used, and when it resets.
+private struct LimitBar: View {
+    @Environment(\.chatAccent) private var accent
+    let limit: ChatLimit
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(limit.title).font(.system(size: 12.5))
+                Spacer()
+                Text("\(Int(limit.usedPercent.rounded()))% used").font(.system(size: 12)).monospacedDigit()
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.1))
+                    Capsule().fill(limit.usedPercent >= 90 ? Color.orange : accent)
+                        .frame(width: max(4, g.size.width * min(1, limit.usedPercent / 100)))
+                }
+            }
+            .frame(height: 6)
+            if let resets = limit.resetsAt {
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    Text("Resets \(Self.until(resets, now: context.date)) · \(resets.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    static func until(_ date: Date, now: Date) -> String {
+        let minutes = max(0, Int(date.timeIntervalSince(now) / 60))
+        if minutes < 1 { return "now" }
+        let d = minutes / 1440, h = minutes % 1440 / 60, m = minutes % 60
+        return "in " + (d > 0 ? "\(d) d \(h) h" : h > 0 ? "\(h) h \(m) min" : "\(m) min")
     }
 }

@@ -5,7 +5,8 @@ import SwiftUI
 struct ExpandedIslandView: View {
     @Bindable var model: IslandViewModel
     let web: WebActivity
-    let codex: CodexStore
+    let codex: ChatStore
+    let claude: ChatStore
     @Bindable var settings: AppSettings
     @State private var addingTab = false
     @AppStorage("notesOpen") private var notesOpen = false
@@ -35,7 +36,7 @@ struct ExpandedIslandView: View {
                         let leaving = tab.id == leavingTab && !active
                         Group {
                             if tab.isNative {
-                                CodexView(store: codex, model: model, active: active)
+                                ChatView(store: tab.id == WebTab.claude.id ? claude : codex, model: model, active: active)
                             } else {
                                 RemoteChatView(tab: tab, model: model, active: active, visible: model.webVisible)
                             }
@@ -121,7 +122,7 @@ struct ExpandedIslandView: View {
                 model.makeKey() // the form's text fields need keyboard focus
                 addingTab = true
             } onReload: { tab in
-                if tab.isNative { Task { await codex.refreshThreads() } } else { RemoteWebViewPool.shared.reload(tab.url) }
+                if tab.isNative { Task { await (tab.id == WebTab.claude.id ? claude : codex).refreshThreads() } } else { RemoteWebViewPool.shared.reload(tab.url) }
             }
             Spacer(minLength: model.geometry.notchWidth + 16)
             // Built into the island | found on this Mac (engines, MCP).

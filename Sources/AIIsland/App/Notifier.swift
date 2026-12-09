@@ -54,6 +54,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         switch target {
         case .claude(let bridge): ["kind": "claude", "value": bridge ?? ""]
         case .codex(let id): ["kind": "codex", "value": id]
+        case .claudeCode(let id): ["kind": "claudeCode", "value": id]
         case .tab(let id): ["kind": "tab", "value": id]
         }
     }
@@ -62,6 +63,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         switch kind {
         case "claude": .claude(bridgeSessionID: (value?.isEmpty ?? true) ? nil : value)
         case "codex": value.map { .codex(threadID: $0) }
+        case "claudeCode": value.map { .claudeCode(threadID: $0) }
         case "tab": value.map { .tab($0) }
         default: nil
         }

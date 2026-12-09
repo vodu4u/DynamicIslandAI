@@ -4,8 +4,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = AppSettings.shared
     private let activity = DesktopActivity()
     private let webActivity = WebActivity()
-    private let codex = CodexStore()
-    private lazy var settingsWindow = SettingsWindowController(settings: settings, codex: codex)
+    private let codex = ChatStore(backend: CodexBackend())
+    private let claude = ChatStore(backend: ClaudeBackend())
+    private lazy var settingsWindow = SettingsWindowController(settings: settings, codex: codex, claude: claude)
     private var island: IslandController?
     private var statusItem: NSStatusItem?
     /// Keeps App Nap from delaying hover and open/close timing (the Mac can still sleep).
@@ -14,10 +15,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         BackgroundCursor.enable()
+        activity.onStatuses = { [weak claude] in claude?.setElsewhere($0) }
         activity.start()
         RemoteWebViewPool.shared.activity = webActivity
         codex.onBusyChanged = { [weak self] busy in self?.webActivity.update(tab: WebTab.codex.id, busy: busy) }
-        let island = IslandController(activity: activity, web: webActivity, codex: codex, settings: settings)
+        claude.onBusyChanged = { [weak self] busy in self?.webActivity.update(tab: WebTab.claude.id, busy: busy) }
+        let island = IslandController(activity: activity, web: webActivity, codex: codex, claude: claude, settings: settings)
         island.onOpenSettings = { [weak self] in self?.settingsWindow.show() }
         island.start()
         self.island = island
@@ -42,6 +45,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--try-finish") { // self-check: the "done" feedback a few seconds after launch
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.island?.playFinishFeedback(preview: true) }
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--try-chat"), i + 3 < CommandLine.arguments.count {
+            // Self-check: a message in a new chat (engine "claude"/"codex", folder, text), as if typed.
+            let args = CommandLine.arguments
+            let store = args[i + 1] == "codex" ? codex : claude
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                guard await store.newChat(in: URL(fileURLWithPath: args[i + 2])) != nil else { return }
+                await store.send(args[i + 3], images: [])
+            }
+        }
         if CommandLine.arguments.contains("--open") { // handy for testing (delayed so the animation is visible)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.openIsland() }
         }
@@ -62,6 +75,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         codex.onTurnFinished = { [weak island] thread in
             island?.playFinishFeedback(finished: IslandIndicator(kind: .completed, source: WebTab.codex.id, title: thread.title, target: .codex(threadID: thread.id)))
             if shouldNotify() { notifier.post(source: "Codex", title: thread.title, target: .codex(threadID: thread.id)) }
+        }
+        claude.onTurnFinished = { [weak island] thread in
+            island?.playFinishFeedback(finished: IslandIndicator(kind: .completed, source: WebTab.claude.id, title: thread.title,
+                                                                 target: .claudeCode(threadID: thread.id)))
+            if shouldNotify() { notifier.post(source: "Claude", title: thread.title, target: .claudeCode(threadID: thread.id)) }
+        }
+        claude.onNeedsUser = { approval, thread in
+            if shouldNotify() {
+                notifier.post(source: "Claude", title: thread.map { "\($0.title): \(approval.title)" } ?? approval.title,
+                              target: .claudeCode(threadID: approval.threadID), waiting: true)
+            }
         }
         activity.onWaiting = { chat in
             if shouldNotify(), settings.claudeStatus, settings.isEnabled(.claude) {
@@ -88,9 +112,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Codex runs inside AI Island: quitting stops its work, so ask first (not on logout or restart).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let whyQuit = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))
-        guard codex.isBusy, whyQuit == nil else { return .terminateNow }
+        guard codex.isBusy || claude.isBusy, whyQuit == nil else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = "Codex is still working"
+        alert.messageText = codex.isBusy && claude.isBusy ? "Codex and Claude are still working" : codex.isBusy ? "Codex is still working" : "Claude is still working"
         alert.informativeText = "Quitting AI Island stops it. You can continue the chat later."
         alert.addButton(withTitle: "Keep Working")
         alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true

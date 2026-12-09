@@ -8,18 +8,20 @@ struct MiniMarkdown: View {
     let text: String
     /// false: only as wide as the text (message bubbles).
     var fill = true
+    /// A serif face instead of the system one (off everywhere for now; Claude's app sets chat in a sans).
+    var serif = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 14) {
             ForEach(Array(MarkdownBlock.parse(text).enumerated()), id: \.offset) { _, block in
-                MarkdownBlockView(block: block).equatable() // while streaming, only the last block changes
+                MarkdownBlockView(block: block, serif: serif).equatable() // while streaming, only the last block changes
             }
         }
         .frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
         .environment(\.openURL, OpenURLAction { LinkOpener.open($0, folder: folder) })
     }
 
-    @Environment(\.codexFolder) private var folder
+    @Environment(\.chatFolder) private var folder
 
     private static let cache: NSCache<NSString, Parsed> = {
         let c = NSCache<NSString, Parsed>()
@@ -38,9 +40,16 @@ struct MiniMarkdown: View {
         var out = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
         var links = false
+        // Inline code: a little room inside its shading (thin spaces that share the background).
+        for run in out.runs.reversed() where run.inlinePresentationIntent?.contains(.code) == true {
+            var pad = AttributedString("\u{2009}")
+            pad.inlinePresentationIntent = .code
+            out.insert(pad, at: run.range.upperBound)
+            out.insert(pad, at: run.range.lowerBound)
+        }
         for run in out.runs {
             if run.inlinePresentationIntent?.contains(.code) == true {
-                out[run.range].backgroundColor = Color.white.opacity(0.1)
+                out[run.range].backgroundColor = Color.white.opacity(0.11)
                 out[run.range].font = .system(size: 12.5, design: .monospaced)
             }
             if run.link != nil {
@@ -57,13 +66,13 @@ struct MiniMarkdown: View {
 
 extension EnvironmentValues {
     /// The open chat's project folder: links to files may be relative to it.
-    var codexFolder: String {
-        get { self[CodexFolderKey.self] }
-        set { self[CodexFolderKey.self] = newValue }
+    var chatFolder: String {
+        get { self[ChatFolderKey.self] }
+        set { self[ChatFolderKey.self] = newValue }
     }
 }
 
-private nonisolated struct CodexFolderKey: EnvironmentKey {
+private nonisolated struct ChatFolderKey: EnvironmentKey {
     static let defaultValue = ""
 }
 
@@ -140,31 +149,33 @@ struct InlineText: View {
 
 private struct MarkdownBlockView: View, Equatable {
     let block: MarkdownBlock
+    let serif: Bool
 
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.block == b.block }
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.block == b.block && a.serif == b.serif }
 
     var body: some View {
         switch block {
         case .heading(let level, let text):
             InlineText(text)
-                .font(.system(size: level == 1 ? 18 : level == 2 ? 16 : 14, weight: .semibold))
+                .font(ChatTheme.prose(serif: serif, size: level == 1 ? 19 : level == 2 ? 16.5 : 14.5, weight: .semibold))
                 .foregroundStyle(.white)
                 .padding(.top, level <= 2 ? 8 : 5).padding(.bottom, -2)
         case .paragraph(let text):
-            InlineText(text).font(.system(size: 14)).lineSpacing(4).foregroundStyle(CodexTheme.text).fixedSize(horizontal: false, vertical: true)
+            InlineText(text).font(ChatTheme.prose(serif: serif)).lineSpacing(ChatTheme.lineSpacing).foregroundStyle(ChatTheme.text).fixedSize(horizontal: false, vertical: true)
         case .list(let items):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(item.marker).font(.system(size: 13.5)).foregroundStyle(.secondary).monospacedDigit()
-                            .frame(minWidth: 16, alignment: .trailing)
-                        InlineText(item.text).font(.system(size: 14)).lineSpacing(4).foregroundStyle(CodexTheme.text).fixedSize(horizontal: false, vertical: true)
+                        Text(item.marker).font(ChatTheme.prose(serif: serif, size: item.marker == "•" ? 16 : ChatTheme.textSize))
+                            .foregroundStyle(item.marker == "•" ? AnyShapeStyle(ChatTheme.text) : AnyShapeStyle(.secondary)).monospacedDigit()
+                            .frame(minWidth: 18, alignment: .trailing)
+                        InlineText(item.text).font(ChatTheme.prose(serif: serif)).lineSpacing(ChatTheme.lineSpacing).foregroundStyle(ChatTheme.text).fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.leading, CGFloat(item.indent) * 18)
+                    .padding(.leading, CGFloat(item.indent) * 20)
                 }
             }
         case .quote(let text):
-            InlineText(text).font(.system(size: 14)).lineSpacing(4).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            InlineText(text).font(ChatTheme.prose(serif: serif)).lineSpacing(ChatTheme.lineSpacing).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, 13).padding(.vertical, 2)
                 .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 1.5).fill(Color.white.opacity(0.22)).frame(width: 3) }
         case .rule:
@@ -273,8 +284,8 @@ private struct MarkdownTable: View {
                     GridRow {
                         ForEach(0..<columns, id: \.self) { c in
                             InlineText(c < row.count ? row[c] : "")
-                                .font(.system(size: 13, weight: r == 0 ? .semibold : .regular))
-                                .foregroundStyle(r == 0 ? Color.white : CodexTheme.text)
+                                .font(ChatTheme.prose(serif: false, size: 14, weight: r == 0 ? .semibold : .regular))
+                                .foregroundStyle(r == 0 ? Color.white : ChatTheme.text)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.leading, 12).padding(.trailing, 20).padding(.vertical, 7)
                                 .background(Color.white.opacity(r == 0 ? 0.06 : 0))

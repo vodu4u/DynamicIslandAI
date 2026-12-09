@@ -12,6 +12,64 @@ enum Diagnostics {
             Task { await codex(folder: CommandLine.arguments[i + 1], prompt: prompt); exit(0) }
             return true
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-claude-code"), i + 1 < CommandLine.arguments.count {
+            let prompts = Array(CommandLine.arguments[(i + 2)...])
+            Task { await claudeCode(folder: CommandLine.arguments[i + 1], prompts: prompts.isEmpty ? ["Reply with exactly: pong"] : prompts); exit(0) }
+            return true
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-sidebar"), i + 1 < CommandLine.arguments.count {
+            // The chat list of an engine ("claude"/"codex"), drawn off screen to a picture.
+            let out = CommandLine.arguments[i + 1]
+            let engine = i + 2 < CommandLine.arguments.count ? CommandLine.arguments[i + 2] : "claude"
+            Task {
+                let store = ChatStore(backend: engine == "codex" ? CodexBackend() as ChatBackend : ClaudeBackend())
+                await store.connect()
+                // "--diag-sidebar out.png claude chat": the open chat instead of the list.
+                let chat = CommandLine.arguments.contains("chat")
+                let size = chat ? NSSize(width: 820, height: 1100) : NSSize(width: 260, height: 760)
+                let view = chat ? AnyView(ChatConversation(store: store, model: IslandViewModel()))
+                    : AnyView(ChatSidebar(store: store, model: IslandViewModel(), hide: {}))
+                let host = NSHostingView(rootView: view.environment(\.chatAccent, store.info.accent)
+                    .frame(width: size.width, height: size.height).background(ChatTheme.background).environment(\.colorScheme, .dark))
+                let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -3000, y: -3000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+                window.appearance = NSAppearance(named: .darkAqua)
+                window.contentView = host
+                window.orderFrontRegardless()
+                try? await Task.sleep(for: .seconds(1.5))
+                if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+                }
+                exit(0)
+            }
+            return true
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-follow"), i + 1 < CommandLine.arguments.count {
+            // Opens a Claude Code chat and reports what's added to it while it runs elsewhere.
+            setvbuf(stdout, nil, _IOLBF, 0)
+            let id = CommandLine.arguments[i + 1]
+            Task {
+                let store = ChatStore(backend: ClaudeBackend())
+                let activity = DesktopActivity()
+                activity.onStatuses = { store.setElsewhere($0) }
+                activity.start()
+                await store.connect()
+                await store.open(id)
+                print("folder:", store.threads.first { $0.id == id }?.cwd ?? "-", "elsewhere:", store.elsewhere[id] ?? "-",
+                      "working:", store.isWorking(id))
+                _ = await store.send("diag: must not be sent", images: [], to: id)
+                print("send guard:", store.entries[id]?.last.map { "\($0.kind) \($0.text)" } ?? "")
+                print("opened:", store.entries[id]?.count ?? 0, "model:", store.modelID ?? "-", "mode:", store.permissionID,
+                      "ccd steps:", (store.entries[id] ?? []).filter { $0.title.contains("ccd_") }.count)
+                for _ in 0..<2 {
+                    try? await Task.sleep(for: .seconds(5))
+                    let list = store.entries[id] ?? []
+                    print("entries:", list.count, "last:", list.last.map { "\($0.kind) \(($0.title.isEmpty ? $0.text : $0.title).prefix(70))" } ?? "")
+                }
+                exit(0)
+            }
+            return true
+        }
         if CommandLine.arguments.contains("--diag-island") {
             Task { await island(); exit(0) }
             return true
@@ -74,7 +132,7 @@ enum Diagnostics {
                     }
                 }
                 for tab in [2] {
-                    let host = NSHostingView(rootView: SettingsView(settings: .shared, codex: CodexStore(), tab: tab).frame(height: 900))
+                    let host = NSHostingView(rootView: SettingsView(settings: .shared, codex: ChatStore(backend: CodexBackend()), claude: ChatStore(backend: ClaudeBackend()), tab: tab).frame(height: 900))
                     let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 720, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
                     window.contentView = host
                     window.orderFrontRegardless()
@@ -107,7 +165,7 @@ enum Diagnostics {
         let settings = AppSettings.shared
         let web = WebActivity()
         RemoteWebViewPool.shared.activity = web
-        let island = IslandController(activity: DesktopActivity(), web: web, codex: CodexStore(), settings: settings)
+        let island = IslandController(activity: DesktopActivity(), web: web, codex: ChatStore(backend: CodexBackend()), claude: ChatStore(backend: ClaudeBackend()), settings: settings)
         island.start()
         try? await Task.sleep(for: .seconds(2))
         var problems: [String: Int] = [:]
@@ -158,7 +216,7 @@ enum Diagnostics {
 
     /// The Codex conversation in an off-screen window: scrolling, streaming speed and hover highlights.
     private static func chat() async {
-        let store = CodexStore(), id = "diag"
+        let store = ChatStore(backend: CodexBackend()), id = "diag"
         store.simulateChat(id)
         func item(_ i: [String: Any]) { store.simulate("item/completed", ["threadId": id, "item": i]) }
         for n in 0..<80 {
@@ -166,7 +224,7 @@ enum Diagnostics {
             item(["id": "c\(n)", "type": "commandExecution", "command": "/bin/zsh -lc 'git status'", "status": "completed", "exitCode": 0])
             item(["id": "a\(n)", "type": "agentMessage", "text": "## Answer \(n)\n\nSome **bold** text with `code`.\n\n- one\n- two\n\n```lua\nprint(\(n))\n```"])
         }
-        let host = NSHostingView(rootView: CodexTranscript(store: store, sendToken: 0).frame(width: 640, height: 520).environment(\.colorScheme, .dark))
+        let host = NSHostingView(rootView: ChatTranscript(store: store, sendToken: 0).frame(width: 640, height: 520).environment(\.colorScheme, .dark))
         let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 640, height: 520), styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
         window.orderFrontRegardless()
@@ -320,8 +378,8 @@ enum Diagnostics {
 
     /// Requests from Codex → the card shown → the exact reply.
     private static func requests() {
-        let store = CodexStore()
-        func reply(_ method: String, _ params: [String: Any], _ answer: CodexAnswer, _ values: [String: String] = [:]) -> String {
+        let store = ChatStore(backend: CodexBackend())
+        func reply(_ method: String, _ params: [String: Any], _ answer: ChatAnswer, _ values: [String: String] = [:]) -> String {
             var p = params
             p["threadId"] = "t"
             store.simulateRequest(1, method, p)
@@ -384,7 +442,7 @@ enum Diagnostics {
     /// Pictures of the chat with a plan and with a request, saved next to the binary's working folder.
     private static func pictures() async {
         guard let i = CommandLine.arguments.firstIndex(of: "--diag-chat"), i + 1 < CommandLine.arguments.count else { return }
-        let store = CodexStore(), id = "diag"
+        let store = ChatStore(backend: CodexBackend()), id = "diag"
         store.simulateChat(id)
         store.simulate("item/completed", ["threadId": id, "item": ["id": "u", "type": "userMessage", "content": [["type": "text", "text": "Make the **door** open:\n1. Find `Hinge`\n2. Tween it, half a second, easing out so that it feels heavy and nice\n3. Test\n- and a bullet"]]]])
         store.simulate("turn/started", ["threadId": id, "turn": ["id": "t"]])
@@ -405,7 +463,7 @@ enum Diagnostics {
         store.simulate("item/reasoning/summaryTextDelta", ["threadId": id, "delta": "**Checking the hinge script**"])
         store.simulate("turn/plan/updated", ["threadId": id, "plan": [["step": "Read the door script", "status": "completed"],
             ["step": "Tween the hinge", "status": "inProgress"], ["step": "Test in Play", "status": "pending"]]])
-        let host = NSHostingView(rootView: CodexConversation(store: store, model: IslandViewModel()).background(CodexTheme.background)
+        let host = NSHostingView(rootView: ChatConversation(store: store, model: IslandViewModel()).background(ChatTheme.background)
             .frame(width: 640, height: 560).environment(\.colorScheme, .dark))
         let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 640, height: 560), styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
@@ -480,7 +538,7 @@ enum Diagnostics {
         add(["id": "a3", "type": "agentMessage", "text": "Добавлю фонтан в центр и уплотню деревья по краям."])
         for (name, width, height) in [("rich.png", 640.0, 1080.0), ("wide.png", 1150.0, 900.0)] {
             window.setContentSize(NSSize(width: width, height: height))
-            let view = NSHostingView(rootView: CodexConversation(store: store, model: IslandViewModel()).background(CodexTheme.background).environment(\.colorScheme, .dark))
+            let view = NSHostingView(rootView: ChatConversation(store: store, model: IslandViewModel()).background(ChatTheme.background).environment(\.colorScheme, .dark))
             window.contentView = view
             try? await Task.sleep(for: .seconds(1.2))
             if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
@@ -587,7 +645,7 @@ enum Diagnostics {
 
     /// End-to-end Codex tab logic: new chat in a folder, one message, the reply; then deletes the chat.
     private static func codex(folder: String, prompt: String) async {
-        let store = CodexStore()
+        let store = ChatStore(backend: CodexBackend())
         var busyLog: [Bool] = []
         store.onBusyChanged = { busyLog.append($0) }
         await store.connect()
@@ -607,5 +665,63 @@ enum Diagnostics {
         if let thread = store.selected { await store.delete(thread) }
         UserDefaults.standard.removeObject(forKey: "codexNewChatFolder") // don't leave the test folder as default
         print("test chat deleted:", !store.threads.contains { $0.id == id })
+    }
+
+    /// Claude Code engine, live: account, chat list, a new chat with these messages (approvals are
+    /// always declined), the history read back from Claude Code's file, a fork, then cleanup.
+    private static func claudeCode(folder: String, prompts: [String]) async {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        let store = ChatStore(backend: ClaudeBackend())
+        var busyLog: [Bool] = []
+        store.onBusyChanged = { busyLog.append($0) }
+        store.onNeedsUser = { approval, _ in
+            print("request:", approval.kind, approval.title, "|", approval.detail.prefix(120), "| fields:", approval.fields.map(\.id), approval.canRemember)
+            store.answer(approval, .decline)
+        }
+        let t0 = Date()
+        await store.connect()
+        print("connected:", store.isConnected, store.lastError ?? "", String(format: "%.1fs", Date().timeIntervalSince(t0)))
+        print("account:", store.account.map { "\($0.plan), email: \($0.email != nil)" } ?? "none")
+        print("models:", store.models.map { "\($0.id) \($0.efforts)" })
+        print("limits:", store.limits.map { "\($0.label) \($0.leftPercent)% left, resets \($0.resetsAt.map { "\($0)" } ?? "?")" })
+        print("groups:", store.limitGroups.map { "\($0.name): \($0.limits.count)" })
+        print("chats:", store.threads.count, "first:", store.threads.first.map { "\($0.title.prefix(40)) @ \($0.folderName)" } ?? "none")
+        if let open = store.selectedID { print("open chat entries:", store.entries[open]?.count ?? 0, "kinds:", Set((store.entries[open] ?? []).map { "\($0.kind)" }).sorted()) }
+        store.modelID = store.models.first { $0.id.lowercased().contains("haiku") }?.id // cheapest for tests
+        store.selectedID = nil
+        guard let id = await store.newChat(in: URL(fileURLWithPath: folder)) else { return print("no chat") }
+        for prompt in prompts {
+            busyLog = []
+            if prompt.hasPrefix("!stop:") { // stops it after a few seconds
+                print("sent:", await store.send(String(prompt.dropFirst(6)), images: []))
+                try? await Task.sleep(for: .seconds(3))
+                print("running before stop:", store.isRunning(id))
+                await store.stop()
+            } else if prompt.hasPrefix("!queue:") { // a second message while the first runs
+                let parts = prompt.dropFirst(7).components(separatedBy: "|")
+                print("sent:", await store.send(parts[0], images: []))
+                try? await Task.sleep(for: .seconds(1))
+                print("sent while running:", store.isRunning(id), await store.send(parts[1], images: []))
+            } else {
+                print("sent:", await store.send(prompt, images: []))
+            }
+            for _ in 0..<1200 where store.isRunning(id) || busyLog.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+            print("busy transitions:", busyLog)
+        }
+        print("tokens:", store.tokenUsage[id].map { "\($0.lastTokens) of \($0.contextWindow ?? 0)" } ?? "none")
+        for e in store.entries[id] ?? [] { print("  live", e.kind, e.finished ? "" : "(running)", e.failed ? "(failed)" : "", (e.title.isEmpty ? e.text : e.title).prefix(100)) }
+        let reread = ClaudeHistory.file(for: id).map { ClaudeHistory.entries($0) } ?? []
+        print("history read back:", reread.map { "\($0.kind)" }, "same text:", reread.filter { $0.kind == .agent }.map(\.text) == (store.entries[id] ?? []).filter { $0.kind == .agent }.map(\.text))
+        busyLog = []
+        print("fork sent:", await store.fork(with: "What was my previous message? Quote it.", images: []))
+        let forkID = store.selectedID ?? ""
+        for _ in 0..<1200 where store.isRunning(forkID) || busyLog.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+        print("fork:", forkID != id, store.entries[forkID]?.last { $0.kind == .agent }?.text.prefix(120) ?? "none")
+        await store.refreshThreads()
+        print("listed:", store.threads.contains { $0.id == id }, store.threads.contains { $0.id == forkID })
+        for t in store.threads where t.id == id || t.id == forkID { await store.delete(t) }
+        UserDefaults.standard.removeObject(forKey: "claudeNewChatFolder")
+        UserDefaults.standard.removeObject(forKey: "claudeLastChat")
+        print("deleted:", ClaudeHistory.file(for: id) == nil, ClaudeHistory.file(for: forkID) == nil)
     }
 }

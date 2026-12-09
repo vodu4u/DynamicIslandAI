@@ -7,7 +7,8 @@ final class IslandController {
     let model = IslandViewModel()
     private let activity: DesktopActivity
     private let web: WebActivity
-    private let codex: CodexStore
+    private let codex: ChatStore
+    private let claude: ChatStore
     private let settings: AppSettings
     private let panel = IslandPanel()
     private let container = IslandContainerView()
@@ -44,15 +45,16 @@ final class IslandController {
     private let resizeHandles: [ResizeHandleView] = [.left, .right, .bottom, .bottomLeft, .bottomRight].map { ResizeHandleView(edge: $0) }
     var onOpenSettings: (() -> Void)?
 
-    init(activity: DesktopActivity, web: WebActivity, codex: CodexStore, settings: AppSettings) {
+    init(activity: DesktopActivity, web: WebActivity, codex: ChatStore, claude: ChatStore, settings: AppSettings) {
         self.activity = activity
         self.web = web
         self.codex = codex
+        self.claude = claude
         self.settings = settings
     }
 
     func start() {
-        let root = IslandRootView(model: model, web: web, codex: codex, settings: settings)
+        let root = IslandRootView(model: model, web: web, codex: codex, claude: claude, settings: settings)
         let hosting = NSHostingView(rootView: root)
         hostingView = hosting
         hosting.sizingOptions = [] // the controller, not SwiftUI, decides the window size
@@ -324,13 +326,14 @@ final class IslandController {
         model.isHovering = isMouseOverPanel
         if focusComposer { focus() }
         let shown = indicator
-        let request = codex.approvals.first?.id ?? (settings.claudeStatus && settings.isEnabled(.claude) ? activity.waiting.first?.id : nil)
+        let request = codex.approvals.first?.id ?? claude.approvals.first?.id ?? (settings.claudeStatus && settings.isEnabled(.claude) ? activity.waiting.first?.id : nil)
         let newRequest = shown.kind == .attention && request != lastRequestShown
         lastRequestShown = request
         if shown.kind == .completed || newRequest, let target = shown.target { jump(to: target, mayReload: false) }
         activity.markSeen()
         web.markAllSeen()
         codex.markFinishedSeen()
+        claude.markFinishedSeen()
         installOutsideClickMonitor()
     }
 
@@ -347,6 +350,9 @@ final class IslandController {
         case .codex(let id):
             select(.codex)
             Task { await codex.open(id) }
+        case .claudeCode(let id):
+            select(.claude)
+            Task { await claude.open(id) }
         case .claude(let bridge):
             select(.claude)
             if let bridge, let url = URL(string: "https://claude.ai/code/\(bridge)") {
@@ -659,6 +665,9 @@ final class IslandController {
         if let waiting = codex.approvals.first {
             return IslandIndicator(kind: .attention, source: WebTab.codex.id, target: .codex(threadID: waiting.threadID))
         }
+        if let waiting = claude.approvals.first {
+            return IslandIndicator(kind: .attention, source: WebTab.claude.id, target: .claudeCode(threadID: waiting.threadID))
+        }
         let claudeOn = settings.claudeStatus && settings.isEnabled(.claude)
         let desktop = claudeOn ? activity.indicator : IslandIndicator()
         if desktop.kind == .attention { return desktop }
@@ -666,7 +675,8 @@ final class IslandController {
         if let finishFlash { return finishFlash }
         var busy = web.busyTabs
         // The Claude tab shows the same Desktop chats (Remote Control): don't count a running chat twice.
-        if desktop.kind == .running { busy.remove(WebTab.claude.id) }
+        // (When the tab runs Claude Code itself, its chats are its own and count separately.)
+        if desktop.kind == .running, !settings.claudeTabNative { busy.remove(WebTab.claude.id) }
         if desktop.kind == .running || !busy.isEmpty {
             return IslandIndicator(kind: .running, activeCount: desktop.activeCount + busy.count,
                                    source: desktop.kind == .running ? nil : busy.sorted().first)
@@ -674,6 +684,9 @@ final class IslandController {
         if desktop.kind == .completed { return desktop }
         if web.unseenDone.contains(WebTab.codex.id), let thread = codex.unseenFinished {
             return IslandIndicator(kind: .completed, source: WebTab.codex.id, title: thread.title, target: .codex(threadID: thread.id))
+        }
+        if web.unseenDone.contains(WebTab.claude.id), let thread = claude.unseenFinished {
+            return IslandIndicator(kind: .completed, source: WebTab.claude.id, title: thread.title, target: .claudeCode(threadID: thread.id))
         }
         if let done = web.unseenDone.sorted().first {
             return IslandIndicator(kind: .completed, source: done, target: .tab(done))

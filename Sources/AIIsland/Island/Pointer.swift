@@ -13,6 +13,7 @@ final class Pointer {
     private var monitors: [Any] = []
     private var wasInside = false
     private var showingHand = false
+    private var wasActiveInside = false
     private let sensors = NSHashTable<HoverSensorView>.weakObjects()
 
     func start() {
@@ -35,8 +36,10 @@ final class Pointer {
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
         wasInside = false
+        wasActiveInside = false
         if isInside { isInside = false; onInsideChanged?(false) }
         if showingHand { NSCursor.arrow.set(); showingHand = false }
+        BackgroundCursor.setActive(false)
         sensors.allObjects.forEach { $0.set(false) }
     }
 
@@ -46,7 +49,11 @@ final class Pointer {
         guard let panel else { return }
         let mouse = NSEvent.mouseLocation
         let inside = panel.frame.contains(mouse)
-        if inside, NSEvent.pressedMouseButtons == 0 {
+        let pressed = NSEvent.pressedMouseButtons != 0
+        // Our cursor may show only over the island (or while dragging something that started there,
+        // like a resize). Elsewhere the app in front owns it.
+        if inside, !pressed {
+            BackgroundCursor.setActive(true)
             // Coming from another app, its cursor (even an invisible one, e.g. over a video) would stay.
             if !wasInside, !overResizeEdge(mouse, panel) { NSCursor.arrow.set() }
             BackgroundCursor.reveal()
@@ -57,6 +64,12 @@ final class Pointer {
         if inside != wasInside { isInside = inside; onInsideChanged?(inside) }
         wasInside = inside
         updateHand(mouse, panel)
+        if !inside, !pressed {
+            // Leaving: hand the app underneath a plain arrow once, then stop touching its cursor.
+            if wasActiveInside { NSCursor.arrow.set() }
+            BackgroundCursor.setActive(false)
+        }
+        wasActiveInside = inside
     }
 
     /// Pointing hand over anything clickable.

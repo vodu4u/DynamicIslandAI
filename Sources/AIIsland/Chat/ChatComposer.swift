@@ -2,21 +2,31 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum CodexTheme {
+enum ChatTheme {
     static let background = Color(white: 0.1)
     static let field = Color(white: 0.19)
     static let fieldBorder = Color(white: 0.27)
     /// Widest comfortable line of text; wider islands centre the conversation.
     static let column: CGFloat = 760
-    static let text = Color(white: 0.93)
+    static let text = Color(white: 0.875) // #dfdfdf, as Codex
     static let accentNS = NSColor(red: 0.36, green: 0.55, blue: 0.94, alpha: 1)
     static let accent = Color(red: 0.36, green: 0.55, blue: 0.94)
+
+    /// Reading text, set like the Codex app: the system font, lines 8pt taller than the text.
+    static let textSize: CGFloat = 14
+    static let lineSpacing: CGFloat = 5.5
+    /// "Ran 3 commands ›", "Edited a file ›": about the text's size, quieter.
+    static let stepSize: CGFloat = 13.5
+    static func prose(serif: Bool, size: CGFloat = textSize, weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight, design: serif ? .serif : .default)
+    }
 }
 
 /// The message box and, under it, model / permissions / usage — laid out like Claude's.
 /// Its own view: typing redraws only this, not the conversation above.
-struct CodexComposer: View {
-    @Bindable var store: CodexStore
+struct ChatComposer: View {
+    @Environment(\.chatAccent) private var accent
+    @Bindable var store: ChatStore
     let model: IslandViewModel
     var active = true
     let onSent: () -> Void
@@ -26,7 +36,7 @@ struct CodexComposer: View {
     @State private var focused = false
     @State private var hovering = false
     @State private var focusToken = 0
-    @State private var matches: [CodexFileMatch] = []
+    @State private var matches: [ChatFileMatch] = []
     @State private var matchIndex = 0
     @State private var dropTargeted = false
 
@@ -36,8 +46,14 @@ struct CodexComposer: View {
         !(store.drafts[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty
     }
 
+    enum SendMode { case send, queue, fork }
+
     var body: some View {
         VStack(spacing: 5) {
+            if let waiting = store.queued[key], !waiting.isEmpty {
+                QueuedList(items: waiting, running: running,
+                           sendNow: { store.sendNow($0, in: key) }, remove: { store.unqueue($0, in: key) })
+            }
             field
                 .overlay(alignment: .topLeading) {
                     if !matches.isEmpty {
@@ -48,7 +64,7 @@ struct CodexComposer: View {
                 }
             ComposerOptions(store: store, threadID: key)
         }
-        .frame(maxWidth: CodexTheme.column + 20)
+        .frame(maxWidth: ChatTheme.column + 20)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 14).padding(.bottom, 7).padding(.top, 2)
         .onChange(of: store.selectedID, initial: true) { if active { focusToken += 1 }; images = []; matches = [] }
@@ -103,9 +119,10 @@ struct CodexComposer: View {
                 ComposerField(text: Binding(get: { store.drafts[key] ?? "" }, set: { store.drafts[key] = $0 }),
                               height: $textHeight,
                               isFocused: $focused,
-                              placeholder: running ? "↩ to add to the running task" : "Ask Codex…  @ for files",
+                              placeholder: running ? store.info.runningHint : "Ask \(store.info.name)…  @ for files",
                               focusToken: focusToken,
-                              onSubmit: send,
+                              onSubmit: { send() },
+                              onQueue: { send(.queue) },
                               onAttachImages: attach,
                               onType: { model.lastKeystroke = Date(); model.composerFocused = true },
                               onArrowUpWhenEmpty: recallLast,
@@ -125,19 +142,30 @@ struct CodexComposer: View {
                     }
                     .buttonStyle(SoftButtonStyle(radius: 8, horizontal: 0, vertical: 0)).help("Stop (Esc)")
                 }
+                if canSend, store.selected != nil {
+                    Menu {
+                        Button(running ? "Send now   ↩" : "Send   ↩", systemImage: "return") { send() }
+                        if running { Button("Queue   ⌘↩", systemImage: "text.line.last.and.arrowtriangle.forward") { send(.queue) } }
+                        Button("Fork with this prompt", systemImage: "arrow.triangle.branch") { send(.fork) }
+                    } label: {
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).frame(width: 14, height: 26)
+                    }
+                    .softMenu(SoftButtonStyle(radius: 8, horizontal: 0, vertical: 0))
+                    .help(running ? "Send now, queue, or fork into a new chat" : "Send, or fork into a new chat")
+                }
                 if !running || canSend {
-                    Button(action: send) {
+                    Button { send() } label: {
                         Image(systemName: "return").font(.system(size: 13, weight: .medium)).frame(width: 26, height: 26)
                     }
                     .buttonStyle(SoftButtonStyle(radius: 8, horizontal: 0, vertical: 0, selected: canSend))
-                    .disabled(!canSend).help("Send (↩) · new line ⇧↩")
+                    .disabled(!canSend).help(running ? "Add to the running task (↩) · queue ⌘↩" : "Send (↩) · new line ⇧↩")
                 }
             }
         }
         .padding(.horizontal, 9).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(CodexTheme.field))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ChatTheme.field))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .stroke(dropTargeted ? CodexTheme.accent : focused ? Color(white: 0.4) : hovering ? Color(white: 0.34) : CodexTheme.fieldBorder, lineWidth: 1))
+            .stroke(dropTargeted ? accent : focused ? Color(white: 0.4) : hovering ? Color(white: 0.34) : ChatTheme.fieldBorder, lineWidth: 1))
         .animation(.easeOut(duration: 0.12), value: focused)
         .animation(.easeOut(duration: 0.12), value: hovering)
         .contentShape(Rectangle())
@@ -145,7 +173,7 @@ struct CodexComposer: View {
         .onPointerHover { hovering = $0 }
     }
 
-    private func send() {
+    private func send(_ mode: SendMode = .send) {
         guard canSend else { return }
         let text = store.drafts[key] ?? "", attached = images
         store.drafts[key] = ""
@@ -153,7 +181,12 @@ struct CodexComposer: View {
         onSent()
         let chat = key
         Task {
-            guard await !store.send(text, images: attached) else { return }
+            let sent = switch mode {
+            case .send: await store.send(text, images: attached)
+            case .queue: await store.queue(text, images: attached)
+            case .fork: await store.fork(with: text, images: attached)
+            }
+            guard !sent else { return }
             // Give the message back instead of losing it.
             if (store.drafts[chat] ?? "").isEmpty { store.drafts[chat] = text }
             if key == chat, images.isEmpty { images = attached }
@@ -199,7 +232,7 @@ struct CodexComposer: View {
         matchIndex = 0
     }
 
-    private func insertMention(_ file: CodexFileMatch) {
+    private func insertMention(_ file: ChatFileMatch) {
         guard let query = mention else { return }
         store.drafts[key] = String((store.drafts[key] ?? "").dropLast(query.count + 1)) + "`\(file.path)` "
         matches = []
@@ -281,7 +314,7 @@ private struct Thumbnail: View {
 
 /// Under the box, on the right: model + effort, permissions, context ring.
 private struct ComposerOptions: View {
-    @Bindable var store: CodexStore
+    @Bindable var store: ChatStore
     let threadID: String
 
     var body: some View {
@@ -322,18 +355,18 @@ private struct ComposerOptions: View {
                 .softMenu().help("Model and reasoning effort")
             }
             Menu {
-                ForEach(CodexPermissions.allCases) { p in
-                    Toggle(isOn: Binding(get: { p == store.permissions }, set: { _ in store.permissions = p })) {
+                ForEach(store.info.permissions) { p in
+                    Toggle(isOn: Binding(get: { p.id == store.permissionID }, set: { _ in store.permissionID = p.id })) {
                         Label(p.label, systemImage: p.symbol)
                         Text(p.detail)
                     }
                 }
             } label: {
-                Text(store.permissions.label)
-                    .foregroundStyle(store.permissions == .full ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
+                Text(store.permission.label)
+                    .foregroundStyle(store.permission.risky ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
             }
-            .softMenu().help(store.permissions.detail)
-            UsageRing(usage: store.tokenUsage[threadID], limits: store.limits)
+            .softMenu().help(store.permission.detail)
+            UsageRing(usage: store.tokenUsage[threadID], limits: store.limits) { store.showingLimits = true }
         }
         .font(.system(size: 12.5))
     }
@@ -343,8 +376,10 @@ private struct ComposerOptions: View {
 
 /// How full the chat's context is; hover for tokens and plan limits.
 private struct UsageRing: View {
-    let usage: CodexTokenUsage?
-    let limits: [CodexLimit]
+    @Environment(\.chatAccent) private var accent
+    let usage: ChatTokenUsage?
+    let limits: [ChatLimit]
+    let showAll: () -> Void
     @State private var hovering = false
 
     private var fraction: Double {
@@ -356,7 +391,7 @@ private struct UsageRing: View {
         ZStack {
             Circle().stroke(Color.white.opacity(hovering ? 0.32 : 0.2), lineWidth: 2)
             Circle().trim(from: 0, to: max(fraction, usage == nil ? 0 : 0.02))
-                .stroke(fraction > 0.85 ? Color.orange : CodexTheme.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .stroke(fraction > 0.85 ? Color.orange : accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .animation(.easeOut(duration: 0.3), value: fraction)
         }
@@ -364,7 +399,8 @@ private struct UsageRing: View {
         .padding(6)
         .contentShape(Rectangle())
         .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(hovering ? 0.08 : 0)))
-        .onPointerHover { hovering = $0 }
+        .onPointerHover(clickable: true) { hovering = $0 }
+        .onTapGesture(perform: showAll)
         .overlay(alignment: .bottomTrailing) {
             if hovering {
                 card.fixedSize().offset(y: -32).allowsHitTesting(false).transition(.opacity)
@@ -382,6 +418,7 @@ private struct UsageRing: View {
                 line("Context", "Nothing yet")
             }
             ForEach(limits) { limit in line("\(limit.label) limit", "\(limit.leftPercent)% left") }
+            Text("Click to see all limits").font(.system(size: 10.5)).foregroundStyle(.tertiary)
         }
         .font(.system(size: 11.5)).monospacedDigit()
         .padding(.horizontal, 11).padding(.vertical, 9)
@@ -398,5 +435,36 @@ private struct UsageRing: View {
     static func short(_ n: Int) -> String {
         n >= 1_000_000 ? String(format: "%.1fM", Double(n) / 1_000_000)
             : n >= 1000 ? String(format: "%.1fk", Double(n) / 1000) : "\(n)"
+    }
+}
+
+/// Messages waiting for the running task to finish, above the message box.
+private struct QueuedList: View {
+    let items: [ChatQueued]
+    let running: Bool
+    let sendNow: (ChatQueued) -> Void
+    let remove: (ChatQueued) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(items) { item in
+                HStack(spacing: 6) {
+                    Image(systemName: "text.line.last.and.arrowtriangle.forward").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Text(item.text.isEmpty ? "\(item.images.count) image(s)" : item.text.replacingOccurrences(of: "\n", with: " "))
+                        .lineLimit(1).truncationMode(.tail).foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Button { sendNow(item) } label: { Image(systemName: "arrow.up") }
+                        .buttonStyle(SoftButtonStyle(radius: 6, horizontal: 5, vertical: 3))
+                        .help(running ? "Send now, into the running task" : "Send now")
+                    Button { remove(item) } label: { Image(systemName: "xmark") }
+                        .buttonStyle(SoftButtonStyle(radius: 6, horizontal: 5, vertical: 3)).help("Remove from the queue")
+                }
+                .font(.system(size: 11.5))
+            }
+            Text(running ? "Sent when the current task finishes" : "Stopped — send them when you're ready")
+                .font(.system(size: 10.5)).foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05)))
     }
 }
