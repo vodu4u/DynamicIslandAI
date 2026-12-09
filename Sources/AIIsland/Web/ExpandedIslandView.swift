@@ -29,7 +29,7 @@ struct ExpandedIslandView: View {
                 let beside = notesOpen && !notesExpanded && total - width >= 420
                 ZStack(alignment: .trailing) {
                 ZStack {
-                    if settings.visibleTabs.isEmpty { EmptyIslandView(settings: settings, model: model) }
+                    if settings.visibleTabs.isEmpty { NewTabPage(settings: settings, model: model) }
                     let selected = settings.selectedTab
                     ForEach(settings.visibleTabs.filter { $0 == selected || model.liveTabs.contains($0.id) }) { tab in
                         let active = tab == selected
@@ -50,6 +50,13 @@ struct ExpandedIslandView: View {
                     }
                 }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay {
+                        // "+": the new-tab page over the open tab (which keeps running behind it).
+                        if addingTab, !settings.visibleTabs.isEmpty {
+                            NewTabPage(settings: settings, model: model) { withAnimation(.easeOut(duration: 0.15)) { addingTab = false } }
+                                .transition(.opacity)
+                        }
+                    }
                     .clipped()
                     .padding(.trailing, beside ? width : 0)
                     if notesOpen {
@@ -86,14 +93,6 @@ struct ExpandedIslandView: View {
                 ImageViewer(url: url) { withAnimation(.easeOut(duration: 0.15)) { model.viewedImage = nil } }
             }
         }
-        .overlay {
-            if addingTab {
-                ZStack {
-                    Color.black.opacity(0.5).onTapGesture { addingTab = false }
-                    AddTabForm(settings: settings) { addingTab = false }
-                }
-            }
-        }
         .contentShape(Rectangle())
         .simultaneousGesture(TapGesture().onEnded { model.makeKey() })
     }
@@ -123,11 +122,13 @@ struct ExpandedIslandView: View {
     /// The strip next to the camera housing: controls sit left/right of the physical notch.
     private var header: some View {
         HStack(spacing: 10) {
-            WebAppSwitcher(settings: settings, web: web) {
-                model.makeKey() // the form's text fields need keyboard focus
-                addingTab = true
+            WebAppSwitcher(settings: settings, web: web, adding: addingTab) {
+                model.makeKey() // the page's text fields need keyboard focus
+                withAnimation(.easeOut(duration: 0.15)) { addingTab = true }
             } onReload: { tab in
                 if tab.isNative { Task { await chatStore(tab).refreshThreads() } } else { RemoteWebViewPool.shared.reload(tab.url) }
+            } onPick: {
+                if addingTab { withAnimation(.easeOut(duration: 0.15)) { addingTab = false } }
             }
             Spacer(minLength: model.geometry.notchWidth + 16)
             // Built into the island | found on this Mac (engines, MCP).

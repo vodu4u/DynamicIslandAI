@@ -103,8 +103,12 @@ enum TabIcons {
 struct WebAppSwitcher: View {
     @Bindable var settings: AppSettings
     let web: WebActivity
+    /// The "+" page is open.
+    var adding = false
     var onAdd: () -> Void = {}
     var onReload: (WebTab) -> Void = { _ in }
+    /// A tab was clicked (also the open one: it leaves the "+" page).
+    var onPick: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 4) {
@@ -113,13 +117,14 @@ struct WebAppSwitcher: View {
             // Built in (Claude, Codex) | added by the user, and "+".
             ForEach(tabs) { button(for: $0) }
             // With no tabs the island itself is the new-tab page: "+" shows as that page's tab.
-            AddTabButton(selected: tabs.isEmpty, action: { if !tabs.isEmpty { onAdd() } })
+            AddTabButton(selected: tabs.isEmpty || adding, action: { if !tabs.isEmpty { onAdd() } })
         }
     }
 
     private func button(for tab: WebTab) -> some View {
-        WebTabButton(tab: tab, selected: settings.selectedTab.id == tab.id, busy: web.busyTabs.contains(tab.id)) {
+        WebTabButton(tab: tab, selected: !adding && settings.selectedTab.id == tab.id, busy: web.busyTabs.contains(tab.id)) {
             settings.selectedTab = tab
+            onPick()
         } reload: {
             onReload(tab)
         } remove: {
@@ -245,157 +250,189 @@ struct AgentPreset: Identifiable, Hashable {
     }
 }
 
-/// Inline form (inside the island, so typing works in the non-activating panel) to add a tab:
-/// an AI agent (Claude, Codex, or any ACP agent) or a web page.
-struct AddTabForm: View {
+/// The "+" page, and the island when it has no tabs: add an AI agent or a web page.
+/// Liquid Glass on macOS 26; the same layout on frosted material before it.
+struct NewTabPage: View {
     @Bindable var settings: AppSettings
-    let close: () -> Void
-    @State private var agent = true
+    let model: IslandViewModel
+    /// Back to the open tab (nil when there's no tab to go back to).
+    var close: (() -> Void)?
+    @AppStorage("newTabAgent") private var agent = true
     @State private var address = ""
     @State private var name = ""
     @State private var command = ""
-    @State private var picked: String?
+    @State private var other = false
     @State private var invalid = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("New tab").font(.system(size: 14, weight: .semibold))
-            Picker("", selection: $agent) {
-                Text("AI agent").tag(true)
-                Text("Web page").tag(false)
+        ZStack {
+            // A soft glow behind, so the glass has something to bend.
+            RadialGradient(colors: [ChatTheme.accent.opacity(0.22), .clear], center: .init(x: 0.5, y: 0.05), startRadius: 10, endRadius: 520)
+            RadialGradient(colors: [Color.purple.opacity(0.12), .clear], center: .init(x: 0.85, y: 0.9), startRadius: 10, endRadius: 420)
+            ScrollView {
+                VStack(spacing: 22) {
+                    VStack(spacing: 6) {
+                        Text("New tab").font(.system(size: 26, weight: .medium, design: .serif))
+                        Text(agent ? "An AI that works on this Mac, in the chat screen you know." : "Any site as a tab, signed in like in a browser.")
+                            .font(.system(size: 12.5)).foregroundStyle(.secondary)
+                    }
+                    switcher
+                    Group { if agent { agents } else { webPage } }
+                        .frame(maxWidth: 560)
+                    if invalid {
+                        Text(agent ? "Type the command that starts the agent." : "That doesn't look like a web address.")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                    if let close { Button("Back to the tab", action: close).buttonStyle(SoftButtonStyle()).font(.system(size: 12)) }
+                }
+                .padding(.horizontal, 30).padding(.vertical, 34)
+                .frame(maxWidth: .infinity)
             }
-            .pickerStyle(.segmented).labelsHidden()
-            if agent { agentForm } else { webForm }
-            if invalid {
-                Text(agent ? "Pick an agent or type the command that starts it." : "That doesn't look like a web address.")
-                    .font(.caption).foregroundStyle(.orange)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel", action: close)
-                Button("Add", action: add).buttonStyle(.borderedProminent)
-            }
+            .scrollIndicators(.never)
         }
-        .padding(20)
-        .frame(width: 380)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color.surface(0.12)))
-        .onChange(of: agent) { invalid = false }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(ChatTheme.background)
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded { model.makeKey() }) // typing needs keyboard focus
+        .onChange(of: agent) { invalid = false; other = false }
     }
+
+    // MARK: AI agent / Web page
+
+    private var switcher: some View {
+        HStack(spacing: 2) {
+            segment("AI agent", symbol: "sparkles", on: agent) { agent = true }
+            segment("Web page", symbol: "globe", on: !agent) { agent = false }
+        }
+        .padding(3)
+        .glassBackground(Capsule())
+    }
+
+    private func segment(_ title: String, symbol: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button { withAnimation(.easeOut(duration: 0.18)) { action() } } label: {
+            Label(title, systemImage: symbol)
+                .font(.system(size: 13, weight: on ? .semibold : .regular))
+                .padding(.horizontal, 16).padding(.vertical, 7)
+                .foregroundStyle(on ? Color.ink : Color.ink.opacity(0.6))
+                .background(Capsule().fill(Color.ink.opacity(on ? 0.14 : 0)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onPointerHover(clickable: !on) { _ in }
+    }
+
+    // MARK: Agents
 
     private var hiddenBuiltIns: [WebTab] { WebTab.builtIns.filter { !settings.isEnabled($0) } }
 
-    @ViewBuilder private var agentForm: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(hiddenBuiltIns) { tab in
-                choice(tab.title, detail: "Built in", id: tab.id) { name = tab.title; command = "" }
+    private var agents: some View {
+        VStack(spacing: 12) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10)], spacing: 10) {
+                ForEach(hiddenBuiltIns) { tab in
+                    card(tab.title, detail: "Built in", icon: TabIcons.icon(for: tab), symbol: "sparkles") {
+                        settings.setEnabled(tab, true)
+                        settings.selectedTab = tab
+                        close?()
+                    }
+                }
+                ForEach(AgentPreset.all) { p in
+                    card(p.name, detail: p.command, icon: nil, symbol: AgentPreset.symbol(for: .agent(title: p.name, command: p.command))) {
+                        settings.addCustomTab(.agent(title: p.name, command: p.command))
+                        close?()
+                    }
+                    .help("Needs \(p.name) on this Mac (\(p.note)), signed in once in Terminal")
+                }
+                card("Other agent", detail: "Any agent that speaks ACP", icon: nil, symbol: "terminal") {
+                    withAnimation(.easeOut(duration: 0.15)) { other = true }
+                }
             }
-            ForEach(AgentPreset.all) { p in
-                choice(p.name, detail: p.command, id: p.id) { name = p.name; command = p.command }
+            if other {
+                VStack(spacing: 8) {
+                    field("Command, e.g. gemini --acp", text: $command)
+                    field("Name (optional)", text: $name)
+                    addButton("Add agent")
+                }
+                .frame(maxWidth: 340)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
-            choice("Other agent…", detail: "Any agent that speaks ACP", id: "other") { name = ""; command = "" }
-        }
-        if picked != nil, !hiddenBuiltIns.contains(where: { $0.id == picked }) {
-            TextField("Command, e.g. gemini --acp", text: $command).textFieldStyle(.roundedBorder).onSubmit(add)
-            TextField("Name", text: $name).textFieldStyle(.roundedBorder).onSubmit(add)
-            Text(AgentPreset.all.first { $0.id == picked }.map { "Runs on this Mac with your own sign-in. Not installed yet? \($0.note)" }
-                 ?? "It runs on this Mac in the chat's folder, started with this command.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Agents run on this Mac with your own sign-in, in the chat's project folder.")
+                .font(.system(size: 11.5)).foregroundStyle(.tertiary)
         }
     }
 
-    private func choice(_ title: String, detail: String, id: String, fill: @escaping () -> Void) -> some View {
-        Button {
-            picked = id
-            invalid = false
-            fill()
-        } label: {
-            HStack {
-                Image(systemName: picked == id ? "largecircle.fill.circle" : "circle").foregroundStyle(picked == id ? Color.accentColor : .secondary)
-                Text(title)
-                Spacer()
-                Text(detail).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+    private func card(_ title: String, detail: String, icon: NSImage?, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Group {
+                    if let icon { Image(nsImage: icon).resizable().interpolation(.high).frame(width: 26, height: 26) }
+                    else { Image(systemName: symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(Color.ink.opacity(0.85)).frame(width: 26, height: 26) }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1).foregroundStyle(Color.ink)
+                    Text(detail).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Color.ink.opacity(0.55)).lineLimit(1)
+                }
+                Spacer(minLength: 0)
             }
-            .padding(.vertical, 4).padding(.horizontal, 6)
-            .contentShape(Rectangle())
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassBackground(RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
+        .onPointerHover(clickable: true) { _ in }
     }
 
-    @ViewBuilder private var webForm: some View {
-        TextField("Address, e.g. discord.com/app", text: $address)
-            .textFieldStyle(.roundedBorder)
+    // MARK: Web page
+
+    private var webPage: some View {
+        VStack(spacing: 8) {
+            field("Address, e.g. discord.com/app", text: $address)
+            field("Name (optional)", text: $name)
+            addButton("Add tab")
+        }
+        .frame(maxWidth: 340)
+    }
+
+    private func field(_ placeholder: String, text: Binding<String>) -> some View {
+        TextField(placeholder, text: text)
+            .textFieldStyle(.plain).font(.system(size: 13)).foregroundStyle(Color.ink)
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .glassBackground(RoundedRectangle(cornerRadius: 11, style: .continuous))
             .onSubmit(add)
-        TextField("Name (optional)", text: $name)
-            .textFieldStyle(.roundedBorder)
-            .onSubmit(add)
+    }
+
+    private func addButton(_ title: String) -> some View {
+        Button(action: add) {
+            Text(title).font(.system(size: 13, weight: .medium)).frame(maxWidth: .infinity).padding(.vertical, 3)
+        }
+        .buttonStyle(PillButtonStyle(prominent: true))
+        .disabled((agent ? command : address).trimmingCharacters(in: .whitespaces).isEmpty)
     }
 
     private func add() {
         if agent {
-            if let builtIn = hiddenBuiltIns.first(where: { $0.id == picked }) {
-                settings.setEnabled(builtIn, true)
-                settings.selectedTab = builtIn
-                return close()
-            }
             let cmd = command.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard picked != nil, !cmd.isEmpty else { invalid = true; return }
+            guard !cmd.isEmpty else { invalid = true; return }
             let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
             settings.addCustomTab(.agent(title: title.isEmpty ? String(cmd.split(separator: " ")[0]) : title, command: cmd))
         } else {
             guard let tab = WebTab.custom(title: name, address: address) else { invalid = true; return }
             settings.addCustomTab(tab)
         }
-        close()
+        address = ""; name = ""; command = ""; invalid = false; other = false
+        close?()
     }
 }
 
-/// The island with no tabs at all (every AI turned off): a place to add the first site.
-struct EmptyIslandView: View {
-    @Bindable var settings: AppSettings
-    let model: IslandViewModel
-    @State private var address = ""
-    @State private var name = ""
-    @State private var invalid = false
-
-    var body: some View {
-        VStack(spacing: 18) {
-            VStack(spacing: 6) {
-                Text("Start building something new").font(.system(size: 24, weight: .medium, design: .serif))
-                Text("Add any site as a tab, or turn on Claude or Codex in Settings → AI.")
-                    .font(.system(size: 12.5)).foregroundStyle(.secondary)
-            }
-            VStack(spacing: 8) {
-                field("Address, e.g. discord.com/app", text: $address)
-                field("Name (optional)", text: $name)
-                if invalid { Text("That doesn't look like a web address.").font(.caption).foregroundStyle(.orange) }
-                Button(action: add) {
-                    Text("Add tab").font(.system(size: 13, weight: .medium)).frame(maxWidth: .infinity).padding(.vertical, 3)
-                }
-                .buttonStyle(PillButtonStyle(prominent: true))
-                .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-            .frame(width: 320)
+extension View {
+    /// Liquid Glass (macOS 26), frosted material before it.
+    @ViewBuilder func glassBackground<S: Shape>(_ shape: S, interactive: Bool = false) -> some View {
+        if #available(macOS 26.0, *) {
+            // A faint fill and edge under the glass keep the shape readable on a flat dark island.
+            self.background(shape.fill(Color.ink.opacity(0.05))).overlay(shape.stroke(Color.ink.opacity(0.1)))
+                .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+        } else {
+            self.background(shape.fill(.ultraThinMaterial)).overlay(shape.stroke(Color.ink.opacity(0.12)))
         }
-        .padding(30)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-    }
-
-    private func field(_ placeholder: String, text: Binding<String>) -> some View {
-        TextField(placeholder, text: text)
-            .textFieldStyle(.plain).font(.system(size: 13))
-            .padding(.horizontal, 11).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.ink.opacity(0.07)))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.ink.opacity(0.12)))
-            .simultaneousGesture(TapGesture().onEnded { model.makeKey() }) // typing needs keyboard focus
-            .onSubmit(add)
-    }
-
-    private func add() {
-        guard let tab = WebTab.custom(title: name, address: address) else { invalid = true; return }
-        settings.addCustomTab(tab)
-        address = ""
-        name = ""
-        invalid = false
     }
 }

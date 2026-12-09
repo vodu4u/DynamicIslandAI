@@ -154,8 +154,8 @@ enum Diagnostics {
         }
         if let i = CommandLine.arguments.firstIndex(of: "--diag-addtab"), i + 1 < CommandLine.arguments.count {
             Task {
-                let size = NSSize(width: 440, height: 520)
-                let host = NSHostingView(rootView: AddTabForm(settings: .shared, close: {}).frame(width: size.width, height: size.height)
+                let size = NSSize(width: 900, height: 560)
+                let host = NSHostingView(rootView: NewTabPage(settings: .shared, model: IslandViewModel(), close: {}).frame(width: size.width, height: size.height)
                     .background(Color.black).environment(\.colorScheme, .dark))
                 let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -3000, y: -3000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
                 window.appearance = NSAppearance(named: .darkAqua)
@@ -272,7 +272,7 @@ enum Diagnostics {
         if let i = CommandLine.arguments.firstIndex(of: "--diag-settings"), i + 1 < CommandLine.arguments.count {
             Task {
                 do { // the island with no tabs
-                    let host = NSHostingView(rootView: EmptyIslandView(settings: .shared, model: IslandViewModel())
+                    let host = NSHostingView(rootView: NewTabPage(settings: .shared, model: IslandViewModel())
                         .frame(width: 700, height: 420).background(Color.black).environment(\.colorScheme, .dark))
                     let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 700, height: 420), styleMask: [.borderless], backing: .buffered, defer: false)
                     window.contentView = host
