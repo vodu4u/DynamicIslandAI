@@ -43,7 +43,8 @@ enum Diagnostics {
                 // AIISLAND_DIAG_THEME=light, AIISLAND_DIAG_SCALE=1.2: how it looks with other settings.
                 let env = ProcessInfo.processInfo.environment
                 let light = env["AIISLAND_DIAG_THEME"] == "light"
-                let savedScale = AppSettings.shared.textScale
+                let savedScale = AppSettings.shared.textScale, savedTheme = AppSettings.shared.theme
+                if let theme = env["AIISLAND_DIAG_THEME"] { AppSettings.shared.theme = theme }
                 if let scale = env["AIISLAND_DIAG_SCALE"].flatMap(Double.init) { AppSettings.shared.textScale = scale }
                 let host = NSHostingView(rootView: view.environment(\.chatAccent, store.info.accent)
                     .frame(width: size.width, height: size.height).background(ChatTheme.background).environment(\.colorScheme, light ? .light : .dark))
@@ -57,6 +58,7 @@ enum Diagnostics {
                     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
                 }
                 AppSettings.shared.textScale = savedScale
+                AppSettings.shared.theme = savedTheme
                 if full { for p in store.pins where !saved.contains(p.id) { store.unpin(p.id) } }
                 exit(0)
             }
@@ -146,6 +148,33 @@ enum Diagnostics {
                     print("chat page:", u, LastChat.isChat(URL(string: u)!))
                 }
                 print("latest on GitHub:", await Updater.latest() ?? "failed")
+                exit(0)
+            }
+            return true
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-notes-look"), i + 1 < CommandLine.arguments.count {
+            // The notebook in AIISLAND_NOTES_DIR as it is, on AIISLAND_DIAG_THEME (dark, gray, light).
+            Task {
+                let theme = ProcessInfo.processInfo.environment["AIISLAND_DIAG_THEME"] ?? "dark"
+                let saved = AppSettings.shared.theme
+                AppSettings.shared.theme = theme
+                let light = theme == "light"
+                let model = IslandViewModel()
+                let size = NSSize(width: 340, height: 620)
+                let host = NSHostingView(rootView: NotesPanel(model: model, expanded: false, toggleExpanded: {}, close: {})
+                    .frame(width: size.width, height: size.height)
+                    .background(IslandBackground(shape: IslandShape(topRadius: 0, bottomRadius: 0), glass: false, light: light, gray: theme == "gray"))
+                    .environment(\.colorScheme, light ? .light : .dark))
+                let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -3000, y: -3000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+                window.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
+                window.contentView = host
+                window.orderFrontRegardless()
+                try? await Task.sleep(for: .seconds(1.2))
+                if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+                }
+                AppSettings.shared.theme = saved
                 exit(0)
             }
             return true

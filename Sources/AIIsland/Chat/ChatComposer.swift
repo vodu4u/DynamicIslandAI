@@ -3,9 +3,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum ChatTheme {
-    static let background = Color.surface(0.1)
-    static let field = Color.surface(0.19)
-    static let fieldBorder = Color.line(0.27)
+    static var background: Color { Color.surface(0.1) }
+    static var field: Color { Color.surface(0.19) }
+    static var fieldBorder: Color { Color.line(0.27) }
+    /// Settings → Theme → Gray: the dark theme with its greys lifted to graphite
+    /// (read inside a view's body, so views redraw when it changes).
+    static var gray: Bool { AppSettings.shared.theme == "gray" }
+    /// A grey designed for the dark theme, on the chosen dark theme.
+    static func darkGrey(_ w: CGFloat, gray: Bool) -> CGFloat { gray ? min(1, 0.13 + w * 0.9) : w }
     /// Widest comfortable line of text; wider islands centre the conversation (grows with the text).
     static var column: CGFloat { 760 * scale }
     static let text = Color(nsColor: NSColor(name: nil) { $0.isDark ? NSColor(white: 0.875, alpha: 1) : NSColor(white: 0.1, alpha: 1) }) // #dfdfdf, as Codex
@@ -45,11 +50,17 @@ extension Color {
     /// A surface designed as grey `w` on the dark theme (0.1 = the chat's background, higher = raised);
     /// on the light theme the same step away from a near-white background.
     static func surface(_ w: CGFloat) -> Color {
-        Color(nsColor: NSColor(name: nil) { $0.isDark ? NSColor(white: w, alpha: 1) : NSColor(white: 0.985 - abs(w - 0.1) * 0.45, alpha: 1) })
+        let gray = ChatTheme.gray
+        return Color(nsColor: NSColor(name: nil) {
+            $0.isDark ? NSColor(white: ChatTheme.darkGrey(w, gray: gray), alpha: 1) : NSColor(white: 0.985 - abs(w - 0.1) * 0.45, alpha: 1)
+        })
     }
     /// A border designed as grey `w` on the dark theme.
     static func line(_ w: CGFloat) -> Color {
-        Color(nsColor: NSColor(name: nil) { $0.isDark ? NSColor(white: w, alpha: 1) : NSColor(white: 1.1 - w, alpha: 1) })
+        let gray = ChatTheme.gray
+        return Color(nsColor: NSColor(name: nil) {
+            $0.isDark ? NSColor(white: ChatTheme.darkGrey(w, gray: gray), alpha: 1) : NSColor(white: 1.1 - w, alpha: 1)
+        })
     }
     static func adaptive(dark: NSColor, light: NSColor) -> Color {
         Color(nsColor: NSColor(name: nil) { $0.isDark ? dark : light })

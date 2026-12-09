@@ -331,6 +331,7 @@ private struct AppearanceSettings: View {
             Section {
                 Picker("Theme", selection: $settings.theme) {
                     Text("Dark").tag("dark")
+                    Text("Gray").tag("gray")
                     Text("Light").tag("light")
                     Text("Match macOS").tag("system")
                 }

@@ -30,7 +30,7 @@ struct NotesEditor: NSViewRepresentable {
         tv.isAutomaticDashSubstitutionEnabled = false
         tv.isAutomaticTextReplacementEnabled = false
         tv.registerForDraggedTypes([.fileURL, .png, .tiff])
-        tv.typingAttributes = DraftStyle.base
+        tv.typingAttributes = NotesStyle.typing
         let scroll = ComposerScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -45,7 +45,6 @@ struct NotesEditor: NSViewRepresentable {
     func updateNSView(_ scroll: ComposerScrollView, context: Context) {
         if context.coordinator.lastScale != scale, let tv = scroll.documentView as? NotesTextView {
             context.coordinator.lastScale = scale
-            tv.typingAttributes = DraftStyle.base
             NotesStyle.apply(to: tv)
         }
         guard context.coordinator.lastToken != reloadToken, let tv = scroll.documentView as? NotesTextView else { return }
@@ -96,6 +95,18 @@ struct NotesEditor: NSViewRepresentable {
         func textView(_ textView: NSTextView, clickedOn cell: any NSTextAttachmentCellProtocol, in cellFrame: NSRect, at charIndex: Int) {
             guard let attachment = cell.attachment as? NoteImage, let url = NotesStore.url(for: attachment.path) else { return }
             model.viewedImage = url
+        }
+
+        /// Moving onto or off a line with ~~struck~~ text shows or hides its marks.
+        private var caretLine = -1
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let tv = notification.object as? NotesTextView, !tv.hasMarkedText() else { return }
+            let s = tv.string as NSString
+            let line = s.lineRange(for: NSRange(location: min(tv.selectedRange().location, s.length), length: 0))
+            guard line.location != caretLine else { return }
+            let wasStruck = caretLine >= 0 && caretLine < s.length && s.substring(with: s.lineRange(for: NSRange(location: caretLine, length: 0))).contains("~~")
+            caretLine = line.location
+            if wasStruck || s.substring(with: line).contains("~~") { NotesStyle.apply(to: tv) }
         }
 
         func focusChanged(_ focused: Bool) {
@@ -201,11 +212,66 @@ enum NotesStyle {
     private static let heading = try! NSRegularExpression(pattern: #"^(#{1,3}) +.*$"#, options: .anchorsMatchLines)
     private static let struck = try! NSRegularExpression(pattern: #"(~~)(?=\S)([^\n]+?)(?<=\S)(~~)"#)
 
+    /// Notes read in the regular weight (the chat's light text blends in on a dark panel).
+    static var font: NSFont { NSFont.systemFont(ofSize: ChatTheme.s(14), weight: .regular) }
+    static var typing: [NSAttributedString.Key: Any] {
+        var a = DraftStyle.base
+        a[.font] = font
+        (a[.paragraphStyle] as? NSParagraphStyle).map { p in
+            let m = p.mutableCopy() as! NSMutableParagraphStyle
+            m.lineSpacing = 3 * ChatTheme.scale; m.paragraphSpacing = 5 * ChatTheme.scale
+            a[.paragraphStyle] = m
+        }
+        return a
+    }
+
     static func apply(to view: NSTextView) {
         guard !view.hasMarkedText(), let storage = view.textStorage else { return }
         DraftStyle.apply(to: view)
         let s = storage.string as NSString
+        let all = NSRange(location: 0, length: s.length)
+        let scale = ChatTheme.scale
+        let caretLine = view.window?.firstResponder === view
+            ? s.lineRange(for: NSRange(location: min(view.selectedRange().location, s.length), length: 0))
+            : NSRange(location: NSNotFound, length: 0)
         storage.beginEditing()
+        // Regular weight, airier lines, a little room between items.
+        let light = DraftStyle.font
+        storage.enumerateAttribute(.font, in: all) { value, range, _ in
+            if let f = value as? NSFont, f.fontName == light.fontName, f.pointSize == light.pointSize { storage.addAttribute(.font, value: font, range: range) }
+        }
+        storage.enumerateAttribute(.paragraphStyle, in: all) { value, range, _ in
+            let p = ((value as? NSParagraphStyle) ?? .default).mutableCopy() as! NSMutableParagraphStyle
+            p.lineSpacing = 3 * scale
+            p.paragraphSpacing = 5 * scale
+            storage.addAttribute(.paragraphStyle, value: p, range: range)
+        }
+        // List numbers and bullets quieter than the text, wrapped lines under the text (measured in the new weight);
+        // a short line that opens a list ("Tasks", "Extras:") is its title.
+        var position = 0
+        while position < s.length {
+            let line = s.lineRange(for: NSRange(location: position, length: 0))
+            let text = s.substring(with: line).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let i = ListEditing.item(s, at: position) {
+                let prefix = NSRange(location: i.line.location, length: i.contentStart - i.line.location)
+                let p = NSMutableParagraphStyle()
+                p.lineSpacing = 3 * scale
+                p.paragraphSpacing = 5 * scale
+                p.firstLineHeadIndent = 6
+                p.headIndent = 6 + (s.substring(with: prefix) as NSString).size(withAttributes: [.font: font]).width
+                storage.addAttribute(.paragraphStyle, value: p, range: line)
+                storage.addAttribute(.foregroundColor, value: NSColor.ink.withAlphaComponent(0.45), range: prefix)
+            } else if !text.isEmpty, text.count <= 40, !text.hasPrefix("#"), !text.hasPrefix("!["), !".!?".contains(text.last!),
+                      NSMaxRange(line) < s.length, ListEditing.item(s, at: NSMaxRange(line)) != nil {
+                storage.addAttribute(.font, value: NSFont.systemFont(ofSize: ChatTheme.s(14.5), weight: .semibold), range: line)
+                let p = NSMutableParagraphStyle()
+                p.lineSpacing = 3 * scale
+                p.paragraphSpacing = 6 * scale
+                p.paragraphSpacingBefore = line.location == 0 ? 0 : 6 * scale
+                storage.addAttribute(.paragraphStyle, value: p, range: line)
+            }
+            position = NSMaxRange(line)
+        }
         for m in box.matches(in: s as String, range: NSRange(location: 0, length: s.length)) {
             let done = s.substring(with: m.range(at: 1)) != " "
             let mark = NSRange(location: m.range(at: 1).location - 1, length: 3)
@@ -216,10 +282,20 @@ enum NotesStyle {
                 storage.addAttributes([.foregroundColor: NSColor.ink.withAlphaComponent(0.4), .strikethroughStyle: NSUnderlineStyle.single.rawValue], range: rest)
             }
         }
-        // ~~Done~~: faded and struck through, the marks themselves barely visible.
+        // ~~Done~~: faded and struck through. The marks hide unless the cursor is on that line.
         for m in struck.matches(in: s as String, range: NSRange(location: 0, length: s.length)) {
-            storage.addAttributes([.foregroundColor: NSColor.ink.withAlphaComponent(0.4), .strikethroughStyle: NSUnderlineStyle.single.rawValue], range: m.range(at: 2))
-            for i in [1, 3] { storage.addAttribute(.foregroundColor, value: NSColor.ink.withAlphaComponent(0.18), range: m.range(at: i)) }
+            storage.addAttributes([.foregroundColor: NSColor.ink.withAlphaComponent(0.35), .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                                   .strikethroughColor: NSColor.ink.withAlphaComponent(0.3)], range: m.range(at: 2))
+            let editing = NSIntersectionRange(caretLine, m.range).length > 0 || NSLocationInRange(m.range.location, caretLine)
+            for i in [1, 3] {
+                if editing { storage.addAttribute(.foregroundColor, value: NSColor.ink.withAlphaComponent(0.25), range: m.range(at: i)) }
+                else { storage.addAttributes([.foregroundColor: NSColor.clear, .font: NSFont.systemFont(ofSize: 1)], range: m.range(at: i)) }
+            }
+            // A struck-through item: its number fades too.
+            if let item = ListEditing.item(s, at: m.range.location), item.contentStart == m.range.location {
+                storage.addAttribute(.foregroundColor, value: NSColor.ink.withAlphaComponent(0.22),
+                                     range: NSRange(location: item.line.location, length: item.contentStart - item.line.location))
+            }
         }
         for m in heading.matches(in: s as String, range: NSRange(location: 0, length: s.length)) {
             let level = m.range(at: 1).length
@@ -227,6 +303,7 @@ enum NotesStyle {
             storage.addAttribute(.foregroundColor, value: NSColor.ink.withAlphaComponent(0.35), range: m.range(at: 1))
         }
         storage.endEditing()
+        view.typingAttributes = typing
     }
 
     /// The "[ ]" of a checkbox at a character, if any.
