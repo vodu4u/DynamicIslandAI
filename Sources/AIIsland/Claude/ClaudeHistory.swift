@@ -137,6 +137,9 @@ nonisolated enum ClaudeHistory {
     /// Builds entries from Claude Code messages in order; a tool's result updates its step.
     struct Mapper {
         var entries: [ChatEntry] = []
+        /// How full the context was after the latest reply (tokens), and that reply's model.
+        var contextTokens: Int?
+        var contextModel: String?
         /// The task list of the latest turn (TodoWrite, or the Claude app's own list); nil when it has none.
         var plan: [ChatPlanStep]?
         /// Entries added or changed since this was last emptied.
@@ -159,6 +162,11 @@ nonisolated enum ClaudeHistory {
                     append(user)
                 }
             case "assistant":
+                if let u = message["usage"] as? [String: Any] {
+                    let total = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"]
+                        .reduce(0) { $0 + (u[$1] as? Int ?? 0) }
+                    if total > 0 { contextTokens = total; contextModel = message["model"] as? String ?? contextModel }
+                }
                 for var e in assistantEntries(message) { e.date = date; append(e) }
             default:
                 break

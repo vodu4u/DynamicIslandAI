@@ -167,6 +167,7 @@ final class ClaudeBackend: ChatBackend {
         guard let store else { return false }
         store.showHistory(id, found?.loaded.mapper.entries ?? [])
         store.setPlan(id, found?.loaded.mapper.plan)
+        if let mapper = found?.loaded.mapper { showContext(id, mapper) }
         guard let found else { return true }
         // New messages go on in this chat's model and mode (as in the Claude app).
         if let model = found.loaded.model,
@@ -174,6 +175,19 @@ final class ClaudeBackend: ChatBackend {
         if let mode = found.loaded.mode, info.permissions.contains(where: { $0.id == mode }) { store.permissionID = mode }
         if found.url.deletingPathExtension().lastPathComponent == id { follow(id, found.url, found.loaded) }
         return true
+    }
+
+    /// How full a chat's context is, from its file (for chats this app isn't running right now).
+    private func showContext(_ thread: String, _ mapper: ClaudeHistory.Mapper) {
+        guard let tokens = mapper.contextTokens, sessions[thread]?.process.isRunning != true else { return }
+        let usage = ChatTokenUsage(totalTokens: tokens, contextWindow: Self.contextWindow(mapper.contextModel, tokens: tokens), lastTokens: tokens)
+        if store?.tokenUsage[thread] != usage { store?.setTokenUsage(thread, usage) }
+    }
+
+    /// A model's context size: as Claude Code last reported it here, else a guess from how much is in use.
+    static func contextWindow(_ model: String?, tokens: Int) -> Int {
+        if let model, let known = UserDefaults.standard.object(forKey: "claudeContextWindow." + model) as? Int, known >= tokens { return known }
+        return tokens > 200_000 ? 1_000_000 : 200_000
     }
 
     // MARK: - Following chats that run elsewhere
@@ -239,6 +253,7 @@ final class ClaudeBackend: ChatBackend {
         }
         if !ids.isEmpty { store.bump(thread) }
         if store.plans[thread] != f.loaded.mapper.plan { store.setPlan(thread, f.loaded.mapper.plan) }
+        showContext(thread, f.loaded.mapper)
     }
 
     func newChat(in folder: URL) async -> ChatThread? {
@@ -450,7 +465,11 @@ final class ClaudeBackend: ChatBackend {
                 s.process.respondError(id, "Not supported by AI Island")
             }
         case "result":
-            let window = (m["modelUsage"] as? [String: [String: Any]])?.values.compactMap { $0["contextWindow"] as? Int }.max()
+            let models = m["modelUsage"] as? [String: [String: Any]] ?? [:]
+            let window = models.values.compactMap { $0["contextWindow"] as? Int }.max()
+            for (model, u) in models { // remembered for chats read from their files
+                if let w = u["contextWindow"] as? Int { UserDefaults.standard.set(w, forKey: "claudeContextWindow." + model) }
+            }
             if s.contextTokens > 0 {
                 store.setTokenUsage(thread, ChatTokenUsage(totalTokens: s.contextTokens, contextWindow: window, lastTokens: s.contextTokens))
             }
