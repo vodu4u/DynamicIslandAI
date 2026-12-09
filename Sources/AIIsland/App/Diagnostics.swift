@@ -160,6 +160,52 @@ enum Diagnostics {
             }
             return true
         }
+        if CommandLine.arguments.contains("--diag-composer-switch") {
+            // A long draft in one chat, then an empty chat: the box must shrink back.
+            setvbuf(stdout, nil, _IOLBF, 0)
+            Task {
+                let store = ChatStore(backend: ACPBackend(tab: WebTab(id: "diag-switch", title: "Switch", urlString: "aiisland://agent", agentCommand: "true")))
+                let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
+                let a = await store.newChat(in: tmp) ?? "", b = await store.newChat(in: tmp) ?? ""
+                store.drafts[a] = (1...12).map { "line \($0)" }.joined(separator: "\n")
+                await store.open(a)
+                let size = NSSize(width: 820, height: 600)
+                let host = NSHostingView(rootView: ChatComposer(store: store, model: IslandViewModel(), active: true) {}
+                    .frame(width: size.width).frame(maxHeight: .infinity, alignment: .bottom).frame(height: size.height)
+                    .background(ChatTheme.background).environment(\.colorScheme, .dark))
+                let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -3000, y: -3000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+                window.contentView = host
+                window.orderFrontRegardless()
+                func boxHeight() -> CGFloat {
+                    func find(_ v: NSView) -> NSView? { v is ComposerScrollView ? v : v.subviews.lazy.compactMap(find).first }
+                    return find(host)?.frame.height ?? -1
+                }
+                try? await Task.sleep(for: .seconds(0.6))
+                let tall = boxHeight()
+                await store.open(b)
+                try? await Task.sleep(for: .seconds(0.6))
+                let after = boxHeight()
+                print("long draft: \(tall), empty chat after switch: \(after) →", after <= 30 ? "pass" : "FAIL")
+                func field(_ v: NSView) -> NSTextView? { (v as? NSTextView) ?? v.subviews.lazy.compactMap(field).first }
+                if let tv = field(host) {
+                    window.makeFirstResponder(tv)
+                    tv.insertText("лщд", replacementRange: tv.selectedRange())
+                }
+                try? await Task.sleep(for: .seconds(0.6))
+                print("typed in it: \(boxHeight()), draft:", store.drafts[b] ?? "nil")
+                // Back to the long one and out again by clearing it (sent).
+                await store.open(a)
+                try? await Task.sleep(for: .seconds(0.4))
+                print("back to long: \(boxHeight())")
+                store.drafts[a] = ""
+                try? await Task.sleep(for: .seconds(0.4))
+                print("long one sent (cleared): \(boxHeight())")
+                let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("AI Island/Agents/diag-switch")
+                try? FileManager.default.removeItem(at: dir)
+                exit(0)
+            }
+            return true
+        }
         if CommandLine.arguments.contains("--diag-stream-links") {
             // An answer full of links streaming into an open chat: the main thread must keep up (it hung once).
             setvbuf(stdout, nil, _IOLBF, 0)

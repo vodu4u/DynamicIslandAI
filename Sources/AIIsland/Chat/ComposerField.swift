@@ -69,14 +69,16 @@ struct ComposerField: NSViewRepresentable {
             context.coordinator.lastScale = scale
             tv.typingAttributes = DraftStyle.base
             DraftStyle.apply(to: tv)
-            context.coordinator.recalcHeight(tv)
+            DispatchQueue.main.async { context.coordinator.recalcHeight(tv) }
         }
         if tv.string != text {
             context.coordinator.undo.removeAllActions() // its steps would point at text that's gone
             tv.string = text
             DraftStyle.apply(to: tv)
             tv.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
-            context.coordinator.recalcHeight(tv)
+            // Not from inside this update: SwiftUI drops state changed during it, and the box kept the
+            // last chat's height (switching from a long draft to an empty chat).
+            DispatchQueue.main.async { context.coordinator.recalcHeight(tv) }
         }
         if tv.placeholder != placeholder {
             tv.placeholder = placeholder
@@ -142,6 +144,7 @@ struct ComposerField: NSViewRepresentable {
         func recalcHeight(_ tv: NSTextView) {
             guard let lm = tv.layoutManager, let tc = tv.textContainer else { return }
             lm.ensureLayout(for: tc)
+            guard tc.size.width > 20 else { return } // not laid out yet: no width to measure against
             let h = ceil(lm.usedRect(for: tc).height + tv.textContainerInset.height * 2)
             let clamped = min(max(h, 22), 160)
             if abs(parent.height - clamped) > 0.5 { parent.height = clamped }
@@ -161,12 +164,25 @@ final class ComposerScrollView: NSScrollView {
 
     /// The height is measured against the field's width, which is only known after layout: measured
     /// earlier, text wraps at a too-narrow width and the box starts out too tall.
+    /// Also after any other layout (the island opening, a hidden tab shown again, another chat's text):
+    /// a measure taken without the real width wraps every few letters and the box stayed tall.
+    /// At most once per pass; it only sets the height when it differs, so it settles at once.
     override func layout() {
         super.layout()
         let width = contentView.bounds.width
-        guard width > 0, abs(width - measuredWidth) > 0.5, let tv = documentView as? ComposerTextView else { return }
-        measuredWidth = width
-        DispatchQueue.main.async { tv.coordinator?.recalcHeight(tv) } // not from inside layout
+        guard width > 0, let tv = documentView as? ComposerTextView else { return }
+        if abs(width - measuredWidth) > 0.5 || abs(tv.frame.width - width) > 0.5 { measuredWidth = width }
+        remeasure()
+    }
+
+    private var remeasurePending = false
+    private func remeasure() {
+        guard !remeasurePending, let tv = documentView as? ComposerTextView else { return }
+        remeasurePending = true
+        DispatchQueue.main.async { [weak self] in // not from inside layout
+            self?.remeasurePending = false
+            tv.coordinator?.recalcHeight(tv)
+        }
     }
 
     private var monitors: [Any] = []
@@ -177,6 +193,7 @@ final class ComposerScrollView: NSScrollView {
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
         guard window != nil else { return }
+        remeasure()
         let types: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp]
         if let local = NSEvent.addLocalMonitorForEvents(matching: types, handler: { [weak self] event in
             self?.updateCursor()
