@@ -257,11 +257,11 @@ private struct TabStatus: View {
     }
 }
 
-/// Each AI's own colour, so chats are told apart at a glance: the message box's outline, the working
-/// spinner, the task list. Agents we don't know get a quiet grey.
+/// Each AI's own colour, so chats are told apart at a glance: the working spinner, the task list's
+/// checkmarks. Agents we don't know get a quiet grey.
 enum AIColor {
     static let claude = Color(red: 0.85, green: 0.47, blue: 0.34)
-    static let codex = Color(red: 0.13, green: 0.68, blue: 0.53)
+    static let codex = ChatTheme.accent
     static let unknown = Color(white: 0.58)
     /// By the command's first word.
     static let agents: [String: Color] = [
