@@ -37,10 +37,14 @@ and when it closes your keystrokes go straight back to where you were.
 - **Codex on this Mac** — chats grouped by project folder, running Codex locally in your project with your
   ChatGPT account (via the official `codex app-server`): diffs of every edited file, model / reasoning /
   permission pickers, approvals, image attachments, plan limits and token usage.
+- **Any AI agent as a tab** — Gemini CLI, OpenCode, GitHub Copilot, Kimi, Qoder or any tool that speaks the
+  [Agent Client Protocol](https://agentclientprotocol.com): the same chat screen, approvals, plans and diffs.
 - **A real chat for Codex** — live plan and progress, approvals for commands, edits and MCP tools, lists and
   formatting as you type, `@` to mention project files, image and file drops, highlighted code.
 - **Same chat as Claude Desktop** — with the Claude tab set to claude.ai, chats with Remote Control on are the
   very same live chat: write in Claude Desktop, continue from the notch, see the answer back in Desktop.
+- **Tab status at a glance** — a blue dot while an AI works, a check mark when it's done; each AI has its own
+  colour for progress and task lists, and chat tabs can be given colours too.
 - **Status in the notch** — a spinner while Claude or Codex is working, an orange hand when one waits for your
   decision, a check mark when it's done; opening the island jumps to that chat. When one finishes while another
   still works, the finished one shows for a moment, with an optional sound and a Siri-like glow around the
@@ -58,7 +62,8 @@ and when it closes your keystrokes go straight back to where you were.
 - **Make it yours** — resize from the edges, pin it open (mouse wheel button), pick the open/close animation (Island, Elastic, Fade,
   Slide, Zoom, Instant), Liquid Glass on macOS 26.
 - **Light** — ~0% CPU while collapsed; tabs switch instantly and stay loaded.
-- **Private** — no telemetry, no servers of its own, no Accessibility or Full Disk Access.
+- **Private** — no telemetry, no servers of its own, no Accessibility or Full Disk Access. What it reads, writes
+  and connects to, and how to check it yourself: [PRIVACY.md](PRIVACY.md).
 
 ## Install
 

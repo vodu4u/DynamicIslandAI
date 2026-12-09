@@ -559,9 +559,10 @@ private struct PinnedTab: View {
         .padding(.leading, 11).padding(.trailing, pinned ? 5 : 11)
         .frame(height: ChatTheme.s(28))
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(
-            tint.map { $0.color.opacity(selected ? 0.34 : hovering ? 0.26 : 0.18) } ?? Color.ink.opacity(selected ? 0.1 : hovering ? 0.05 : 0)))
+            // Not selected: only a hint of the colour, so the open tab stands out.
+            tint.map { $0.color.opacity(selected ? 0.34 : hovering ? 0.14 : 0.07) } ?? Color.ink.opacity(selected ? 0.1 : hovering ? 0.05 : 0)))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(
-            tint.map { $0.color.opacity(selected ? 0.9 : 0.45) } ?? Color.ink.opacity(pinned ? 0.14 : 0)))
+            tint.map { $0.color.opacity(selected ? 0.9 : 0.28) } ?? Color.ink.opacity(pinned ? 0.14 : 0)))
         .contentShape(Rectangle())
         .onPointerHover(clickable: true) { hovering = $0 }
         .help(title)

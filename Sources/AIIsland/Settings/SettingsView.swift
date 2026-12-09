@@ -404,7 +404,8 @@ private struct PrivacySettings: View {
             Section("What AI Island uses") {
                 LabeledContent("Codex", value: "Runs the Codex app on this Mac; it talks to OpenAI with your ChatGPT account")
                 LabeledContent("Claude Code", value: "Runs the Claude Code that comes with the Claude app; it talks to Anthropic with the Claude app's account")
-                LabeledContent("Network", value: "The hosted services, and GitHub once a day to check for updates")
+                LabeledContent("AI agents", value: "Runs the command of each agent tab you add (e.g. gemini --acp); it talks to its own service")
+                LabeledContent("Network", value: "The services you use, and GitHub once a day to check for updates. Details: PRIVACY.md on GitHub")
                 LabeledContent("Accessibility", value: "Not used")
                 LabeledContent("Full Disk Access", value: "Not used")
                 LabeledContent("Telemetry / analytics", value: "None")
