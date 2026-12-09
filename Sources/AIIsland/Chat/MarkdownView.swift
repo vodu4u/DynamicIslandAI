@@ -109,10 +109,20 @@ enum LinkOpener {
 /// Marks the parts of a Text that are links, so their place on screen can be found.
 private struct LinkAttribute: TextAttribute {}
 
+/// Where a text's links are on screen (written while laying out, read on hover).
+private final class LinkSpots {
+    var rects: [CGRect] = []
+    var hand = false
+}
+
 /// One run of inline Markdown. Links are underlined and get the pointing hand.
+/// The hand comes from hover over the text itself: where the links are is kept in a plain object, not in
+/// view state or in views placed over them — those changed the layout while an answer streamed, the layout
+/// moved them again, and the app hung redrawing (seen with Codex, Dec 2026).
 struct InlineText: View {
     let text: String
     init(_ text: String) { self.text = text }
+    @State private var links = LinkSpots()
 
     var body: some View {
         let parsed = MiniMarkdown.parsed(text)
@@ -121,15 +131,22 @@ struct InlineText: View {
                 let part = Text(AttributedString(parsed.value[run.range]))
                 return Text("\(out)\(run.link == nil ? part : part.customAttribute(LinkAttribute()))")
             }
-            .overlayPreferenceValue(Text.LayoutKey.self) { layouts in
+            .backgroundPreferenceValue(Text.LayoutKey.self) { layouts in
                 GeometryReader { geo in
-                    ForEach(Array(Self.linkRects(layouts, geo).enumerated()), id: \.offset) { _, rect in
-                        Color.clear.frame(width: rect.width, height: rect.height)
-                            .onPointerHover(clickable: true) { _ in }
-                            .offset(x: rect.minX, y: rect.minY)
-                    }
+                    let _ = links.rects = Self.linkRects(layouts, geo) // no redraw: only the hover reads it
+                    Color.clear
                 }
-                .allowsHitTesting(false)
+            }
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let point):
+                    let over = links.rects.contains { $0.insetBy(dx: -1, dy: -2).contains(point) }
+                    if over { NSCursor.pointingHand.set() } else if links.hand { NSCursor.arrow.set() }
+                    links.hand = over
+                case .ended:
+                    if links.hand { NSCursor.arrow.set() }
+                    links.hand = false
+                }
             }
         } else {
             Text(parsed.value)

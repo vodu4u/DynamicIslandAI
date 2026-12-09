@@ -508,8 +508,10 @@ final class ChatStore {
             pendingText[thread, default: []].append((item, text, output))
         }
         guard flushTask == nil else { return }
+        // Each update lays the whole growing answer out again: a long one updates less often.
+        let long = (entries[thread]?.last { $0.id == item }?.text.utf8.count ?? 0) > 2500
         flushTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(33))
+            try? await Task.sleep(for: .milliseconds(long ? 100 : 33))
             self?.flushText()
         }
     }

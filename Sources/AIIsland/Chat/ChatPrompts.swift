@@ -36,7 +36,8 @@ private struct CappedScroll<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            // Whole points only: a scroller coming and going must not set off another layout.
+            content.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { if abs($0 - height) >= 1 { height = $0 } }
         }
         .frame(height: min(height, limit))
         .scrollDisabled(height <= limit)

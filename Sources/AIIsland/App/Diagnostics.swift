@@ -152,6 +152,51 @@ enum Diagnostics {
             }
             return true
         }
+        if CommandLine.arguments.contains("--diag-stream-links") {
+            // An answer full of links streaming into an open chat: the main thread must keep up (it hung once).
+            setvbuf(stdout, nil, _IOLBF, 0)
+            Task {
+                let store = ChatStore(backend: ACPBackend(tab: WebTab(id: "diag-stream", title: "Stream", urlString: "aiisland://agent", agentCommand: "true")))
+                let id = await store.newChat(in: URL(fileURLWithPath: NSTemporaryDirectory())) ?? ""
+                store.upsert(id, ChatEntry(id: "u", kind: .user, text: "go"))
+                store.setActive(id, "t")
+                let size = NSSize(width: 820, height: 700)
+                let host = NSHostingView(rootView: ChatConversation(store: store, model: IslandViewModel())
+                    .frame(width: size.width, height: size.height).background(ChatTheme.background).environment(\.colorScheme, .dark))
+                let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -3000, y: -3000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+                window.contentView = host
+                window.orderFrontRegardless()
+                // A heartbeat: how late the main thread gets to it while text streams.
+                final class Beat { var worst = 0.0; var beats = 0; var on = true }
+                let beat = Beat()
+                Task { @MainActor in
+                    while beat.on {
+                        let s = Date()
+                        try? await Task.sleep(for: .milliseconds(50))
+                        beat.worst = max(beat.worst, Date().timeIntervalSince(s) - 0.05); beat.beats += 1
+                    }
+                }
+                let start = Date()
+                for n in 0..<600 {
+                    let piece = n % 7 == 0 ? "\n\n- see [file \(n)](Sources/AIIsland/Chat/MarkdownView.swift:\(n)) and `code` " : "word [link](https://example.com/\(n)) text "
+                    store.buffer(piece, item: "a", thread: id)
+                    try? await Task.sleep(for: .milliseconds(8))
+                }
+                store.flushText()
+                try? await Task.sleep(for: .seconds(1.5))
+                beat.on = false
+                print(String(format: "streamed 600 pieces in %.1fs; heartbeat %d, worst delay %.0f ms", Date().timeIntervalSince(start), beat.beats, beat.worst * 1000))
+                // Then idle: nothing should keep redrawing.
+                let t0 = clock()
+                try? await Task.sleep(for: .seconds(2))
+                let used = Double(clock() - t0) / Double(CLOCKS_PER_SEC)
+                print(String(format: "idle 2s after: %.2fs of CPU (should be near 0)", used))
+                let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("AI Island/Agents/diag-stream")
+                try? FileManager.default.removeItem(at: dir)
+                exit(0)
+            }
+            return true
+        }
         if let i = CommandLine.arguments.firstIndex(of: "--diag-addtab"), i + 1 < CommandLine.arguments.count {
             Task {
                 let size = NSSize(width: 900, height: 560)
