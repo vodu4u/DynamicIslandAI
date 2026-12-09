@@ -117,7 +117,9 @@ struct ChatLimit: Hashable, Identifiable {
         default: "\(windowMinutes / 1440)d"
         }
     }
-    var leftPercent: Int { max(0, 100 - Int(usedPercent.rounded())) }
+    /// Used now: a window whose reset time has passed starts over, whatever was last reported.
+    var used: Double { resetsAt.map { $0 <= Date() } == true ? 0 : usedPercent }
+    var leftPercent: Int { max(0, 100 - Int(used.rounded())) }
     /// "5-hour limit", "Weekly limit".
     var title: String {
         switch windowMinutes {

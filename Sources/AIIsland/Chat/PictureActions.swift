@@ -15,7 +15,7 @@ extension EnvironmentValues {
 }
 
 extension Notification.Name {
-    /// A picture to add to the open chat's message box (object: its URL).
+    /// Files to add to the open chat's message box (object: a URL or [URL]).
     static let aiislandAttachPicture = Notification.Name("aiislandAttachPicture")
 }
 
@@ -32,6 +32,8 @@ private struct PictureActions: ViewModifier {
         content
             .contentShape(Rectangle())
             .onTapGesture { openPicture(url) }
+            // Drag it out: into Finder, another app, or another chat tab (hold over the tab to open it).
+            .onDrag { (url.isFileURL ? NSItemProvider(contentsOf: url) : nil) ?? NSItemProvider(object: url as NSURL) }
             .onPointerHover(clickable: true) { _ in }
             .help(url.lastPathComponent)
             .contextMenu {

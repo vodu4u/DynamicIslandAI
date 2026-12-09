@@ -415,9 +415,23 @@ final class ChatStore {
     /// The main bucket's windows (live updates); the detailed view follows.
     func setLimits(_ limits: [ChatLimit], group: String, reached: Bool) {
         self.limits = limits
+        scheduleLimitsRefresh()
         if let i = limitGroups.firstIndex(where: { $0.id == group }) {
             limitGroups[i].limits = limits
             limitGroups[i].reached = reached
+        }
+    }
+
+    private var limitsRefresh: Task<Void, Never>?
+    /// When a window resets, the rings redraw and the engine is asked for fresh numbers.
+    private func scheduleLimitsRefresh() {
+        limitsRefresh?.cancel()
+        guard let next = limits.compactMap(\.resetsAt).filter({ $0 > Date() }).min() else { return }
+        limitsRefresh = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(next.timeIntervalSinceNow + 5))
+            guard !Task.isCancelled, let self else { return }
+            self.limits = self.limits // redraw: the reset window now reads 0% used
+            await self.refreshAccount()
         }
     }
 

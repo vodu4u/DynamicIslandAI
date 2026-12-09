@@ -99,6 +99,7 @@ final class ClaudeBackend: ChatBackend {
             if let live = sessions.values.first(where: { $0.process.isRunning }),
                let usage = try? await live.process.control(["subtype": "get_usage"]) {
                 applyUsage(usage)
+                self.checked = Date()
             } else {
                 try? await probe()
             }

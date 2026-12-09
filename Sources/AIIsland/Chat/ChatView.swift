@@ -55,6 +55,8 @@ struct ChatView: View {
             if active { store.startNewChat(model: model) }
         }
         .task { await store.connect() }
+        // Opening the island re-reads the limits (the engine keeps it to once a minute).
+        .onChange(of: model.isExpanded) { _, open in if open, active { Task { await store.refreshAccount() } } }
         .environment(\.chatAccent, store.info.accent)
     }
 
@@ -562,6 +564,7 @@ struct ChatConversation: View {
     let model: IslandViewModel
     var active = true
     @State private var sendToken = 0
+    @State private var dropTargeted = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -580,6 +583,61 @@ struct ChatConversation: View {
                 ChatComposer(store: store, model: model, active: active) { sendToken += 1 }
             }
         }
+        // Files and pictures dropped anywhere on the chat go into the message.
+        .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { providers in
+            guard !store.isLockedElsewhere(store.selectedID ?? "") else { return false }
+            Self.receive(providers)
+            return true
+        }
+        .overlay {
+            if dropTargeted, !store.isLockedElsewhere(store.selectedID ?? "") {
+                DropHint().transition(.opacity).allowsHitTesting(false)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: dropTargeted)
+    }
+
+    /// File URLs as they are; pictures without a file (from a browser, a screenshot) are saved first.
+    private static func receive(_ providers: [NSItemProvider]) {
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url, url.isFileURL else { return }
+                    Task { @MainActor in NotificationCenter.default.post(name: .aiislandAttachPicture, object: url) }
+                }
+            } else if provider.canLoadObject(ofClass: NSImage.self) {
+                _ = provider.loadObject(ofClass: NSImage.self) { image, _ in
+                    guard let image = image as? NSImage else { return }
+                    let box = UncheckedImage(image: image)
+                    Task { @MainActor in
+                        if let url = ComposerTextView.saveTemporary(box.image) {
+                            NotificationCenter.default.post(name: .aiislandAttachPicture, object: url)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct UncheckedImage: @unchecked Sendable { let image: NSImage }
+
+/// Over the chat while files are dragged onto it.
+private struct DropHint: View {
+    @Environment(\.chatAccent) private var accent
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ChatTheme.background.opacity(0.82))
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(accent, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+            VStack(spacing: 8) {
+                Image(systemName: "paperclip").font(.system(size: ChatTheme.s(22), weight: .light)).foregroundStyle(accent)
+                Text("Drop to attach").font(.system(size: ChatTheme.s(14), weight: .medium))
+                Text("Pictures are attached, other files are added by path").font(.system(size: ChatTheme.s(12))).foregroundStyle(.secondary)
+            }
+        }
+        .padding(10)
     }
 }
 
@@ -957,13 +1015,13 @@ private struct LimitBar: View {
             HStack {
                 Text(limit.title).font(.system(size: ChatTheme.s(12.5)))
                 Spacer()
-                Text("\(Int(limit.usedPercent.rounded()))% used").font(.system(size: ChatTheme.s(12))).monospacedDigit()
+                Text("\(Int(limit.used.rounded()))% used").font(.system(size: ChatTheme.s(12))).monospacedDigit()
             }
             GeometryReader { g in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.ink.opacity(0.1))
-                    Capsule().fill(limit.usedPercent >= 90 ? Color.orange : accent)
-                        .frame(width: max(4, g.size.width * min(1, limit.usedPercent / 100)))
+                    Capsule().fill(limit.used >= 90 ? Color.orange : accent)
+                        .frame(width: max(4, g.size.width * min(1, limit.used / 100)))
                 }
             }
             .frame(height: 6)

@@ -116,7 +116,8 @@ struct ChatComposer: View {
         .onChange(of: active) { if active { focusToken += 1 } }
         .task(id: mention) { await findFiles() }
         .onReceive(NotificationCenter.default.publisher(for: .aiislandAttachPicture)) { note in
-            if active, let url = note.object as? URL { attach([url]) }
+            guard active else { return }
+            if let url = note.object as? URL { attach([url]) } else if let urls = note.object as? [URL] { attach(urls) }
         }
         .dropDestination(for: URL.self) { urls, _ in
             attach(urls.filter(\.isFileURL))
@@ -441,8 +442,8 @@ private struct UsageRing: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            ring("D", short.map { $0.usedPercent / 100 })
-            ring("W", week.map { $0.usedPercent / 100 })
+            ring("D", short.map { $0.used / 100 })
+            ring("W", week.map { $0.used / 100 })
             ring("C", usage == nil ? nil : fraction)
         }
         .padding(.horizontal, 4).padding(.vertical, 4)
