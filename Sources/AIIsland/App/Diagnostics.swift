@@ -152,6 +152,71 @@ enum Diagnostics {
             }
             return true
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-addtab"), i + 1 < CommandLine.arguments.count {
+            Task {
+                let size = NSSize(width: 440, height: 520)
+                let host = NSHostingView(rootView: AddTabForm(settings: .shared, close: {}).frame(width: size.width, height: size.height)
+                    .background(Color.black).environment(\.colorScheme, .dark))
+                let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -3000, y: -3000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+                window.appearance = NSAppearance(named: .darkAqua)
+                window.contentView = host
+                window.orderFrontRegardless()
+                try? await Task.sleep(for: .seconds(1))
+                if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+                }
+                exit(0)
+            }
+            return true
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-agent"), i + 2 < CommandLine.arguments.count {
+            // An ACP agent tab end to end: "--diag-agent '<command>' <folder> [out.png]". Approves its prompts (test agents only).
+            setvbuf(stdout, nil, _IOLBF, 0)
+            let args = CommandLine.arguments
+            Task {
+                let tab = WebTab(id: "diag-agent", title: "Test agent", urlString: "aiisland://agent", agentCommand: args[i + 1])
+                let store = ChatStore(backend: ACPBackend(tab: tab))
+                await store.connect()
+                print("connected:", store.isConnected, store.lastError ?? "")
+                guard let id = await store.newChat(in: URL(fileURLWithPath: args[i + 2])) else { print("no chat"); exit(1) }
+                let sent = await store.send("hi there", images: [])
+                print("sent:", sent)
+                for _ in 0..<100 {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    if let a = store.approvals.first { print("approval:", a.kind, a.title, "|", a.detail, "| remember:", a.canRemember); store.answer(a, .allow) }
+                    if !store.isRunning(id) { break }
+                }
+                for e in store.entries[id] ?? [] { print("entry:", e.kind, "|", e.title, "|", e.text.prefix(60), "|", e.detail.prefix(40).replacingOccurrences(of: "\n", with: "⏎"), "| files:", e.files.map { "\($0.name) +\($0.added) -\($0.removed)" }, e.finished ? "" : "(open)") }
+                print("plan:", store.plans[id]?.map { "\($0.text)=\($0.status)" } ?? [])
+                print("usage:", store.tokenUsage[id].map { "\($0.lastTokens)/\($0.contextWindow ?? 0)" } ?? "none", "| title:", store.threads.first?.title ?? "")
+                if i + 3 < args.count {
+                    let size = NSSize(width: 820, height: 900)
+                    let host = NSHostingView(rootView: ChatConversation(store: store, model: IslandViewModel()).environment(\.chatAccent, store.info.accent)
+                        .frame(width: size.width, height: size.height).background(ChatTheme.background).environment(\.colorScheme, .dark))
+                    let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -3000, y: -3000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+                    window.appearance = NSAppearance(named: .darkAqua)
+                    window.contentView = host
+                    window.orderFrontRegardless()
+                    try? await Task.sleep(for: .seconds(1.2))
+                    if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                        host.cacheDisplay(in: host.bounds, to: rep)
+                        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[i + 3]))
+                    }
+                }
+                // Read back from disk, as after a restart.
+                let again = ChatStore(backend: ACPBackend(tab: tab))
+                await again.refreshThreads()
+                await again.open(id)
+                print("after restart:", again.threads.map(\.title), (again.entries[id] ?? []).map { "\($0.kind)" })
+                AgentStores.shared.remove(tab.id)
+                (store.backend as? ACPBackend)?.stop()
+                let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("AI Island/Agents/diag-agent")
+                try? FileManager.default.removeItem(at: dir)
+                exit(0)
+            }
+            return true
+        }
         if let i = CommandLine.arguments.firstIndex(of: "--diag-notes-look"), i + 1 < CommandLine.arguments.count {
             // The notebook in AIISLAND_NOTES_DIR as it is, on AIISLAND_DIAG_THEME (dark, gray, light).
             Task {

@@ -57,7 +57,7 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
         ["claude.ai", "anthropic.com", "claude.com", "chatgpt.com", "openai.com",
          "oaistatic.com", "oaiusercontent.com", "accounts.google.com", "google.com", "gstatic.com",
          "appleid.apple.com", "apple.com", "login.live.com", "login.microsoftonline.com"]
-            + AppSettings.shared.customTabs.map { $0.host.replacingOccurrences(of: "www.", with: "") }
+            + AppSettings.shared.customTabs.filter { !$0.isAgent }.map { $0.host.replacingOccurrences(of: "www.", with: "") }
     }
     private var views: [URL: RemoteWebView] = [:]
     private var tabsByURL: [URL: WebTab] = [:]

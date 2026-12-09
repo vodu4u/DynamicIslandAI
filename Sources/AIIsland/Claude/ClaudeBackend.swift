@@ -386,7 +386,7 @@ final class ClaudeBackend: ChatBackend {
         await Task.detached { Self.search(query.lowercased(), in: folder) }.value
     }
 
-    nonisolated private static func search(_ query: String, in folder: String) -> [ChatFileMatch] {
+    nonisolated static func search(_ query: String, in folder: String) -> [ChatFileMatch] {
         let root = URL(fileURLWithPath: folder)
         guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey],
                                                           options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }

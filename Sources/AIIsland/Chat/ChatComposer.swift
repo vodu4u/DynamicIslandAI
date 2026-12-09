@@ -442,8 +442,10 @@ private struct UsageRing: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            ring("D", short.map { $0.used / 100 })
-            ring("W", week.map { $0.used / 100 })
+            if !limits.isEmpty { // engines with plan limits (agents may have none)
+                ring("D", short.map { $0.used / 100 })
+                ring("W", week.map { $0.used / 100 })
+            }
             ring("C", usage == nil ? nil : fraction)
         }
         .padding(.horizontal, 4).padding(.vertical, 4)

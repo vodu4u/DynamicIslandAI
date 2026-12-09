@@ -10,6 +10,8 @@ struct WebTab: Codable, Hashable, Identifiable {
     var title: String
     var urlString: String
     var isBuiltIn = false
+    /// An AI agent tab: the command that starts it in ACP mode ("gemini --acp"). Nil for web pages.
+    var agentCommand: String?
 
     var url: URL { URL(string: urlString) ?? URL(string: "about:blank")! }
     var host: String { url.host?.lowercased() ?? "" }
@@ -20,7 +22,12 @@ struct WebTab: Codable, Hashable, Identifiable {
     static let builtIns = [claude, codex]
 
     /// Codex always; Claude unless the claude.ai page is chosen in Settings.
-    var isNative: Bool { id == WebTab.codex.id || (id == WebTab.claude.id && AppSettings.shared.claudeTabNative) }
+    var isNative: Bool { isAgent || id == WebTab.codex.id || (id == WebTab.claude.id && AppSettings.shared.claudeTabNative) }
+    var isAgent: Bool { agentCommand != nil }
+
+    static func agent(title: String, command: String) -> WebTab {
+        WebTab(id: UUID().uuidString, title: title, urlString: "aiisland://agent", agentCommand: command)
+    }
 
     /// Turns what the user typed ("discord.com/app") into a tab.
     static func custom(title: String, address: String) -> WebTab? {
@@ -104,9 +111,7 @@ struct WebAppSwitcher: View {
             let _ = settings.iconsVersion
             let tabs = settings.visibleTabs
             // Built in (Claude, Codex) | added by the user, and "+".
-            ForEach(tabs.filter(\.isBuiltIn)) { button(for: $0) }
-            if tabs.contains(where: \.isBuiltIn) { HeaderDivider() }
-            ForEach(tabs.filter { !$0.isBuiltIn }) { button(for: $0) }
+            ForEach(tabs) { button(for: $0) }
             // With no tabs the island itself is the new-tab page: "+" shows as that page's tab.
             AddTabButton(selected: tabs.isEmpty, action: { if !tabs.isEmpty { onAdd() } })
         }
@@ -118,7 +123,8 @@ struct WebAppSwitcher: View {
         } reload: {
             onReload(tab)
         } remove: {
-            settings.removeCustomTab(tab)
+            // Claude and Codex are only hidden (+ brings them back); added tabs go.
+            if tab.isBuiltIn { settings.setEnabled(tab, false) } else { settings.removeCustomTab(tab) }
         }
         // Holding a dragged file over a tab opens it, so the file can be dropped there.
         .onDrop(of: [.fileURL, .image], delegate: SpringLoadedTab { settings.selectedTab = tab })
@@ -197,7 +203,7 @@ private struct WebTabButton: View {
                             .clipShape(RoundedRectangle(cornerRadius: 3.5))
                     }
                 } else {
-                    Image(systemName: "globe").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.ink)
+                    Image(systemName: tab.isAgent ? AgentPreset.symbol(for: tab) : "globe").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.ink)
                 }
             }
             .frame(width: 26, height: 26)
@@ -213,30 +219,57 @@ private struct WebTabButton: View {
         .help(tab.title)
         .contextMenu {
             Button("Reload", action: reload)
-            // Claude and Codex are part of the island; only added tabs can be closed.
-            Button("Close", role: .destructive, action: remove).disabled(tab.isBuiltIn)
+            Button("Close", role: .destructive, action: remove)
         }
     }
 }
 
-/// Inline form (inside the island, so typing works in the non-activating panel) to add a tab.
+/// An AI agent that speaks ACP, ready to add as a tab.
+struct AgentPreset: Identifiable, Hashable {
+    var name: String
+    var command: String
+    var note: String
+    var id: String { name }
+
+    static let all = [
+        AgentPreset(name: "Gemini CLI", command: "gemini --acp", note: "brew install gemini-cli"),
+        AgentPreset(name: "OpenCode", command: "opencode acp", note: "opencode.ai"),
+        AgentPreset(name: "GitHub Copilot", command: "copilot --acp --stdio", note: "npm install -g @github/copilot"),
+        AgentPreset(name: "Kimi CLI", command: "kimi acp", note: "Moonshot's Kimi"),
+        AgentPreset(name: "Qoder", command: "qoder --acp", note: "qoder.com"),
+    ]
+
+    static func symbol(for tab: WebTab) -> String {
+        let command = tab.agentCommand ?? ""
+        return command.hasPrefix("gemini") ? "sparkle" : command.hasPrefix("copilot") ? "airplane" : "cpu"
+    }
+}
+
+/// Inline form (inside the island, so typing works in the non-activating panel) to add a tab:
+/// an AI agent (Claude, Codex, or any ACP agent) or a web page.
 struct AddTabForm: View {
     @Bindable var settings: AppSettings
     let close: () -> Void
+    @State private var agent = true
     @State private var address = ""
     @State private var name = ""
+    @State private var command = ""
+    @State private var picked: String?
     @State private var invalid = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Add a web tab").font(.system(size: 14, weight: .semibold))
-            TextField("Address, e.g. discord.com/app", text: $address)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit(add)
-            TextField("Name (optional)", text: $name)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit(add)
-            if invalid { Text("That doesn't look like a web address.").font(.caption).foregroundStyle(.orange) }
+        VStack(alignment: .leading, spacing: 12) {
+            Text("New tab").font(.system(size: 14, weight: .semibold))
+            Picker("", selection: $agent) {
+                Text("AI agent").tag(true)
+                Text("Web page").tag(false)
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            if agent { agentForm } else { webForm }
+            if invalid {
+                Text(agent ? "Pick an agent or type the command that starts it." : "That doesn't look like a web address.")
+                    .font(.caption).foregroundStyle(.orange)
+            }
             HStack {
                 Spacer()
                 Button("Cancel", action: close)
@@ -244,13 +277,74 @@ struct AddTabForm: View {
             }
         }
         .padding(20)
-        .frame(width: 360)
+        .frame(width: 380)
         .background(RoundedRectangle(cornerRadius: 14).fill(Color.surface(0.12)))
+        .onChange(of: agent) { invalid = false }
+    }
+
+    private var hiddenBuiltIns: [WebTab] { WebTab.builtIns.filter { !settings.isEnabled($0) } }
+
+    @ViewBuilder private var agentForm: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(hiddenBuiltIns) { tab in
+                choice(tab.title, detail: "Built in", id: tab.id) { name = tab.title; command = "" }
+            }
+            ForEach(AgentPreset.all) { p in
+                choice(p.name, detail: p.command, id: p.id) { name = p.name; command = p.command }
+            }
+            choice("Other agent…", detail: "Any agent that speaks ACP", id: "other") { name = ""; command = "" }
+        }
+        if picked != nil, !hiddenBuiltIns.contains(where: { $0.id == picked }) {
+            TextField("Command, e.g. gemini --acp", text: $command).textFieldStyle(.roundedBorder).onSubmit(add)
+            TextField("Name", text: $name).textFieldStyle(.roundedBorder).onSubmit(add)
+            Text(AgentPreset.all.first { $0.id == picked }.map { "Runs on this Mac with your own sign-in. Not installed yet? \($0.note)" }
+                 ?? "It runs on this Mac in the chat's folder, started with this command.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func choice(_ title: String, detail: String, id: String, fill: @escaping () -> Void) -> some View {
+        Button {
+            picked = id
+            invalid = false
+            fill()
+        } label: {
+            HStack {
+                Image(systemName: picked == id ? "largecircle.fill.circle" : "circle").foregroundStyle(picked == id ? Color.accentColor : .secondary)
+                Text(title)
+                Spacer()
+                Text(detail).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .padding(.vertical, 4).padding(.horizontal, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private var webForm: some View {
+        TextField("Address, e.g. discord.com/app", text: $address)
+            .textFieldStyle(.roundedBorder)
+            .onSubmit(add)
+        TextField("Name (optional)", text: $name)
+            .textFieldStyle(.roundedBorder)
+            .onSubmit(add)
     }
 
     private func add() {
-        guard let tab = WebTab.custom(title: name, address: address) else { invalid = true; return }
-        settings.addCustomTab(tab)
+        if agent {
+            if let builtIn = hiddenBuiltIns.first(where: { $0.id == picked }) {
+                settings.setEnabled(builtIn, true)
+                settings.selectedTab = builtIn
+                return close()
+            }
+            let cmd = command.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard picked != nil, !cmd.isEmpty else { invalid = true; return }
+            let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            settings.addCustomTab(.agent(title: title.isEmpty ? String(cmd.split(separator: " ")[0]) : title, command: cmd))
+        } else {
+            guard let tab = WebTab.custom(title: name, address: address) else { invalid = true; return }
+            settings.addCustomTab(tab)
+        }
         close()
     }
 }

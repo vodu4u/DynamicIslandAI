@@ -36,7 +36,7 @@ struct ExpandedIslandView: View {
                         let leaving = tab.id == leavingTab && !active
                         Group {
                             if tab.isNative {
-                                ChatView(store: tab.id == WebTab.claude.id ? claude : codex, model: model, active: active)
+                                ChatView(store: chatStore(tab), model: model, active: active)
                             } else {
                                 RemoteChatView(tab: tab, model: model, active: active, visible: model.webVisible)
                             }
@@ -98,6 +98,11 @@ struct ExpandedIslandView: View {
         .simultaneousGesture(TapGesture().onEnded { model.makeKey() })
     }
 
+    /// The chats behind a native tab: Claude, Codex, or an added agent.
+    private func chatStore(_ tab: WebTab) -> ChatStore {
+        tab.isAgent ? AgentStores.shared.store(for: tab) : tab.id == WebTab.claude.id ? claude : codex
+    }
+
     private func animateSwitch(from old: String, to new: String) {
         let tabs = settings.visibleTabs.map(\.id)
         guard settings.tabAnimation != .none, model.isExpanded, model.liveTabs.contains(old), tabs.contains(old) else {
@@ -122,7 +127,7 @@ struct ExpandedIslandView: View {
                 model.makeKey() // the form's text fields need keyboard focus
                 addingTab = true
             } onReload: { tab in
-                if tab.isNative { Task { await (tab.id == WebTab.claude.id ? claude : codex).refreshThreads() } } else { RemoteWebViewPool.shared.reload(tab.url) }
+                if tab.isNative { Task { await chatStore(tab).refreshThreads() } } else { RemoteWebViewPool.shared.reload(tab.url) }
             }
             Spacer(minLength: model.geometry.notchWidth + 16)
             // Built into the island | found on this Mac (engines, MCP).

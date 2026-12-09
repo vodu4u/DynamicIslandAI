@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         RemoteWebViewPool.shared.activity = webActivity
         codex.onBusyChanged = { [weak self] busy in self?.webActivity.update(tab: WebTab.codex.id, busy: busy) }
         claude.onBusyChanged = { [weak self] busy in self?.webActivity.update(tab: WebTab.claude.id, busy: busy) }
+        AgentStores.shared.onBusyChanged = { [weak self] tab, busy in self?.webActivity.update(tab: tab, busy: busy) }
         let island = IslandController(activity: activity, web: webActivity, codex: codex, claude: claude, settings: settings)
         island.onOpenSettings = { [weak self] in self?.settingsWindow.show() }
         island.start()
@@ -112,9 +113,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Codex runs inside AI Island: quitting stops its work, so ask first (not on logout or restart).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let whyQuit = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))
-        guard codex.isBusy || claude.isBusy, whyQuit == nil else { return .terminateNow }
+        guard codex.isBusy || claude.isBusy || AgentStores.shared.isBusy, whyQuit == nil else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = codex.isBusy && claude.isBusy ? "Codex and Claude are still working" : codex.isBusy ? "Codex is still working" : "Claude is still working"
+        let busy = [codex.isBusy ? "Codex" : nil, claude.isBusy ? "Claude" : nil, AgentStores.shared.isBusy ? "An agent" : nil].compactMap { $0 }
+        alert.messageText = busy.count > 1 ? "\(busy.dropLast().joined(separator: ", ")) and \(busy.last!) are still working" : "\(busy[0]) is still working"
         alert.informativeText = "Quitting AI Island stops it. You can continue the chat later."
         alert.addButton(withTitle: "Keep Working")
         alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true

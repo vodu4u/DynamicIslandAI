@@ -203,6 +203,7 @@ final class AppSettings {
 
     func removeCustomTab(_ tab: WebTab) {
         customTabs.removeAll { $0.id == tab.id }
+        if tab.isAgent { AgentStores.shared.remove(tab.id) }
         TabIcons.remove(tab)
         if selectedWebAppRaw == tab.id { selectedTab = .claude }
     }

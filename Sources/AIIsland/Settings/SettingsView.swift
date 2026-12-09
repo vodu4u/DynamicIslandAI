@@ -112,11 +112,11 @@ private struct TabsSettings: View {
                 if settings.customTabs.isEmpty { Text("None yet").foregroundStyle(.secondary) }
                 ForEach(settings.customTabs) { tab in
                     LabeledContent(tab.title) {
-                        Text(tab.host).foregroundStyle(.secondary)
+                        Text(tab.agentCommand ?? tab.host).foregroundStyle(.secondary).lineLimit(1)
                         Button("Remove", role: .destructive) { settings.removeCustomTab(tab) }
                     }
                 }
-                Text("Add your own tabs (e.g. Discord) with + in the island's top bar. Right-click a tab to reload or close it.")
+                Text("Add an AI agent (Gemini CLI, OpenCode…) or a web page (e.g. Discord) with + in the island's top bar. Right-click a tab to reload or close it.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Section("Chats") {
