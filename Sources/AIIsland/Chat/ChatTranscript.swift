@@ -105,7 +105,7 @@ struct ChatTranscript: View {
                     .padding(.top, row.spacing(after: i > 0 ? rows[i - 1] : nil))
                 }
                 // The turn's task list, then what's happening now.
-                if let plan = store.plans[key], !plan.isEmpty { PlanList(steps: plan).padding(.top, rows.isEmpty ? 0 : 18) }
+                if let plan = store.plans[key], !plan.isEmpty { PlanList(steps: plan, working: working).padding(.top, rows.isEmpty ? 0 : 18) }
                 if working {
                     let current = live.last { !$0.finished }?.stepTitle
                     let activity = store.elsewhere[key]?.status == "waiting" && !running ? "Waiting for you in the Claude app"
@@ -289,14 +289,16 @@ private struct WorkingRow: View {
 /// The turn's task list, as Claude's app draws it: done ✓, the current step turning, the rest dashed.
 private struct PlanList: View {
     let steps: [ChatPlanStep]
+    /// The turn is still going: the current step turns. Once it's over (finished, stopped, out of limits) nothing spins.
+    var working = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: ChatTheme.s(11)) {
             ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
                 HStack(alignment: .firstTextBaseline, spacing: 11) {
-                    PlanMark(status: step.status).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + ChatTheme.s(4.5) }
+                    PlanMark(status: step.status, working: working).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + ChatTheme.s(4.5) }
                     Text(step.text).font(ChatTheme.prose(serif: false))
-                        .foregroundStyle(step.status == .inProgress ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(step.status == .inProgress && working ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
@@ -310,6 +312,7 @@ private struct PlanList: View {
 
 private struct PlanMark: View {
     let status: ChatPlanStep.Status
+    var working = true
     @State private var turning = false
 
     var body: some View {
@@ -318,6 +321,11 @@ private struct PlanMark: View {
             switch status {
             case .completed:
                 Image(systemName: "checkmark.circle.fill").resizable().foregroundStyle(.secondary)
+            case .inProgress where !working: // left unfinished when the turn ended
+                Circle().trim(from: 0, to: 0.5).stroke(Color.ink.opacity(0.45), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .background(Circle().stroke(Color.ink.opacity(0.2), lineWidth: 1.4))
+                    .padding(1.5)
             case .inProgress:
                 Circle().trim(from: 0, to: 0.72).stroke(Color.ink.opacity(0.75), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
                     .rotationEffect(.degrees(turning ? 360 : 0))

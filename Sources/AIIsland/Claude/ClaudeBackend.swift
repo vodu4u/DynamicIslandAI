@@ -231,6 +231,11 @@ final class ClaudeBackend: ChatBackend {
         source.setCancelHandler { close(fd) }
         f.source = source
         source.resume()
+        // Lines written between reading the file and watching it raise no event: read them now.
+        Task { [weak self, weak f] in
+            guard let self, let f else { return }
+            await self.readMore(thread, f)
+        }
     }
 
     private func readMore(_ thread: String, _ f: Follow) async {
