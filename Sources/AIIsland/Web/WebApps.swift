@@ -319,6 +319,7 @@ struct NewTabPage: View {
     @State private var command = ""
     @State private var other = false
     @State private var invalid = false
+    @Namespace private var segmentSpace
 
     var body: some View {
         ZStack {
@@ -331,10 +332,21 @@ struct NewTabPage: View {
                         Text("New tab").font(.system(size: 26, weight: .medium, design: .serif))
                         Text(agent ? "An AI that works on this Mac, in the chat screen you know." : "Any site as a tab, signed in like in a browser.")
                             .font(.system(size: 12.5)).foregroundStyle(.secondary)
+                            .id(agent).transition(.opacity)
                     }
                     switcher
-                    Group { if agent { agents } else { webPage } }
-                        .frame(maxWidth: 560)
+                    // The page slides the way the switch moves: AI agent is on the left, Web page on the right.
+                    ZStack(alignment: .top) {
+                        if agent {
+                            agents.transition(.asymmetric(insertion: .move(edge: .leading).combined(with: .opacity),
+                                                          removal: .move(edge: .leading).combined(with: .opacity)))
+                        } else {
+                            webPage.transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
+                                                           removal: .move(edge: .trailing).combined(with: .opacity)))
+                        }
+                    }
+                    .frame(maxWidth: 560)
+                    .clipped()
                     if invalid {
                         Text(agent ? "Type the command that starts the agent." : "That doesn't look like a web address.")
                             .font(.caption).foregroundStyle(.orange)
@@ -365,12 +377,15 @@ struct NewTabPage: View {
     }
 
     private func segment(_ title: String, symbol: String, on: Bool, action: @escaping () -> Void) -> some View {
-        Button { withAnimation(.easeOut(duration: 0.18)) { action() } } label: {
+        Button { withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { action() } } label: {
             Label(title, systemImage: symbol)
                 .font(.system(size: 13, weight: on ? .semibold : .regular))
                 .padding(.horizontal, 16).padding(.vertical, 7)
                 .foregroundStyle(on ? Color.ink : Color.ink.opacity(0.6))
-                .background(Capsule().fill(Color.ink.opacity(on ? 0.14 : 0)))
+                .background {
+                    // One highlight that glides from one side to the other.
+                    if on { Capsule().fill(Color.ink.opacity(0.14)).matchedGeometryEffect(id: "segment", in: segmentSpace) }
+                }
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
