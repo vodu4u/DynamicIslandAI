@@ -1020,7 +1020,7 @@ private struct LimitBar: View {
             GeometryReader { g in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.ink.opacity(0.1))
-                    Capsule().fill(limit.used >= 90 ? Color.orange : accent)
+                    Capsule().fill(ChatTheme.usageColor(limit.used / 100))
                         .frame(width: max(4, g.size.width * min(1, limit.used / 100)))
                 }
             }

@@ -29,6 +29,10 @@ enum ChatTheme {
     static var tracking: CGFloat { 0.2 * scale }
     /// "Ran 3 commands ›", "Edited a file ›": about the text's size, quieter.
     static var stepSize: CGFloat { s(13.5) }
+    /// How full a limit or the context is, as the AI apps colour it: blue, then yellow, then red.
+    static func usageColor(_ used: Double) -> Color {
+        used >= 0.9 ? Color(red: 0.94, green: 0.3, blue: 0.27) : used >= 0.7 ? Color(red: 0.96, green: 0.76, blue: 0.2) : Color(red: 0.25, green: 0.52, blue: 0.96)
+    }
     static func prose(serif: Bool, size: CGFloat = textSize, weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight == .regular ? .light : weight, design: serif ? .serif : .default)
     }
@@ -464,7 +468,7 @@ private struct UsageRing: View {
     private func ring(_ letter: String, _ used: Double?) -> some View {
         let size = ChatTheme.s(17)
         let value = min(1, max(0, used ?? 0))
-        let color: Color = value > 0.85 ? .orange : value > 0.6 ? .yellow.opacity(0.9) : accent
+        let color = ChatTheme.usageColor(value)
         return ZStack {
             Circle().stroke(Color.ink.opacity(used == nil ? 0.12 : 0.18),
                             style: StrokeStyle(lineWidth: 1.8, dash: used == nil ? [2, 2] : []))
