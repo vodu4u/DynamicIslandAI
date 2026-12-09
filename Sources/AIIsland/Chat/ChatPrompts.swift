@@ -256,8 +256,15 @@ struct MentionList: View {
 struct FileThumbnail: View {
     let url: URL
     let size: CGFloat
+    /// Keep the picture's shape (`size` is then its height; wide ones up to 2.6× as wide), not a square crop.
+    var shaped = false
     @State private var image: NSImage?
     @State private var missing = false
+
+    private var width: CGFloat {
+        guard shaped, let image, image.size.height > 0 else { return size }
+        return min(size * 2.6, max(size * 0.6, size * image.size.width / image.size.height))
+    }
 
     var body: some View {
         ZStack {
@@ -265,10 +272,10 @@ struct FileThumbnail: View {
             if let image { Image(nsImage: image).resizable().scaledToFill() }
             else if missing { Image(systemName: "photo").foregroundStyle(.tertiary) }
         }
-        .frame(width: size, height: size)
+        .frame(width: width, height: size)
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .task(id: url) {
-            let pixels = size * 2.5
+            let pixels = size * (shaped ? 6 : 2.5)
             let cg = await Task.detached(priority: .utility) { Self.decode(url, pixels) }.value
             if let cg { image = NSImage(cgImage: cg, size: .zero) } else { missing = true }
         }

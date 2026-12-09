@@ -156,13 +156,15 @@ private struct MarkdownBlockView: View, Equatable {
 
     var body: some View {
         switch block {
+        case .image(let path):
+            AnswerPicture(path: path)
         case .heading(let level, let text):
             InlineText(text)
                 .font(ChatTheme.prose(serif: serif, size: ChatTheme.s(level == 1 ? 19 : level == 2 ? 16.5 : 14.5), weight: .semibold))
                 .foregroundStyle(Color.ink)
                 .padding(.top, level <= 2 ? 8 : 5).padding(.bottom, -2)
         case .paragraph(let text):
-            InlineText(text).font(ChatTheme.prose(serif: serif)).lineSpacing(ChatTheme.lineSpacing).foregroundStyle(ChatTheme.text).fixedSize(horizontal: false, vertical: true)
+            InlineText(text).font(ChatTheme.prose(serif: serif)).lineSpacing(ChatTheme.lineSpacing).tracking(ChatTheme.tracking).foregroundStyle(ChatTheme.text).fixedSize(horizontal: false, vertical: true)
         case .list(let items):
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
@@ -170,13 +172,13 @@ private struct MarkdownBlockView: View, Equatable {
                         Text(item.marker).font(ChatTheme.prose(serif: serif, size: item.marker == "•" ? ChatTheme.s(16) : ChatTheme.textSize))
                             .foregroundStyle(item.marker == "•" ? AnyShapeStyle(ChatTheme.text) : AnyShapeStyle(.secondary)).monospacedDigit()
                             .frame(minWidth: 18, alignment: .trailing)
-                        InlineText(item.text).font(ChatTheme.prose(serif: serif)).lineSpacing(ChatTheme.lineSpacing).foregroundStyle(ChatTheme.text).fixedSize(horizontal: false, vertical: true)
+                        InlineText(item.text).font(ChatTheme.prose(serif: serif)).lineSpacing(ChatTheme.lineSpacing).tracking(ChatTheme.tracking).foregroundStyle(ChatTheme.text).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.leading, CGFloat(item.indent) * 20)
                 }
             }
         case .quote(let text):
-            InlineText(text).font(ChatTheme.prose(serif: serif)).lineSpacing(ChatTheme.lineSpacing).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            InlineText(text).font(ChatTheme.prose(serif: serif)).lineSpacing(ChatTheme.lineSpacing).tracking(ChatTheme.tracking).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, 13).padding(.vertical, 2)
                 .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 1.5).fill(Color.ink.opacity(0.22)).frame(width: 3) }
         case .rule:
@@ -192,6 +194,8 @@ private struct MarkdownBlockView: View, Equatable {
 nonisolated enum MarkdownBlock: Equatable {
     struct Item: Equatable { var marker: String; var text: String; var indent: Int }
     case heading(Int, String), paragraph(String), list([Item]), quote(String), rule, code(String, String), table([[String]])
+    /// `![alt](path or URL)` on a line of its own.
+    case image(String)
 
     static func parse(_ text: String) -> [MarkdownBlock] {
         var out: [MarkdownBlock] = []
@@ -226,6 +230,11 @@ nonisolated enum MarkdownBlock: Equatable {
             if let h = line.firstIndex(where: { $0 != "#" }), line.hasPrefix("#"), line[h] == " ",
                case let level = line.distance(from: line.startIndex, to: h), level <= 6 {
                 flush(); out.append(.heading(level, String(line[h...]).trimmingCharacters(in: .whitespaces))); continue
+            }
+            if line.hasPrefix("!["), line.hasSuffix(")"), let open = line.range(of: "]("), line.firstIndex(of: "]") == open.lowerBound {
+                let target = String(line[open.upperBound..<line.index(before: line.endIndex)])
+                let path = target.split(separator: " ").first.map(String.init) ?? target // drop a "title"
+                if !path.isEmpty { flush(); out.append(.image(path.trimmingCharacters(in: CharacterSet(charactersIn: "<>")))); continue }
             }
             if line.count >= 3, Set(line.replacingOccurrences(of: " ", with: "")).count == 1, "-*_".contains(line.first!) {
                 flush(); out.append(.rule); continue
@@ -297,6 +306,47 @@ private struct MarkdownTable: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.ink.opacity(0.11)))
+        }
+    }
+}
+
+/// A picture in an answer: a file (absolute, ~ or relative to the chat's folder) or a web address.
+private struct AnswerPicture: View {
+    let path: String
+    @Environment(\.chatFolder) private var folder
+    @State private var image: NSImage?
+    @State private var failed = false
+
+    private var url: URL? {
+        if let web = URL(string: path), let scheme = web.scheme, ["http", "https"].contains(scheme) { return web }
+        if path.hasPrefix("file://") { return URL(string: path) }
+        let expanded = (path as NSString).expandingTildeInPath
+        if expanded.hasPrefix("/") { return URL(fileURLWithPath: expanded) }
+        return folder.isEmpty ? nil : URL(fileURLWithPath: folder).appendingPathComponent(expanded)
+    }
+
+    var body: some View {
+        Group {
+            if let image {
+                Button { if let url { NSWorkspace.shared.open(url) } } label: {
+                    Image(nsImage: image).resizable().scaledToFit()
+                        .frame(maxWidth: min(ChatTheme.s(420), image.size.width), maxHeight: ChatTheme.s(320), alignment: .leading)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain).help("Open picture")
+            } else if failed {
+                Label((path as NSString).lastPathComponent, systemImage: "photo").font(.system(size: ChatTheme.s(12))).foregroundStyle(.secondary)
+            } else {
+                RoundedRectangle(cornerRadius: 10).fill(Color.ink.opacity(0.06)).frame(width: ChatTheme.s(160), height: ChatTheme.s(100))
+            }
+        }
+        .task(id: path) {
+            guard let url else { failed = true; return }
+            let loaded: NSImage? = await Task.detached(priority: .utility) {
+                guard let data = try? Data(contentsOf: url), data.count < 30_000_000 else { return nil }
+                return NSImage(data: data)
+            }.value
+            if let loaded { image = loaded } else { failed = true }
         }
     }
 }

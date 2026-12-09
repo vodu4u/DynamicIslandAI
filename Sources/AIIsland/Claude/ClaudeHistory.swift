@@ -220,7 +220,7 @@ nonisolated enum ClaudeHistory {
     }
 
     /// Pictures are kept inside the chat file (base64): saved once to AI Island's cache so they can be shown.
-    private static func imageFile(_ block: [String: Any]) -> URL? {
+    static func imageFile(_ block: [String: Any]) -> URL? {
         guard let source = block["source"] as? [String: Any], let base64 = source["data"] as? String, base64.count > 100 else { return nil }
         let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("AI Island/Claude images")
         let ext = (source["media_type"] as? String)?.components(separatedBy: "/").last ?? "png"
@@ -310,8 +310,11 @@ nonisolated enum ClaudeHistory {
                 output = (b["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n")
             }
             let patch = (structured?["structuredPatch"] as? [[String: Any]]).map(unifiedDiff)
+            // Pictures the tool gave back (a screenshot, an image file it read).
+            let pictures = (b["content"] as? [[String: Any]] ?? []).filter { $0["type"] as? String == "image" }.compactMap(imageFile)
             return (id, { e in
                 e.finished = true
+                if !pictures.isEmpty { e.images = pictures }
                 e.failed = failed
                 if e.kind == .command || failed { e.detail = String(output.suffix(20_000)) }
                 if e.kind == .fileChange, let patch, !patch.isEmpty, let f = e.files.first {

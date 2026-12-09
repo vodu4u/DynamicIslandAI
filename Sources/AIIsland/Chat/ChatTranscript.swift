@@ -396,6 +396,8 @@ private struct StepsView: View, Equatable {
                 }
                 .buttonStyle(.plain)
                 .onPointerHover(clickable: true) { hovering = $0 }
+                // What the steps looked at, as in Claude's app: visible without opening the group.
+                if !expanded, case let pictures = steps.flatMap(\.images), !pictures.isEmpty { StepPictures(urls: pictures) }
                 if expanded {
                     VStack(alignment: .leading, spacing: 4) { ForEach(steps) { StepRow(entry: $0) } }
                         .padding(.leading, 12)
@@ -422,6 +424,22 @@ private struct StepsView: View, Equatable {
         let text = [part(commands, "ran", "command"), read, edited, part(tools, "used", "tool")]
             .compactMap { $0 }.joined(separator: ", ")
         return text.prefix(1).uppercased() + text.dropFirst()
+    }
+}
+
+/// Pictures a step looked at or made; a click opens one.
+private struct StepPictures: View {
+    let urls: [URL]
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(urls.prefix(6).enumerated()), id: \.offset) { _, url in
+                Button { NSWorkspace.shared.open(url) } label: { FileThumbnail(url: url, size: ChatTheme.s(84), shaped: true) }
+                    .buttonStyle(SoftButtonStyle(radius: 9, horizontal: 1, vertical: 1)).help("Open picture")
+            }
+            if urls.count > 6 { Text("+\(urls.count - 6)").font(.system(size: ChatTheme.s(11.5))).foregroundStyle(.secondary) }
+        }
+        .padding(.top, 2)
     }
 }
 
@@ -480,6 +498,7 @@ private struct StepRow: View {
             .allowsHitTesting(hasDetail) // not .disabled, which would dim it
             .onPointerHover(clickable: hasDetail) { hovering = $0 }
             if expanded, hasDetail { CodeBlock(text: detail, language: entry.kind == .command ? "" : "json").frame(maxHeight: 260) }
+            if !entry.images.isEmpty { StepPictures(urls: entry.images) }
         }
     }
 

@@ -17,13 +17,15 @@ enum ChatTheme {
     /// A designed size, at the chosen text size.
     static func s(_ size: CGFloat) -> CGFloat { (size * scale * 2).rounded() / 2 }
 
-    /// Reading text, set like the Codex app: the system font, lines 8pt taller than the text.
-    static var textSize: CGFloat { s(14) }
-    static var lineSpacing: CGFloat { 5.5 * scale }
+    /// Reading text: the system font a little lighter and wider than usual, with airy lines.
+    static var textSize: CGFloat { s(14.5) }
+    static var lineSpacing: CGFloat { 5 * scale }
+    /// Letters slightly apart (pt).
+    static var tracking: CGFloat { 0.2 * scale }
     /// "Ran 3 commands ›", "Edited a file ›": about the text's size, quieter.
     static var stepSize: CGFloat { s(13.5) }
     static func prose(serif: Bool, size: CGFloat = textSize, weight: Font.Weight = .regular) -> Font {
-        .system(size: size, weight: weight, design: serif ? .serif : .default)
+        .system(size: size, weight: weight == .regular ? .light : weight, design: serif ? .serif : .default)
     }
 }
 

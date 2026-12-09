@@ -193,11 +193,11 @@ enum ListEditing {
 
 /// How the draft looks while typing: bold is bold, code is code, list items hang under their text.
 enum DraftStyle {
-    static var font: NSFont { NSFont.systemFont(ofSize: ChatTheme.s(13.5)) }
+    static var font: NSFont { NSFont.systemFont(ofSize: ChatTheme.s(14), weight: .light) }
     static var base: [NSAttributedString.Key: Any] {
         let p = NSMutableParagraphStyle()
         p.lineSpacing = 2 * ChatTheme.scale
-        return [.font: font, .foregroundColor: NSColor.ink, .paragraphStyle: p]
+        return [.font: font, .foregroundColor: NSColor.ink, .paragraphStyle: p, .kern: ChatTheme.tracking]
     }
     private static let fence = try! NSRegularExpression(pattern: #"```[\s\S]*?(?:```|\z)"#)
     private static let inline = try! NSRegularExpression(pattern: #"(`)([^`\n]+)`|(\*\*)(?=\S)([^\n]+?)(?<=\S)\*\*|(?<![\*\w])(\*)(?=[^\s*])([^*\n]+?)(?<=\S)\*(?![\*\w])"#)
@@ -220,7 +220,7 @@ enum DraftStyle {
             let mark = m.range(at: group).length, inner = m.range(at: group + 1)
             switch group {
             case 1: storage.addAttributes([.font: code, .backgroundColor: NSColor.ink.withAlphaComponent(0.1)], range: m.range)
-            case 3: storage.addAttribute(.font, value: NSFont.systemFont(ofSize: ChatTheme.s(13.5), weight: .bold), range: inner)
+            case 3: storage.addAttribute(.font, value: NSFont.systemFont(ofSize: ChatTheme.s(14), weight: .semibold), range: inner)
             default: storage.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask), range: inner)
             }
             storage.addAttribute(.foregroundColor, value: dim, range: NSRange(location: m.range.location, length: mark))
