@@ -101,6 +101,34 @@ final class ChatStore {
         elsewhere = chats
     }
 
+    // MARK: - Pinned chats
+
+    /// Chats pinned to the bar above the conversation, in order.
+    private(set) var pins: [ChatPin] = []
+
+    /// Pins a chat (or moves a pinned one) to `index` (the end when nil).
+    func pin(_ id: String, at index: Int? = nil) {
+        guard threads.contains(where: { $0.id == id }) || isPinned(id) else { return } // only this engine's chats
+        let title = threads.first { $0.id == id }?.title ?? pins.first { $0.id == id }?.title ?? "Chat"
+        var list = pins
+        let old = list.firstIndex { $0.id == id }
+        if let old { list.remove(at: old) }
+        var at = index ?? list.count
+        if let old, let index, old < index { at -= 1 } // the gap it left
+        list.insert(ChatPin(id: id, title: title), at: max(0, min(at, list.count)))
+        savePins(list)
+    }
+
+    func unpin(_ id: String) { savePins(pins.filter { $0.id != id }) }
+
+    func isPinned(_ id: String) -> Bool { pins.contains { $0.id == id } }
+
+    private func savePins(_ list: [ChatPin]) {
+        guard list != pins else { return }
+        pins = list
+        UserDefaults.standard.set(try? JSONEncoder().encode(list), forKey: key("Pinned"))
+    }
+
     /// Opens a chat in the Claude app.
     func openInClaudeApp(_ thread: String) {
         if let host = elsewhere[thread]?.host, let url = URL(string: "claude://code/continue?session=\(host)"),
@@ -120,6 +148,7 @@ final class ChatStore {
         newChatFolder = d.string(forKey: key("NewChatFolder")).map { URL(fileURLWithPath: $0) }
         modelID = d.string(forKey: key("Model"))
         effort = d.string(forKey: key("Effort"))
+        pins = d.data(forKey: key("Pinned")).flatMap { try? JSONDecoder().decode([ChatPin].self, from: $0) } ?? []
         permissionID = d.string(forKey: key("Permissions")).flatMap { id in info.permissions.contains { $0.id == id } ? id : nil }
             ?? info.defaultPermission
         backend.attach(self)
@@ -154,6 +183,8 @@ final class ChatStore {
     func refreshThreads() async {
         guard let list = await backend.listThreads() else { return }
         threads = list
+        // Pinned chats keep their current names.
+        savePins(pins.map { pin in ChatPin(id: pin.id, title: list.first { $0.id == pin.id }?.title ?? pin.title) })
         if selectedID == nil { // just started: the chat that was open last time
             let last = AppSettings.shared.reopenLastChat ? UserDefaults.standard.string(forKey: key("LastChat")) : nil
             selectedID = threads.first { $0.id == last }?.id ?? threads.first?.id
@@ -322,12 +353,14 @@ final class ChatStore {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let i = threads.firstIndex(where: { $0.id == thread.id }) else { return }
         threads[i].title = name
+        savePins(pins.map { $0.id == thread.id ? ChatPin(id: $0.id, title: name) : $0 })
         await backend.rename(thread.id, to: name)
     }
 
     func delete(_ thread: ChatThread) async {
         await backend.delete(thread.id)
         threads.removeAll { $0.id == thread.id }
+        unpin(thread.id)
         entries[thread.id] = nil
         if selectedID == thread.id { selectedID = threads.first?.id }
     }

@@ -27,6 +27,7 @@ struct ChatView: View {
             }
             VStack(spacing: 0) {
                 if sidebarHidden { compactHeader }
+                PinnedBar(store: store)
                 ChatConversation(store: store, model: model, active: active)
             }
         }
@@ -350,7 +351,13 @@ private struct ProjectSection: View {
                                   unseen: store.unseenFinished?.id == thread.id,
                                   waiting: store.approvals.contains { $0.threadID == thread.id })
                             .onTapGesture { Task { await store.open(thread.id) } }
+                            .draggable(thread.id) // onto the pinned bar above the chat
                             .contextMenu {
+                                if store.isPinned(thread.id) {
+                                    Button("Unpin") { store.unpin(thread.id) }
+                                } else {
+                                    Button("Pin to top") { store.pin(thread.id) }
+                                }
                                 Button("Rename…") { startRename(thread) }
                                 Button("Reveal folder in Finder") {
                                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: thread.cwd)])
@@ -436,6 +443,89 @@ private struct ThreadRow: View {
         case ..<(86400 * 60): return "\(s / 604800)w"
         default: return date.formatted(.dateTime.month(.abbreviated).day())
         }
+    }
+}
+
+// MARK: - Pinned chats
+
+/// Favourite chats as tabs above the conversation: drag a chat here from the list to pin it,
+/// drag tabs to reorder, × or right-click to unpin.
+private struct PinnedBar: View {
+    @Bindable var store: ChatStore
+    @State private var targeted = false
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(Array(store.pins.enumerated()), id: \.element.id) { i, pin in
+                    PinnedTab(title: store.threads.first { $0.id == pin.id }?.title ?? pin.title,
+                              selected: pin.id == store.selectedID, running: store.isWorking(pin.id),
+                              unseen: store.unseenFinished?.id == pin.id,
+                              waiting: store.approvals.contains { $0.threadID == pin.id },
+                              unpin: { withAnimation(.easeOut(duration: 0.15)) { store.unpin(pin.id) } })
+                        .onTapGesture { Task { await store.open(pin.id) } }
+                        .draggable(pin.id)
+                        // Dropped on a tab: goes in its place.
+                        .dropDestination(for: String.self) { ids, _ in
+                            guard let id = ids.first else { return false }
+                            withAnimation(.easeOut(duration: 0.15)) { store.pin(id, at: i) }
+                            return true
+                        }
+                        .contextMenu { Button("Unpin") { store.unpin(pin.id) } }
+                }
+                if store.pins.isEmpty {
+                    Label("Drag a chat here to pin it", systemImage: "pin")
+                        .font(.system(size: ChatTheme.s(11.5))).foregroundStyle(.tertiary).padding(.leading, 4)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(maxHeight: .infinity)
+        }
+        .frame(height: ChatTheme.s(34))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .strokeBorder(Color.ink.opacity(targeted ? 0.35 : 0), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.ink.opacity(targeted ? 0.05 : 0)))
+            .padding(.horizontal, 4).padding(.vertical, 2))
+        .overlay(alignment: .bottom) { Color.ink.opacity(0.07).frame(height: 1) }
+        .contentShape(Rectangle())
+        .dropDestination(for: String.self) { ids, _ in
+            withAnimation(.easeOut(duration: 0.15)) { for id in ids { store.pin(id) } }
+            return !ids.isEmpty
+        } isTargeted: { targeted = $0 }
+    }
+}
+
+private struct PinnedTab: View {
+    @Environment(\.chatAccent) private var accent
+    let title: String
+    let selected: Bool
+    let running: Bool
+    let unseen: Bool
+    let waiting: Bool
+    let unpin: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if waiting { Image(systemName: "hand.raised.fill").font(.system(size: ChatTheme.s(9))).foregroundStyle(.orange) }
+            else if running { ProgressView().controlSize(.mini).scaleEffect(0.8).frame(width: 12, height: 12) }
+            else if unseen { Circle().fill(accent).frame(width: 6, height: 6) }
+            Text(title).font(.system(size: ChatTheme.s(12), weight: selected ? .medium : .regular)).lineLimit(1)
+                .frame(maxWidth: ChatTheme.s(170), alignment: .leading)
+                .foregroundStyle(selected || hovering ? .primary : .secondary)
+            Button(action: unpin) {
+                Image(systemName: "xmark").font(.system(size: ChatTheme.s(8.5), weight: .semibold)).frame(width: 14, height: 14)
+            }
+            .buttonStyle(SoftButtonStyle(radius: 4, horizontal: 1, vertical: 1))
+            .opacity(hovering ? 1 : 0).help("Unpin")
+        }
+        .padding(.leading, 10).padding(.trailing, 4)
+        .frame(height: ChatTheme.s(26))
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.ink.opacity(selected ? 0.1 : hovering ? 0.05 : 0)))
+        .contentShape(Rectangle())
+        .onPointerHover(clickable: true) { hovering = $0 }
+        .help(title)
     }
 }
 

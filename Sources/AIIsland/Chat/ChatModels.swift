@@ -14,6 +14,12 @@ struct ChatElsewhere: Equatable, Sendable {
     var isWorking: Bool { status == "busy" || status == "waiting" }
 }
 
+/// A chat pinned to the bar above the conversation (its name kept, for chats past the list's end).
+struct ChatPin: Codable, Equatable, Identifiable, Sendable {
+    var id: String
+    var title: String
+}
+
 struct ChatThread: Identifiable, Hashable {
     var id: String
     var title: String

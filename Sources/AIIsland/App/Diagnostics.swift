@@ -30,9 +30,14 @@ enum Diagnostics {
                 if let id = ProcessInfo.processInfo.environment["AIISLAND_DIAG_CHAT"] { await store.open(id) }
                 try? await Task.sleep(for: .milliseconds(500)) // the registry's statuses
                 // "--diag-sidebar out.png claude chat": the open chat instead of the list.
+                // "… claude full": the whole tab (list, pinned bar, chat) with the first chats pinned.
+                let full = CommandLine.arguments.contains("full")
                 let chat = CommandLine.arguments.contains("chat")
-                let size = chat ? NSSize(width: 820, height: 1100) : NSSize(width: 260, height: 760)
-                let view = chat ? AnyView(ChatConversation(store: store, model: IslandViewModel()))
+                let size = full ? NSSize(width: 1100, height: 1000) : chat ? NSSize(width: 820, height: 1100) : NSSize(width: 260, height: 760)
+                let saved = store.pins.map(\.id)
+                if full { for t in store.threads.prefix(3) { store.pin(t.id) } }
+                let view = full ? AnyView(ChatView(store: store, model: IslandViewModel()))
+                    : chat ? AnyView(ChatConversation(store: store, model: IslandViewModel()))
                     : AnyView(ChatSidebar(store: store, model: IslandViewModel(), hide: {}))
                 // AIISLAND_DIAG_THEME=light, AIISLAND_DIAG_SCALE=1.2: how it looks with other settings.
                 let env = ProcessInfo.processInfo.environment
@@ -51,6 +56,7 @@ enum Diagnostics {
                     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
                 }
                 AppSettings.shared.textScale = savedScale
+                if full { for p in store.pins where !saved.contains(p.id) { store.unpin(p.id) } }
                 exit(0)
             }
             return true
