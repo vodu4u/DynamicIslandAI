@@ -218,7 +218,7 @@ struct ChatComposer: View {
         .padding(.horizontal, 9).padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ChatTheme.field))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .stroke(dropTargeted ? accent : focused ? Color.line(0.4) : hovering ? Color.line(0.34) : ChatTheme.fieldBorder, lineWidth: 1))
+            .stroke(dropTargeted ? accent : accent.opacity(focused ? 0.85 : hovering ? 0.6 : 0.38), lineWidth: focused ? 1.2 : 1))
         .animation(.easeOut(duration: 0.12), value: focused)
         .animation(.easeOut(duration: 0.12), value: hovering)
         .contentShape(Rectangle())

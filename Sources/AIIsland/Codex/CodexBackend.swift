@@ -27,7 +27,7 @@ enum CodexPermissions: String, CaseIterable {
 final class CodexBackend: ChatBackend {
     let info = ChatEngineInfo(id: "codex", name: "Codex", defaultsPrefix: "codex",
                               permissions: CodexPermissions.options, defaultPermission: "auto",
-                              accent: ChatTheme.accent, accountName: "ChatGPT",
+                              accent: AIColor.codex, accountName: "ChatGPT",
                               runningHint: "↩ adds to the running task · ⌘↩ queues it")
     private weak var store: ChatStore?
     private let client = CodexClient()

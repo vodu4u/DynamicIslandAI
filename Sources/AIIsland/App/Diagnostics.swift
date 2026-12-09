@@ -197,6 +197,30 @@ enum Diagnostics {
             }
             return true
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-tabstatus"), i + 1 < CommandLine.arguments.count {
+            // Tab icons idle, working and done, big enough to look at.
+            let out = CommandLine.arguments[i + 1]
+            let tabs = [WebTab.claude, WebTab.codex, WebTab.agent(title: "Gemini", command: "gemini --acp")]
+            let row = HStack(spacing: 10) {
+                ForEach(Array(tabs.enumerated()), id: \.offset) { n, tab in
+                    WebTabButton(tab: tab, selected: n == 0, busy: n == 1, done: n == 2, action: {}, reload: {}, remove: {})
+                }
+            }
+            .padding(10).background(Color.black).scaleEffect(4).frame(width: 520, height: 180).background(Color.black)
+            let host = NSHostingView(rootView: row.environment(\EnvironmentValues.colorScheme, ColorScheme.dark))
+            host.frame = NSRect(x: 0, y: 0, width: 520, height: 180)
+            let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 520, height: 180), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = host
+            window.orderFrontRegardless()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+                }
+                exit(0)
+            }
+            return true
+        }
         if let i = CommandLine.arguments.firstIndex(of: "--diag-addtab"), i + 1 < CommandLine.arguments.count {
             Task {
                 let size = NSSize(width: 900, height: 560)

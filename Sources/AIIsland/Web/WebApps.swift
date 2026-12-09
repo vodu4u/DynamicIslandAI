@@ -187,7 +187,7 @@ private struct AddTabButton: View {
     }
 }
 
-private struct WebTabButton: View {
+struct WebTabButton: View {
     let tab: WebTab
     let selected: Bool
     let busy: Bool
@@ -218,15 +218,10 @@ private struct WebTabButton: View {
             .background(RoundedRectangle(cornerRadius: 7).fill(Color.ink.opacity(selected ? 0.16 : (hovering ? 0.08 : 0))))
             .opacity(selected || hovering ? 1 : 0.55)
             .contentShape(RoundedRectangle(cornerRadius: 7))
-            .overlay(alignment: .topTrailing) {
-                if busy { Circle().fill(Color.blue).frame(width: 6, height: 6).offset(x: -1, y: 1) } // working
-                else if done {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 10, weight: .bold))
-                        .symbolRenderingMode(.palette).foregroundStyle(.white, Color.green)
-                        .background(Circle().fill(Color.black).padding(1))
-                        .offset(x: 3, y: -3)
-                        .transition(.scale(scale: 0.3).combined(with: .opacity))
-                }
+            .overlay(alignment: .bottomTrailing) {
+                TabStatus(busy: busy, done: done).offset(x: 2, y: 2)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.7), value: busy)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.7), value: done)
             }
         }
         .buttonStyle(.plain)
@@ -236,6 +231,52 @@ private struct WebTabButton: View {
             Button("Reload", action: reload)
             Button("Close", role: .destructive, action: remove)
         }
+    }
+}
+
+/// A tab's state, bottom right of its icon: a blue dot while it works, a checkmark once it's done.
+/// Both sit in a ring of the island's colour, so they read over any icon.
+private struct TabStatus: View {
+    let busy: Bool
+    let done: Bool
+
+    var body: some View {
+        ZStack {
+            if busy {
+                Circle().fill(Color.blue).frame(width: 6, height: 6)
+                    .padding(1.5).background(Circle().fill(ChatTheme.background))
+                    .transition(.scale(scale: 0.3).combined(with: .opacity))
+            } else if done {
+                Image(systemName: "checkmark").font(.system(size: 5, weight: .heavy)).foregroundStyle(.white)
+                    .frame(width: 9, height: 9).background(Circle().fill(Color.green))
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: 0.8))
+                    .padding(1.2).background(Circle().fill(ChatTheme.background))
+                    .transition(.scale(scale: 0.3).combined(with: .opacity))
+            }
+        }
+    }
+}
+
+/// Each AI's own colour, so chats are told apart at a glance: the message box's outline, the working
+/// spinner, the task list. Agents we don't know get a quiet grey.
+enum AIColor {
+    static let claude = Color(red: 0.85, green: 0.47, blue: 0.34)
+    static let codex = Color(red: 0.13, green: 0.68, blue: 0.53)
+    static let unknown = Color(white: 0.58)
+    /// By the command's first word.
+    static let agents: [String: Color] = [
+        "gemini": Color(red: 0.30, green: 0.56, blue: 1.0),
+        "copilot": Color(red: 0.62, green: 0.45, blue: 0.97),
+        "opencode": Color(red: 0.22, green: 0.74, blue: 0.86),
+        "kimi": Color(red: 0.94, green: 0.42, blue: 0.64),
+        "qoder": Color(red: 0.93, green: 0.76, blue: 0.24),
+    ]
+
+    static func of(_ tab: WebTab) -> Color {
+        if tab.id == WebTab.claude.id { return claude }
+        if tab.id == WebTab.codex.id { return codex }
+        let program = (tab.agentCommand ?? "").split(separator: " ").first.map { ($0 as Substring).split(separator: "/").last.map(String.init) ?? "" } ?? ""
+        return agents[program.lowercased()] ?? unknown
     }
 }
 

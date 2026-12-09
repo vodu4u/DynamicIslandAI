@@ -7,7 +7,7 @@ import SwiftUI
 final class ClaudeBackend: ChatBackend {
     let info = ChatEngineInfo(id: "claude", name: "Claude", defaultsPrefix: "claude",
                               permissions: ClaudeBackend.modes, defaultPermission: "default",
-                              accent: Color(red: 0.85, green: 0.47, blue: 0.34), accountName: "Claude", canSignOut: false,
+                              accent: AIColor.claude, accountName: "Claude", canSignOut: false,
                               runningHint: "↩ sends it after this step · ⌘↩ queues it")
 
     static let modes: [ChatPermission] = [

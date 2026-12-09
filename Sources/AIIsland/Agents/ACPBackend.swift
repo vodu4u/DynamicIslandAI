@@ -32,7 +32,7 @@ final class ACPBackend: ChatBackend {
         info = ChatEngineInfo(
             id: "agent-" + tab.id, name: tab.title, defaultsPrefix: "agent-\(tab.id)-",
             permissions: [ChatPermission(id: "agent", label: "Ask first", detail: "The agent asks before it runs commands or edits files; you answer here.", symbol: "hand.raised")],
-            defaultPermission: "agent", accent: Color(red: 0.42, green: 0.55, blue: 0.98), accountName: tab.title,
+            defaultPermission: "agent", accent: AIColor.of(tab), accountName: tab.title,
             canSignOut: false, runningHint: "Add to the running turn…")
         chats = Self.readIndex(tab.id)
     }

@@ -311,6 +311,7 @@ private struct PlanList: View {
 }
 
 private struct PlanMark: View {
+    @Environment(\.chatAccent) private var accent
     let status: ChatPlanStep.Status
     var working = true
     @State private var turning = false
@@ -320,14 +321,14 @@ private struct PlanMark: View {
         Group {
             switch status {
             case .completed:
-                Image(systemName: "checkmark.circle.fill").resizable().foregroundStyle(.secondary)
+                Image(systemName: "checkmark.circle.fill").resizable().foregroundStyle(accent.opacity(0.9))
             case .inProgress where !working: // left unfinished when the turn ended
                 Circle().trim(from: 0, to: 0.5).stroke(Color.ink.opacity(0.45), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .background(Circle().stroke(Color.ink.opacity(0.2), lineWidth: 1.4))
                     .padding(1.5)
             case .inProgress:
-                Circle().trim(from: 0, to: 0.72).stroke(Color.ink.opacity(0.75), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                Circle().trim(from: 0, to: 0.72).stroke(accent, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
                     .rotationEffect(.degrees(turning ? 360 : 0))
                     .animation(.linear(duration: 1).repeatForever(autoreverses: false), value: turning)
                     .padding(1.5)
