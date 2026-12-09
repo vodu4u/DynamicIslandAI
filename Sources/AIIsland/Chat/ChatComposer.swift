@@ -435,42 +435,65 @@ private struct UsageRing: View {
         return min(1, Double(usage.lastTokens) / Double(window))
     }
 
+    /// The short window (5 hours) and the week, when the engine reports them.
+    private var short: ChatLimit? { limits.filter { $0.windowMinutes < 10080 }.min { $0.windowMinutes < $1.windowMinutes } }
+    private var week: ChatLimit? { limits.first { $0.windowMinutes >= 10080 } }
+
     var body: some View {
-        ZStack {
-            Circle().stroke(Color.ink.opacity(hovering ? 0.32 : 0.2), lineWidth: 2)
-            Circle().trim(from: 0, to: max(fraction, usage == nil ? 0 : 0.02))
-                .stroke(fraction > 0.85 ? Color.orange : accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .animation(.easeOut(duration: 0.3), value: fraction)
+        HStack(spacing: 7) {
+            ring("D", short.map { $0.usedPercent / 100 })
+            ring("W", week.map { $0.usedPercent / 100 })
+            ring("C", usage == nil ? nil : fraction)
         }
-        .frame(width: 13, height: 13)
-        .padding(6)
+        .padding(.horizontal, 7).padding(.vertical, 4)
         .contentShape(Rectangle())
-        .background(RoundedRectangle(cornerRadius: 7).fill(Color.ink.opacity(hovering ? 0.08 : 0)))
+        .background(Capsule().fill(Color.ink.opacity(hovering ? 0.09 : 0.045)))
+        .overlay(Capsule().strokeBorder(Color.ink.opacity(0.08)))
         .onPointerHover(clickable: true) { hovering = $0 }
         .onTapGesture(perform: showAll)
         .overlay(alignment: .bottomTrailing) {
             if hovering {
-                card.fixedSize().offset(y: -32).allowsHitTesting(false).transition(.opacity)
+                card.fixedSize().offset(y: -34).allowsHitTesting(false).transition(.opacity)
             }
         }
         .animation(.easeOut(duration: 0.12), value: hovering)
     }
 
+    /// One small ring: how much is used, its letter inside. No data: an empty dashed ring.
+    private func ring(_ letter: String, _ used: Double?) -> some View {
+        let size = ChatTheme.s(17)
+        let value = min(1, max(0, used ?? 0))
+        let color: Color = value > 0.85 ? .orange : value > 0.6 ? .yellow.opacity(0.9) : accent
+        return ZStack {
+            Circle().stroke(Color.ink.opacity(used == nil ? 0.12 : 0.18),
+                            style: StrokeStyle(lineWidth: 1.8, dash: used == nil ? [2, 2] : []))
+            if used != nil {
+                Circle().trim(from: 0, to: max(value, 0.02))
+                    .stroke(color, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(.easeOut(duration: 0.3), value: value)
+            }
+            Text(letter).font(.system(size: ChatTheme.s(7.5), weight: .bold, design: .rounded))
+                .foregroundStyle(Color.ink.opacity(used == nil ? 0.35 : 0.7))
+        }
+        .frame(width: size, height: size)
+    }
+
     private var card: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let short { line("D · \(short.label) limit", "\(short.leftPercent)% left") }
+            if let week { line("W · Week limit", "\(week.leftPercent)% left") }
             if let usage {
-                line("Context", "\(Int((fraction * 100).rounded()))% used")
+                line("C · Context", "\(Int((fraction * 100).rounded()))% used")
                 line("Tokens in this chat", Self.short(usage.totalTokens))
             } else {
-                line("Context", "Nothing yet")
+                line("C · Context", "Nothing yet")
             }
-            ForEach(limits) { limit in line("\(limit.label) limit", "\(limit.leftPercent)% left") }
             Text("Click to see all limits").font(.system(size: ChatTheme.s(10.5))).foregroundStyle(.tertiary)
         }
         .font(.system(size: ChatTheme.s(11.5))).monospacedDigit()
         .padding(.horizontal, 11).padding(.vertical, 9)
-        .frame(width: 210)
+        .frame(width: 220)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.surface(0.17)))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.ink.opacity(0.12)))
         .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
