@@ -136,32 +136,11 @@ struct WebAppSwitcher: View {
             tab.id == WebTab.claude.id || tab.isAgent ? { NotificationCenter.default.post(name: .aiislandOpenSettings, object: 1) } : nil
         }
         // Holding a dragged file over a tab opens it, so the file can be dropped there.
-        .onDrop(of: [.fileURL, .image], delegate: SpringLoadedTab { settings.selectedTab = tab })
+        .onDrop(of: [.fileURL, .image], delegate: SpringLoaded { settings.selectedTab = tab })
     }
 }
 
 /// A tab that opens when a dragged file rests on it for a moment.
-private struct SpringLoadedTab: DropDelegate {
-    let open: @MainActor () -> Void
-    @MainActor private static var pending: Task<Void, Never>?
-
-    func validateDrop(info: DropInfo) -> Bool { true }
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .copy) }
-    func dropEntered(info: DropInfo) {
-        Self.pending?.cancel()
-        Self.pending = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(450))
-            if !Task.isCancelled { withAnimation(.easeOut(duration: 0.15)) { open() } }
-        }
-    }
-    func dropExited(info: DropInfo) { Self.pending?.cancel() }
-    func performDrop(info: DropInfo) -> Bool {
-        Self.pending?.cancel()
-        open() // dropped right on the tab: open it; drop again on the chat to attach
-        return false
-    }
-}
-
 /// Separates groups in the island's top bar.
 struct HeaderDivider: View {
     var body: some View {

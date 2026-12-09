@@ -356,6 +356,8 @@ private struct ProjectSection: View {
                                   waiting: store.approvals.contains { $0.threadID == thread.id })
                             .onTapGesture { Task { await store.open(thread.id) } }
                             .onDrag { store.startDragging(thread.id) } // onto the tabs above the chat
+                            .onDrop(of: [.fileURL, .image], delegate: SpringLoaded(open: { Task { await store.open(thread.id) } },
+                                                                                   drop: { p in ChatConversation.dropFiles(p, on: thread.id, store: store) }))
                             .contextMenu {
                                 if store.isPinned(thread.id) {
                                     Button("Unpin") { store.unpin(thread.id) }
@@ -484,13 +486,16 @@ private struct ChatTabs: View {
                         .onTapGesture { Task { await store.open(tab.id) } }
                         .onDrag { store.startDragging(tab.id) }
                         // Dropped on a pinned tab: goes in its place.
-                        .dropDestination(for: String.self) { ids, _ in
-                            guard let id = ids.first else { return false }
-                            let at = store.pins.firstIndex { $0.id == tab.id }
-                            withAnimation(.easeOut(duration: 0.15)) { store.pin(id, at: at) }
-                            store.draggingChat = nil
-                            return true
-                        }
+                        // A chat dropped here goes in its place; a file held here opens this chat.
+                        .onDrop(of: [.utf8PlainText, .plainText, .fileURL, .image], delegate: ChatTabDrop(
+                            files: SpringLoaded(open: { Task { await store.open(tab.id) } },
+                                                drop: { p in ChatConversation.dropFiles(p, on: tab.id, store: store) }),
+                            chats: { ids in
+                                guard let id = ids.first else { return }
+                                let at = store.pins.firstIndex { $0.id == tab.id }
+                                withAnimation(.easeOut(duration: 0.15)) { store.pin(id, at: at) }
+                                store.draggingChat = nil
+                            }))
                         .contextMenu {
                             if tab.pinned { Button("Unpin") { store.unpin(tab.id) } } else { Button("Pin") { store.pin(tab.id) } }
                             Picker("Color", selection: Binding(get: { store.tabColor(tab.id) }, set: { store.setColor($0, for: tab.id) })) {
@@ -609,8 +614,17 @@ struct ChatConversation: View {
         .animation(.easeOut(duration: 0.12), value: dropTargeted)
     }
 
+    /// Files dropped on a chat in the list or its tab: open it, then they go into its message box.
+    static func dropFiles(_ providers: [NSItemProvider], on chat: String, store: ChatStore) {
+        Task {
+            if store.selectedID != chat { await store.open(chat) }
+            try? await Task.sleep(for: .milliseconds(150)) // its message box takes over first
+            receive(providers)
+        }
+    }
+
     /// File URLs as they are; pictures without a file (from a browser, a screenshot) are saved first.
-    private static func receive(_ providers: [NSItemProvider]) {
+    static func receive(_ providers: [NSItemProvider]) {
         for provider in providers {
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in

@@ -200,6 +200,20 @@ enum Diagnostics {
                 store.drafts[a] = ""
                 try? await Task.sleep(for: .seconds(0.4))
                 print("long one sent (cleared): \(boxHeight())")
+                // A picture in A's box survives going to B and back.
+                let png = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("diag-pic.png")
+                let img = NSImage(size: NSSize(width: 8, height: 8), flipped: false) { r in NSColor.systemRed.setFill(); r.fill(); return true }
+                if let tiff = img.tiffRepresentation, let data = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) { try? data.write(to: png) }
+                NotificationCenter.default.post(name: .aiislandAttachPicture, object: png)
+                try? await Task.sleep(for: .seconds(0.3))
+                let before = store.attachments[a]?.count ?? 0
+                await store.open(b)
+                try? await Task.sleep(for: .seconds(0.3))
+                let inB = store.attachments[b]?.count ?? 0
+                await store.open(a)
+                try? await Task.sleep(for: .seconds(0.3))
+                let back = store.attachments[a]?.count ?? 0
+                print("picture in A: \(before), in B: \(inB), back in A: \(back) →", before == 1 && inB == 0 && back == 1 ? "pass" : "FAIL")
                 let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("AI Island/Agents/diag-switch")
                 try? FileManager.default.removeItem(at: dir)
                 exit(0)

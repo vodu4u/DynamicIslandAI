@@ -80,7 +80,11 @@ struct ChatComposer: View {
     var active = true
     let onSent: () -> Void
 
-    @State private var images: [URL] = []
+    /// This chat's pictures in the box (kept by the store, so switching chats doesn't lose them).
+    private var images: [URL] {
+        get { store.attachments[key] ?? [] }
+        nonmutating set { store.attachments[key] = newValue.isEmpty ? nil : newValue }
+    }
     @State private var textHeight: CGFloat = 22
     @State private var focused = false
     @State private var hovering = false
@@ -116,7 +120,7 @@ struct ChatComposer: View {
         .frame(maxWidth: ChatTheme.column + 20)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 14).padding(.bottom, 7).padding(.top, 2)
-        .onChange(of: store.selectedID, initial: true) { if active { focusToken += 1 }; images = []; matches = [] }
+        .onChange(of: store.selectedID, initial: true) { if active { focusToken += 1 }; matches = [] }
         .onChange(of: active) { if active { focusToken += 1 } }
         .task(id: mention) { await findFiles() }
         .onReceive(NotificationCenter.default.publisher(for: .aiislandAttachPicture)) { note in
@@ -242,7 +246,7 @@ struct ChatComposer: View {
             guard !sent else { return }
             // Give the message back instead of losing it.
             if (store.drafts[chat] ?? "").isEmpty { store.drafts[chat] = text }
-            if key == chat, images.isEmpty { images = attached }
+            if (store.attachments[chat] ?? []).isEmpty { store.attachments[chat] = attached.isEmpty ? nil : attached }
         }
     }
 
@@ -353,6 +357,7 @@ private struct Thumbnail: View {
         ZStack(alignment: .topTrailing) {
             FileThumbnail(url: url, size: 48)
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.ink.opacity(hovering ? 0.35 : 0.12)))
+                .pictureActions(url, attached: true) // click to view, drag out, right-click to copy or save
             Button(action: remove) {
                 Image(systemName: "xmark.circle.fill").font(.system(size: ChatTheme.s(14)))
                     .symbolRenderingMode(.palette).foregroundStyle(.white, Color.black.opacity(0.75))

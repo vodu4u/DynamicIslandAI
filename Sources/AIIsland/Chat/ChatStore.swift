@@ -37,6 +37,10 @@ final class ChatStore {
     var drafts: [String: String] = [:] {
         didSet { saveDrafts() }
     }
+    /// Pictures in the message box, per chat ("" = new chat); kept while you switch chats, and across launches.
+    var attachments: [String: [URL]] = [:] {
+        didSet { UserDefaults.standard.set(attachments.mapValues { $0.map(\.path) }, forKey: key("Attachments")) }
+    }
     /// The running turn's plan, per chat.
     private(set) var plans: [String: [ChatPlanStep]] = [:]
     /// Per chat: messages queued while a turn runs, sent one by one as turns finish.
@@ -166,6 +170,9 @@ final class ChatStore {
         let d = UserDefaults.standard
         func key(_ name: String) -> String { info.defaultsPrefix + name }
         drafts = d.dictionary(forKey: key("Drafts")) as? [String: String] ?? [:]
+        attachments = (d.dictionary(forKey: key("Attachments")) as? [String: [String]] ?? [:])
+            .mapValues { $0.filter { FileManager.default.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) } }
+            .filter { !$0.value.isEmpty }
         newChatFolder = d.string(forKey: key("NewChatFolder")).map { URL(fileURLWithPath: $0) }
         modelID = d.string(forKey: key("Model"))
         effort = d.string(forKey: key("Effort"))
