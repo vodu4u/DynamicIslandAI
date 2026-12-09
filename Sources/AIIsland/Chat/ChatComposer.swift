@@ -472,10 +472,11 @@ private struct UsageRing: View {
                 .padding(.trailing, 2)
             }
             if !limits.isEmpty { // engines with plan limits (agents may have none)
-                ring("D", short.map { $0.used / 100 })
+                ring("H", short.map { $0.used / 100 }) // H: the hours window (5 hours)
                 ring("W", week.map { $0.used / 100 })
+            } else {
+                ring("C", usage == nil ? nil : fraction) // the context only where there are no limits; else on hover
             }
-            ring("C", usage == nil ? nil : fraction)
         }
         .padding(.horizontal, 4).padding(.vertical, 4)
         .contentShape(Rectangle())
@@ -517,24 +518,52 @@ private struct UsageRing: View {
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
     }
 
+    /// "Resets at 5:10 AM" today or within a day, else "Resets Tue 5:00 PM".
+    static func resets(_ date: Date?) -> String? {
+        guard let date, date > Date() else { return nil }
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if date.timeIntervalSinceNow < 20 * 3600 { return "Resets at \(time)" }
+        return "Resets \(date.formatted(.dateTime.weekday(.abbreviated))) \(time)"
+    }
+
     private var card: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let short { line("D · \(short.label) limit", "\(short.leftPercent)% left") }
-            if let week { line("W · Week limit", "\(week.leftPercent)% left") }
+        VStack(alignment: .leading, spacing: 10) {
+            if let short { bar(short.title, short) }
+            if let week { bar(week.title, week) }
+            if !limits.isEmpty { Divider().opacity(0.5) }
             if let usage {
-                line("C · Context", "\(Int((fraction * 100).rounded()))% used")
+                line("Context", "\(Int((fraction * 100).rounded()))% used")
                 line("Tokens in this chat", Self.short(usage.totalTokens))
             } else {
-                line("C · Context", "Nothing yet")
+                line("Context", "Nothing yet")
             }
-            Text("Click to see all limits").font(.system(size: ChatTheme.s(10.5))).foregroundStyle(.tertiary)
         }
         .font(.system(size: ChatTheme.s(11.5))).monospacedDigit()
-        .padding(.horizontal, 11).padding(.vertical, 9)
-        .frame(width: 220)
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .frame(width: ChatTheme.s(300))
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.surface(0.17)))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.ink.opacity(0.12)))
         .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
+    }
+
+    /// "5-hour limit      Resets at 5:10 AM  82%" over a bar filled as much as is used.
+    private func bar(_ name: String, _ limit: ChatLimit) -> some View {
+        let value = min(1, max(0, limit.used / 100))
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Text(name).font(.system(size: ChatTheme.s(12.5)))
+                Spacer(minLength: 6)
+                if let resets = Self.resets(limit.resetsAt) { Text(resets).foregroundStyle(.secondary) }
+                Text("\(Int(limit.used.rounded()))%").foregroundStyle(.secondary)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.ink.opacity(0.12))
+                    Capsule().fill(ChatTheme.usageColor(value)).frame(width: max(4, geo.size.width * value))
+                }
+            }
+            .frame(height: 4)
+        }
     }
 
     private func line(_ name: String, _ value: String) -> some View {

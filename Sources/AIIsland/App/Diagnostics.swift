@@ -18,6 +18,208 @@ enum Diagnostics {
             Task { await claudeCode(folder: CommandLine.arguments[i + 1], prompts: prompts.isEmpty ? ["Reply with exactly: pong"] : prompts); exit(0) }
             return true
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-browser-signin"), i + 1 < CommandLine.arguments.count {
+            // Which browser profiles hold a sign-in (no key, no cookie values), and the banner, drawn to a picture.
+            setvbuf(stdout, nil, _IOLBF, 0)
+            let out = CommandLine.arguments[i + 1]
+            Task {
+                for service in SessionImport.Service.known {
+                    let host = service.host
+                    let found = await Task.detached { BrowserSignIn.sources(for: host) }.value
+                    print("\(host):", found.isEmpty ? "none" : found.map { "\($0.title) (\($0.cookies) cookies)" }.joined(separator: ", "))
+                }
+                // A Firefox profile made up here: read and turned into cookies without any key.
+                let fake = FileManager.default.temporaryDirectory.appendingPathComponent("diag-firefox-\(UUID().uuidString)")
+                try? FileManager.default.createDirectory(at: fake, withIntermediateDirectories: true)
+                let make = Process()
+                make.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+                let future = Int(Date().timeIntervalSince1970) + 86400, past = Int(Date().timeIntervalSince1970) - 86400
+                make.arguments = [fake.appendingPathComponent("cookies.sqlite").path, """
+                CREATE TABLE moz_cookies (id INTEGER PRIMARY KEY, originAttributes TEXT, name TEXT, value TEXT, host TEXT, path TEXT, expiry INTEGER,
+                  lastAccessed INTEGER, creationTime INTEGER, isSecure INTEGER, isHttpOnly INTEGER, inBrowserElement INTEGER, sameSite INTEGER);
+                INSERT INTO moz_cookies (name, value, host, path, expiry, lastAccessed, isSecure, isHttpOnly, sameSite) VALUES
+                  ('session', 'abc', '.example.com', '/', \(future), 1, 1, 1, 1),
+                  ('ms', 'def', 'app.example.com', '/', \(future * 1000), 1, 1, 0, 0),
+                  ('old', 'x', '.example.com', '/', \(past), 1, 1, 0, 0),
+                  ('other', 'y', '.notexample.org', '/', \(future), 1, 1, 0, 0);
+                """]
+                try? make.run(); make.waitUntilExit()
+                let firefox = BrowserSignIn.browsers.first { $0.name == "Firefox" }!
+                let source = BrowserSignIn.Source(browser: firefox, profileFolder: fake, profileName: "diag", cookies: 0, lastUsed: Date())
+                let got = (try? BrowserSignIn.cookies(from: source, host: "example.com")) ?? []
+                let names = got.map(\.name).sorted()
+                print("firefox profile: \(names) httpOnly session \(got.first { $0.name == "session" }?.isHTTPOnly == true) →",
+                      names == ["ms", "session"] ? "pass" : "FAIL")
+                try? FileManager.default.removeItem(at: fake)
+                let pasted = SessionImport.cookies(from: "cookie: a=1; __Host-b=2", for: SessionImport.Service(host: "https://www.Example.com/login"))
+                print("pasted for any site: \(pasted.map { "\($0.name)@\($0.domain)" }) →",
+                      pasted.map(\.domain) == [".example.com", "example.com"] ? "pass" : "FAIL")
+                for (u, want) in [("https://claude.ai/login", true), ("https://claude.ai/code", false), ("https://auth.openai.com/log-in", true),
+                                  ("https://chatgpt.com/", false), ("https://accounts.google.com/v3/signin", true)] {
+                    let got = SessionImport.isSignInPage(URL(string: u))
+                    print("sign-in page \(u): \(got)", got == want ? "" : "← FAIL")
+                }
+                let host = NSHostingView(rootView: BrowserSignInBanner(service: .chatGPT).padding(20).frame(width: 700)
+                    .background(Color.black).environment(\.colorScheme, .dark))
+                let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 700, height: 110), styleMask: [.borderless], backing: .buffered, defer: false)
+                window.appearance = NSAppearance(named: .darkAqua)
+                window.contentView = host
+                window.orderFrontRegardless()
+                try? await Task.sleep(for: .seconds(0.8))
+                if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+                }
+                exit(0)
+            }
+            return true
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-newtab-switch"), i + 1 < CommandLine.arguments.count {
+            // Flips AI agent → Web page and grabs frames while it moves: the frames must differ (an animation),
+            // not jump from the first look straight to the last.
+            setvbuf(stdout, nil, _IOLBF, 0)
+            let dir = CommandLine.arguments[i + 1]
+            Task {
+                let saved = UserDefaults.standard.object(forKey: "newTabAgent")
+                UserDefaults.standard.set(true, forKey: "newTabAgent")
+                let size = NSSize(width: 700, height: 420)
+                let host = NSHostingView(rootView: NewTabPage(settings: .shared, model: IslandViewModel())
+                    .frame(width: size.width, height: size.height).environment(\.colorScheme, .dark))
+                let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -3000, y: -3000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+                window.appearance = NSAppearance(named: .darkAqua)
+                window.contentView = host
+                window.orderFrontRegardless()
+                try? await Task.sleep(for: .seconds(0.8))
+                @MainActor func grab(_ n: Int) -> Data? {
+                    guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    let png = rep.representation(using: .png, properties: [:])
+                    try? png?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("newtab-\(n).png"))
+                    return png
+                }
+                var frames: [Data] = []
+                if let f = grab(0) { frames.append(f) }
+                NotificationCenter.default.post(name: .aiislandDiagNewTabSwitch, object: nil)
+                for n in 1...8 {
+                    try? await Task.sleep(for: .milliseconds(60))
+                    if let f = grab(n) { frames.append(f) }
+                }
+                let distinct = Set(frames).count
+                print("new tab switch: \(distinct) different frames of \(frames.count) →", distinct >= 4 ? "pass (animates)" : "FAIL (jumps)")
+                if let saved { UserDefaults.standard.set(saved, forKey: "newTabAgent") } else { UserDefaults.standard.removeObject(forKey: "newTabAgent") }
+                exit(0)
+            }
+            return true
+        }
+        if CommandLine.arguments.contains("--diag-spinwatch") {
+            // A view that re-lays itself out forever: the watch must notice and the notice must get through.
+            setvbuf(stdout, nil, _IOLBF, 0)
+            SpinWatch.shared.start()
+            // The main thread kept busy the way a layout loop keeps it: one heavy pass after another, each
+            // queued by the last. The watch must notice, and its notice must get through between passes.
+            @MainActor final class Flag { var stopped = false; var heard: Date?; var passes = 0 }
+            let flag = Flag()
+            let start = Date()
+            NotificationCenter.default.addObserver(forName: .aiislandSpinning, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { flag.stopped = true; flag.heard = Date() }
+            }
+            @MainActor func pass() {
+                guard !flag.stopped else { return }
+                flag.passes += 1
+                let until = Date().addingTimeInterval(0.03)
+                var x = 1.0
+                while Date() < until { x = sin(x) + 1 }
+                DispatchQueue.main.async { pass() }
+            }
+            Task {
+                try? await Task.sleep(for: .milliseconds(300))
+                pass()
+                try? await Task.sleep(for: .seconds(10))
+                print(flag.heard.map { String(format: "spinwatch: heard after %.1fs of %d busy passes, loop stopped → pass", $0.timeIntervalSince(start), flag.passes) } ?? "spinwatch: FAIL (never heard)")
+                exit(0)
+            }
+            return true
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-transcript-live"), i + 1 < CommandLine.arguments.count {
+            // A real Claude chat in a live window, scrolled, resized and added to; after each step the app
+            // must go quiet (it once spun forever re-laying out the messages).
+            setvbuf(stdout, nil, _IOLBF, 0)
+            let chatID = CommandLine.arguments[i + 1]
+            Task {
+                let store = ChatStore(backend: ClaudeBackend())
+                await store.connect()
+                await store.open(chatID)
+                let size = NSSize(width: 820, height: 760)
+                let host = NSHostingView(rootView: ChatConversation(store: store, model: IslandViewModel())
+                    .environment(\.chatAccent, store.info.accent).background(ChatTheme.background).environment(\.colorScheme, .dark))
+                let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -3000, y: -3000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+                window.contentView = host
+                window.orderFrontRegardless()
+                func scroller() -> NSScrollView? {
+                    func find(_ v: NSView) -> NSScrollView? {
+                        if let s = v as? NSScrollView, s.documentView != nil, (s.documentView?.frame.height ?? 0) > 1500 { return s }
+                        for c in v.subviews { if let s = find(c) { return s } }
+                        return nil
+                    }
+                    return find(host)
+                }
+                var failed = 0
+                func quiet(_ step: String) async {
+                    try? await Task.sleep(for: .seconds(1.5)) // settle
+                    let t0 = clock()
+                    try? await Task.sleep(for: .seconds(2))
+                    let used = Double(clock() - t0) / Double(CLOCKS_PER_SEC)
+                    if used > 0.5 { failed += 1 }
+                    print(String(format: "%-34@ CPU over 2s idle: %.2fs %@", step as NSString, used, used > 0.5 ? "← SPINNING" : ""))
+                }
+                await quiet("opened (\(store.entries[chatID]?.count ?? 0) entries)")
+                let pics = (try? FileManager.default.contentsOfDirectory(at: FileManager.default.temporaryDirectory, includingPropertiesForKeys: nil))?
+                    .filter { ["png", "jpg"].contains($0.pathExtension.lowercased()) }.prefix(3) ?? []
+                for (n, fraction) in [0.0, 0.5, 0.15, 1.0, 0.7, 1.0].enumerated() {
+                    if let s = scroller(), let doc = s.documentView {
+                        let y = max(0, (doc.frame.height - s.contentView.bounds.height) * fraction)
+                        s.contentView.scroll(to: NSPoint(x: 0, y: doc.isFlipped ? y : doc.frame.height - s.contentView.bounds.height - y))
+                        s.reflectScrolledClipView(s.contentView)
+                    }
+                    await quiet("scrolled to \(Int(fraction * 100))% (\(n))")
+                }
+                for width in [600.0, 1000.0, 820.0] {
+                    window.setContentSize(NSSize(width: width, height: 760))
+                    await quiet("width \(Int(width))")
+                }
+                store.upsert(chatID, ChatEntry(id: "diag-u", kind: .user, text: "with pictures", images: Array(pics), pending: true))
+                await quiet("user row with \(pics.count) pictures")
+                store.appendError(chatID, "Not sent: pictures can't go through Remote Control. Add them in the Claude app.")
+                await quiet("error row")
+                for k in 0..<5 { store.upsert(chatID, ChatEntry(id: "diag-a\(k)", kind: .agent, text: String(repeating: "Line of text that wraps. ", count: 20 * (k + 1)))) }
+                await quiet("5 answers added")
+                // Working in the Claude app: its steps arrive one by one into the "working" line.
+                store.setElsewhere([chatID: ChatElsewhere(status: "busy", bridge: "diag")])
+                await quiet("working elsewhere")
+                for k in 0..<12 {
+                    store.upsert(chatID, ChatEntry(id: "diag-s\(k)", kind: k % 3 == 0 ? .tool : .command, text: "", title: "Step \(k) " + String(repeating: "x", count: k * 9),
+                                                   finished: false, images: k % 4 == 1 ? Array(pics) : []))
+                    try? await Task.sleep(for: .milliseconds(150))
+                    var done = store.entries[chatID]?.last { $0.id == "diag-s\(k)" }
+                    done?.finished = true
+                    if let done { store.upsert(chatID, done) }
+                }
+                await quiet("12 live steps")
+                for (n, fraction) in [0.6, 1.0].enumerated() {
+                    if let s = scroller(), let doc = s.documentView {
+                        let y = max(0, (doc.frame.height - s.contentView.bounds.height) * fraction)
+                        s.contentView.scroll(to: NSPoint(x: 0, y: doc.isFlipped ? y : doc.frame.height - s.contentView.bounds.height - y))
+                        s.reflectScrolledClipView(s.contentView)
+                    }
+                    await quiet("working, scrolled \(Int(fraction * 100))% (\(n))")
+                }
+                store.setElsewhere([chatID: ChatElsewhere(status: "idle", bridge: "diag")])
+                await quiet("finished elsewhere")
+                print(failed == 0 ? "transcript-live: pass" : "transcript-live: FAIL (\(failed) spinning)")
+                exit(0)
+            }
+            return true
+        }
         if let i = CommandLine.arguments.firstIndex(of: "--diag-sidebar"), i + 1 < CommandLine.arguments.count {
             // The chat list of an engine ("claude"/"codex"), drawn off screen to a picture.
             let out = CommandLine.arguments[i + 1]
@@ -65,9 +267,46 @@ enum Diagnostics {
                     host.cacheDisplay(in: host.bounds, to: rep)
                     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
                 }
+                if full, ProcessInfo.processInfo.environment["AIISLAND_DIAG_DONE"] != nil, store.threads.count > 1 {
+                    // The second chat finishes while the first is open: frames of its tab and row lighting up.
+                    let other = store.threads.first { $0.id != store.selectedID }!.id
+                    // Off screen the window stops redrawing after a moment: on screen (bottom-left) while it plays.
+                    window.setFrameOrigin(NSPoint(x: 0, y: 0))
+                    window.level = .floating
+                    try? await Task.sleep(for: .milliseconds(300))
+                    store.markDone(other)
+                    var frames: [Data] = []
+                    for (n, ms) in [0, 120, 300, 550, 800, 1100, 1500, 2300].enumerated() {
+                        try? await Task.sleep(for: .milliseconds(n == 0 ? 30 : ms - [0, 120, 300, 550, 800, 1100, 1500, 2300][n - 1]))
+                        // Through the window server: it shows what's really on screen, animations included.
+                        let file = out.replacingOccurrences(of: ".png", with: "-done\(n).png")
+                        let shot = Process()
+                        shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                        shot.arguments = ["-x", "-o", "-l", String(host.window?.windowNumber ?? 0), file]
+                        try? shot.run(); shot.waitUntilExit()
+                        if let png = try? Data(contentsOf: URL(fileURLWithPath: file)) { frames.append(png) }
+                    }
+                    window.setFrameOrigin(NSPoint(x: -3000, y: -3000))
+                    print("done glow: \(Set(frames).count) different frames of \(frames.count); still lit:", store.doneChats.contains(other))
+                    store.selectedID = other
+                    print("opened it, still lit:", store.doneChats.contains(other))
+                }
                 AppSettings.shared.textScale = savedScale
                 AppSettings.shared.theme = savedTheme
                 if full { for p in store.pins where !saved.contains(p.id) { store.unpin(p.id) } }
+                exit(0)
+            }
+            return true
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-rc-js"), i + 2 < CommandLine.arguments.count {
+            // "--diag-rc-js <bridge> <script.js> [picture…]": runs the script on a Remote Control page (for looking).
+            setvbuf(stdout, nil, _IOLBF, 0)
+            let bridge = CommandLine.arguments[i + 1]
+            let js = (try? String(contentsOfFile: CommandLine.arguments[i + 2], encoding: .utf8)) ?? "return 'no script'"
+            let pictures = CommandLine.arguments.dropFirst(i + 3).map { URL(fileURLWithPath: $0) }
+            Task {
+                do { print(try await RemoteControlSender.shared.probe(js, images: Array(pictures), bridge: bridge)) }
+                catch { print("error:", error.localizedDescription) }
                 exit(0)
             }
             return true
@@ -77,7 +316,9 @@ enum Diagnostics {
             setvbuf(stdout, nil, _IOLBF, 0)
             let bridge = CommandLine.arguments[i + 1]
             Task {
-                do { print(try await RemoteControlSender.shared.send("diag line 1\ndiag line 2", bridge: bridge, dryRun: true)) }
+                // "--diag-rc-dry <bridge> picture.png": with a picture too.
+                let pictures = CommandLine.arguments.dropFirst(i + 2).map { URL(fileURLWithPath: $0) }
+                do { print(try await RemoteControlSender.shared.send("diag line 1\ndiag line 2", images: Array(pictures), bridge: bridge, dryRun: true)) }
                 catch { print("error:", error.localizedDescription) }
                 exit(0)
             }
@@ -101,6 +342,7 @@ enum Diagnostics {
                   const d = (e) => e ? (e.tagName + ' ' + [...e.attributes].map(a => a.name + '=' + JSON.stringify(a.value.slice(0, 80))).join(' ')) : null;
                   const out = { url: location.href, title: document.title };
                   out.editors = [...document.querySelectorAll('[contenteditable="true"], textarea, input[type=text]')].map(d);
+                  out.files = [...document.querySelectorAll('input[type=file]')].map(d);
                   out.buttons = [...document.querySelectorAll('button')].filter(b => b.getAttribute('aria-label') || b.dataset.testid)
                     .map(d).slice(-40);
                   return JSON.stringify(out, null, 1);
@@ -200,6 +442,23 @@ enum Diagnostics {
                 store.drafts[a] = ""
                 try? await Task.sleep(for: .seconds(0.4))
                 print("long one sent (cleared): \(boxHeight())")
+                // Text right at the wrap: the height must hold still (a classic scroller made it flip every frame).
+                var words = ""
+                let one = boxHeight()
+                while boxHeight() <= one + 1, words.count < 400 {
+                    words += "слово "
+                    store.drafts[a] = words
+                    try? await Task.sleep(for: .milliseconds(60))
+                }
+                var heights: [CGFloat] = []
+                for _ in 0..<20 { try? await Task.sleep(for: .milliseconds(100)); heights.append(boxHeight()) }
+                let changes = zip(heights, heights.dropFirst()).filter { abs($0 - $1) > 0.5 }.count
+                func scroll(_ v: NSView) -> NSScrollView? { (v as? ComposerScrollView) ?? v.subviews.lazy.compactMap(scroll).first }
+                let s = scroll(host)
+                print("at the wrap: \(Set(heights).sorted()) changes \(changes), scroller \(s?.scrollerStyle == .overlay ? "overlay" : "classic"),",
+                      "text width \(s?.contentView.bounds.width ?? 0) of \(s?.frame.width ?? 0) →", changes == 0 ? "pass" : "FAIL")
+                store.drafts[a] = ""
+                try? await Task.sleep(for: .milliseconds(300))
                 // A picture in A's box survives going to B and back.
                 let png = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("diag-pic.png")
                 let img = NSImage(size: NSSize(width: 8, height: 8), flipped: false) { r in NSColor.systemRed.setFill(); r.fill(); return true }

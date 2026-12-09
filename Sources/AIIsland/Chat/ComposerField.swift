@@ -54,6 +54,7 @@ struct ComposerField: NSViewRepresentable {
         let scroll = ComposerScrollView()
         scroll.documentCursor = .iBeam
         scroll.drawsBackground = false
+        scroll.scrollerStyle = .overlay
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = tv
@@ -146,9 +147,20 @@ struct ComposerField: NSViewRepresentable {
             lm.ensureLayout(for: tc)
             guard tc.size.width > 20 else { return } // not laid out yet: no width to measure against
             let h = ceil(lm.usedRect(for: tc).height + tv.textContainerInset.height * 2)
-            let clamped = min(max(h, 22), 160)
+            var clamped = min(max(h, 22), 160)
+            guard abs(parent.height - clamped) > 0.5 else { return }
+            // Swinging back to the height of a moment ago (anything whose width depends on the height, like a
+            // scroller, can make it flip every frame): stay at the taller one.
+            let now = Date()
+            if let (back, at) = previousHeight, abs(back - clamped) < 0.5, now.timeIntervalSince(at) < 0.5 {
+                flips += 1
+                if flips >= 2 { clamped = max(clamped, parent.height) }
+            } else { flips = 0 }
+            previousHeight = (parent.height, now)
             if abs(parent.height - clamped) > 0.5 { parent.height = clamped }
         }
+        private var previousHeight: (CGFloat, Date)?
+        private var flips = 0
 
         func focusChanged(_ focused: Bool) {
             if parent.isFocused != focused { parent.isFocused = focused }
@@ -161,6 +173,13 @@ struct ComposerField: NSViewRepresentable {
 /// pointer is followed with event monitors instead (BackgroundCursor lets an inactive app set it).
 final class ComposerScrollView: NSScrollView {
     private var measuredWidth: CGFloat = 0
+
+    /// Always the thin overlay scroller: a classic one takes width from the text, the text wraps onto
+    /// another line, the box grows, the scroller goes, the line fits again… every frame (Dec 2026).
+    override var scrollerStyle: NSScroller.Style {
+        get { .overlay }
+        set { super.scrollerStyle = .overlay }
+    }
 
     /// The height is measured against the field's width, which is only known after layout: measured
     /// earlier, text wraps at a too-narrow width and the box starts out too tall.

@@ -32,6 +32,7 @@ Everything else is traffic of the services you choose to use:
 - **Web tabs** (claude.ai, chatgpt.com, any site you add) are ordinary web pages in Apple's WebKit, talking to
   their own site. Their sign-ins and cookies live in AI Island's own web storage, separate from your browsers.
   *Settings → Privacy → Sign out of all services* erases them.
+- **Sign in from your browser** (optional, only when you click it): see [below](#sign-in-from-your-browser).
 - **Claude Code tab:** runs the Claude Code that ships with the Claude app on your Mac. It talks to Anthropic
   with the Claude app's sign-in. AI Island never sees or stores your Claude password or tokens.
 - **Codex tab:** runs OpenAI's official `codex app-server` on your Mac. It talks to OpenAI with your ChatGPT
@@ -47,12 +48,16 @@ Everything else is traffic of the services you choose to use:
 - The *names* of MCP servers from `~/.codex/config.toml`, `~/.claude.json` and Claude Desktop's config. Their
   settings, keys and environment are not read or shown.
 - The names of running processes, only to tell whether Roblox Studio or Unity is open.
+- Your browser's cookie file (Chrome, Firefox, Arc, Brave, Edge, Opera, Vivaldi, Yandex and similar), only for
+  [Sign in from your browser](#sign-in-from-your-browser).
 
 **Written:**
 - `~/Documents/AI Island Notes`: your notes, as plain Markdown.
 - `~/Library/Application Support/AI Island`: transcripts of AI agent tabs and tab icons.
 - `~/Library/Caches/AI Island`: copies of pictures you attach to Claude chats.
 - AI Island's own preferences (`UserDefaults`, domain `local.aiisland.app`).
+- `~/Library/Logs/AI Island`: only if the app freezes for seconds — a note and a `sample` of what kept it busy,
+  for finding the bug. Nothing is sent; share it only if you want to.
 
 **Changed or deleted only when you ask:** deleting a Claude chat moves its file to the Trash. Files in your
 projects are changed only by Claude Code, Codex or an agent, under the permission mode you picked in the
@@ -66,6 +71,7 @@ works inside the project folder and asks for anything outside it.
 - The AI agents you add as tabs, with the command shown in *Settings → Tabs & AI*. They run through your login
   shell, like in Terminal.
 - `/usr/bin/open`, only to relaunch AI Island after you change a setting that needs it.
+- `/usr/bin/sample`, on AI Island itself, once, if it stays busy for 3 seconds (see Logs above).
 
 AI Island never runs scripts or programs from chat content. Clicking a link to a program or script in a chat
 reveals it in Finder instead of running it ([`Chat/MarkdownView.swift`](Sources/AIIsland/Chat/MarkdownView.swift)).
@@ -78,7 +84,30 @@ reveals it in Finder instead of running it ([`Chat/MarkdownView.swift`](Sources/
 | Accessibility, Input Monitoring | **No.** The global shortcut uses Carbon `RegisterEventHotKey`, and hover uses mouse-move events. Neither needs a permission. |
 | Screen Recording, Camera, Microphone, Location, Contacts | **No** |
 | Full Disk Access | **No** |
-| Keychain | Only WebKit's own storage for the web tabs' sign-ins (macOS may ask once). |
+| Keychain | WebKit's own storage for the web tabs' sign-ins (macOS may ask once). And, only when you use *Sign in from your browser*, your browser's "Safe Storage" key: macOS asks you each time. |
+
+## Sign in from your browser
+
+Passkeys and "Continue with Google" can't run inside an app's embedded web page, so AI Island can copy a
+sign-in you already have in your browser, for Claude, ChatGPT or any site you open in a tab. Supported:
+Chromium browsers (Chrome, Arc, Brave, Edge, Opera, Vivaldi, Yandex Browser, Chromium, Dia, Comet) and Firefox
+ones (Firefox, Zen, LibreWolf, Floorp, Waterfox). It happens **only when you click it** (the bar on a sign-in
+page, a tab's right-click menu, or *Settings → Tabs & AI*), and only after a dialog that says what will happen
+and waits for **Continue**. Then:
+
+1. AI Island looks for browser profiles that have cookies for that one site (claude.ai or chatgpt.com). This
+   reads names and dates only, not values, and is how the dialog knows which profile to offer.
+2. Chromium browsers only: it asks macOS for the browser's "Safe Storage" key. macOS shows its own prompt and
+   you decide; AI Island never sees your Mac password. Firefox stores cookies unencrypted, so no key is needed.
+3. It unlocks only that site's cookies, in memory, and puts them into AI Island's own web storage, the same
+   place a normal sign-in would. The temporary copy of the cookie file is deleted right away.
+
+Nothing is sent anywhere, other sites' cookies are not unlocked, and your browser stays signed in.
+
+**Safari and other browsers:** macOS doesn't let apps read Safari's cookies without Full Disk Access, which AI
+Island doesn't ask for. Instead, *Paste Cookies…* shows step by step how to copy the "Cookie" request header
+from the browser's developer tools and paste it in. It's stored the same way, in AI Island's web storage. Code:
+[`Web/BrowserSignIn.swift`](Sources/AIIsland/Web/BrowserSignIn.swift).
 
 ## Is the download safe?
 

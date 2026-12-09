@@ -60,6 +60,7 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
             + AppSettings.shared.customTabs.filter { !$0.isAgent }.map { $0.host.replacingOccurrences(of: "www.", with: "") }
     }
     private var views: [URL: RemoteWebView] = [:]
+    private var addressWatches: [URL: NSKeyValueObservation] = [:]
     private var tabsByURL: [URL: WebTab] = [:]
     /// Receives busy/idle reports from the pages (set by the app at launch).
     var activity: WebActivity?
@@ -90,6 +91,13 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
         web.allowsBackForwardNavigationGestures = false
         web.load(URLRequest(url: LastChat.page(for: tab) ?? url))
         if tab.id == WebTab.claude.id { web.rememberLastChat() }
+        // On a sign-in page the island offers to carry the sign-in over from the user's browser.
+        if SessionImport.Service.of(tab) != nil {
+            let id = tab.id
+            addressWatches[url] = web.observe(\.url, options: [.initial, .new]) { [weak self] web, _ in
+                MainActor.assumeIsolated { self?.activity?.setSignIn(tab: id, SessionImport.isSignInPage(web.url)) }
+            }
+        }
         views[url] = web
         return web
     }

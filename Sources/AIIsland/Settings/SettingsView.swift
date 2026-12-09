@@ -429,33 +429,36 @@ private struct PrivacySettings: View {
 /// Sign-in carried over from the user's browser, for sites whose sign-in can't run inside the island.
 /// Rarely needed, so it stays folded.
 private struct SessionImportRow: View {
-    @State private var importService: SessionImport.Service = .claude
-    @State private var cookieHeader = ""
-    @State private var importResult: String?
+    @State private var site = SessionImport.Service.claude.host
+    @State private var other = ""
+    private static let otherTag = "other"
+
+    private var service: SessionImport.Service? {
+        if site == Self.otherTag {
+            let s = SessionImport.Service(host: other)
+            return s.host.contains(".") ? s : nil
+        }
+        return SessionImport.Service.choices.first { $0.host == site }
+    }
 
     var body: some View {
-        DisclosureGroup("Import a sign-in from your browser") {
-            Text("For services whose sign-in can't run inside the island (passkeys, Google): sign in in your browser, open DevTools → Network → any request to the site → Request Headers, copy the value of “cookie”, and paste it here. It works like a normal sign-in and is stored only in AI Island's web storage. Never share this text — it gives access to your account.")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Picker("Service", selection: $importService) {
-                ForEach(SessionImport.Service.allCases) { Text($0.title).tag($0) }
-            }
-            SecureField("Paste the cookie header", text: $cookieHeader)
-            HStack {
-                if let importResult { Text(importResult).font(.caption).foregroundStyle(.secondary) }
-                Spacer()
-                Button("Import") {
-                    let header = cookieHeader
-                    cookieHeader = "" // don't keep it around
-                    Task {
-                        let n = await SessionImport.importSession(header, for: importService)
-                        importResult = n > 0 ? "Imported \(n) cookies — the page reloaded." : "Nothing to import — check the copied text."
-                    }
-                }
-                .disabled(cookieHeader.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
+        Picker(selection: $site) {
+            ForEach(SessionImport.Service.choices) { Text($0.title).tag($0.host) }
+            Divider()
+            Text("Other site…").tag(Self.otherTag)
+        } label: {
+            Text("Sign in from your browser")
+            Text("For when passkeys or Google can't run in the island. Copies the sign-in from Chrome, Firefox, Arc, Brave, Edge and others, or from cookies you paste (Safari and any browser). Always asks first.")
         }
+        if site == Self.otherTag {
+            TextField("Site", text: $other, prompt: Text("example.com"))
+        }
+        HStack {
+            Spacer()
+            Button("Paste Cookies…") { if let service { Task { await BrowserSignIn.paste(for: service) } } }
+            Button("Sign In from Browser…") { if let service { Task { await BrowserSignIn.run(for: service) } } }
+        }
+        .disabled(service == nil)
     }
 }
 

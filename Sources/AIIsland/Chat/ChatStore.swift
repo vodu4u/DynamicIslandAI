@@ -7,7 +7,10 @@ import Observation
 final class ChatStore {
     private(set) var threads: [ChatThread] = []
     var selectedID: String? {
-        didSet { if let selectedID, selectedID != oldValue { UserDefaults.standard.set(selectedID, forKey: key("LastChat")) } }
+        didSet {
+            if let selectedID, selectedID != oldValue { UserDefaults.standard.set(selectedID, forKey: key("LastChat")) }
+            if let selectedID, doneChats.contains(selectedID) { doneChats.remove(selectedID) } // looked at
+        }
     }
     private(set) var entries: [String: [ChatEntry]] = [:]
     /// Thread → turn currently running.
@@ -98,8 +101,16 @@ final class ChatStore {
     /// Working here or elsewhere: for spinners.
     func isWorking(_ thread: String) -> Bool { isRunning(thread) || isWorkingElsewhere(thread) }
 
+    /// Chats that finished work while another one was open: lit in the tabs and the list until opened.
+    private(set) var doneChats: Set<String> = []
+    func markDone(_ thread: String) {
+        if thread != selectedID, !doneChats.contains(thread) { doneChats.insert(thread) }
+    }
+
     func setElsewhere(_ chats: [String: ChatElsewhere]) {
         guard chats != elsewhere else { return }
+        // Done in the Claude app: lit here too.
+        for (id, chat) in elsewhere where chat.isWorking && chats[id]?.isWorking != true && !isRunning(id) { markDone(id) }
         for (id, chat) in chats where chat.isWorking && elsewhereSince[id] == nil { elsewhereSince[id] = Date() }
         for id in elsewhereSince.keys where chats[id]?.isWorking != true { elsewhereSince[id] = nil }
         elsewhere = chats
@@ -275,14 +286,10 @@ final class ChatStore {
                 appendError(id, "Not sent: this chat is open in the Claude app. Turn on Remote Control for it there to write from here.")
                 return false
             }
-            guard images.isEmpty else {
-                appendError(id, "Not sent: pictures can't go through Remote Control. Add them in the Claude app.")
-                return false
-            }
-            let local = ChatEntry(id: "local-" + UUID().uuidString, kind: .user, text: trimmed, pending: true)
+            let local = ChatEntry(id: "local-" + UUID().uuidString, kind: .user, text: trimmed, images: images, pending: true)
             upsert(id, local)
             do {
-                _ = try await RemoteControlSender.shared.send(trimmed, bridge: bridge)
+                _ = try await RemoteControlSender.shared.send(trimmed, images: images, bridge: bridge)
                 // The chat's file brings the message back in a moment, as the Claude app wrote it.
                 Task { [weak self] in
                     try? await Task.sleep(for: .seconds(4))
@@ -503,6 +510,7 @@ final class ChatStore {
         setActive(thread, nil)
         if wasRunning, let t = threads.first(where: { $0.id == thread }) {
             unseenFinished = t
+            markDone(thread)
             onTurnFinished?(t)
         }
         approvals.removeAll { $0.threadID == thread }

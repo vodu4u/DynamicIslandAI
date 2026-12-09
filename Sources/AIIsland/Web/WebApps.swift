@@ -212,6 +212,10 @@ struct WebTabButton: View {
         .help(tab.title)
         .contextMenu {
             if let open = settings() { Button("Settings…", action: open); Divider() }
+            if let service = SessionImport.Service.of(tab) {
+                Button("Sign in from Your Browser…") { Task { await BrowserSignIn.run(for: service) } }
+                Divider()
+            }
             Button("Reload", action: reload)
             Button("Close", role: .destructive, action: remove)
         }
@@ -287,12 +291,20 @@ struct AgentPreset: Identifiable, Hashable {
 
 /// The "+" page, and the island when it has no tabs: add an AI agent or a web page.
 /// Liquid Glass on macOS 26; the same layout on frosted material before it.
+extension Notification.Name {
+    /// Diagnostics: flips the New tab page between AI agent and Web page, the way its switch does.
+    static let aiislandDiagNewTabSwitch = Notification.Name("aiislandDiagNewTabSwitch")
+}
+
 struct NewTabPage: View {
     @Bindable var settings: AppSettings
     let model: IslandViewModel
     /// Back to the open tab (nil when there's no tab to go back to).
     var close: (() -> Void)?
-    @AppStorage("newTabAgent") private var agent = true
+    /// Remembered between visits. The page itself follows `agent`, plain view state: a change to @AppStorage
+    /// reaches the view later, outside the switch's animation, and the page jumped instead of sliding.
+    @AppStorage("newTabAgent") private var savedAgent = true
+    @State private var agent = UserDefaults.standard.object(forKey: "newTabAgent") as? Bool ?? true
     @State private var address = ""
     @State private var name = ""
     @State private var command = ""
@@ -341,7 +353,10 @@ struct NewTabPage: View {
         .background(ChatTheme.background)
         .contentShape(Rectangle())
         .simultaneousGesture(TapGesture().onEnded { model.makeKey() }) // typing needs keyboard focus
-        .onChange(of: agent) { invalid = false; other = false }
+        .onChange(of: agent) { invalid = false; other = false; savedAgent = agent }
+        .onReceive(NotificationCenter.default.publisher(for: .aiislandDiagNewTabSwitch)) { _ in
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { agent.toggle() } // as the switch does
+        }
     }
 
     // MARK: AI agent / Web page

@@ -63,6 +63,7 @@ struct ChatTranscript: View {
     @State private var hovering = false
     @State private var scrollable = false
     @State private var showCount = 60
+    @State private var rebuilds = 0
     private let page = 60
 
     private var key: String { store.selectedID ?? "" }
@@ -84,8 +85,10 @@ struct ChatTranscript: View {
         }()
         let _ = live.isEmpty ? () : { rows.removeLast() }()
         ScrollView {
-            // Lazy: every row drawn at once exhausts the window server's surfaces and freezes tab switches.
-            LazyVStack(alignment: .leading, spacing: 0) {
+            // Not lazy: a lazy stack pinned to the bottom kept re-placing its rows and re-anchoring the scroll
+            // forever (100% CPU, no clicks; Dec 2026). Only the last `showCount` rows are built, which keeps
+            // the window server's surfaces in check (all rows at once froze tab switches).
+            VStack(alignment: .leading, spacing: 0) {
                 if rows.count > showCount {
                     Button("Show earlier messages") { following = false; showCount += page }
                         .buttonStyle(SoftButtonStyle()).font(.system(size: ChatTheme.s(12))).frame(maxWidth: .infinity).padding(.bottom, 14)
@@ -121,6 +124,7 @@ struct ChatTranscript: View {
             .textSelection(.enabled)
             .environment(\.chatFolder, store.selected?.cwd ?? "")
         }
+        .id(rebuilds) // a fresh list when the old one kept the app busy (SpinWatch)
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(.top, for: .alignment)
@@ -153,6 +157,10 @@ struct ChatTranscript: View {
         .overlay(alignment: .top) { EdgeFade(edge: .top) }
         .overlay(alignment: .bottom) { EdgeFade(edge: .bottom) }
         .onPointerHover { hovering = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: .aiislandSpinning)) { _ in
+            rebuilds += 1
+            SpinWatch.note("chat list rebuilt: \(rows.count) rows, working \(working), following \(following)")
+        }
         .onReceive(NotificationCenter.default.publisher(for: .aiislandScrolledUp)) { note in
             if hovering || note.object != nil, scrollable { setFollowing(false) }
         }

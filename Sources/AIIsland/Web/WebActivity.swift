@@ -12,6 +12,12 @@ final class WebActivity {
     private(set) var unseenDone: Set<String> = []
     /// Tabs with a checkmark: finished, and not yet looked at in the open island.
     private(set) var checkedTabs: Set<String> = []
+    /// Tabs showing a sign-in page right now (claude.ai's login, OpenAI's, Google's…).
+    private(set) var signInTabs: Set<String> = []
+    func setSignIn(tab: String, _ on: Bool) {
+        if on { if !signInTabs.contains(tab) { signInTabs.insert(tab) } } else if signInTabs.contains(tab) { signInTabs.remove(tab) }
+    }
+
     /// A tab finished a reply.
     @ObservationIgnored var onDone: ((String) -> Void)?
 

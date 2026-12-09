@@ -39,6 +39,13 @@ struct ExpandedIslandView: View {
                                 ChatView(store: chatStore(tab), model: model, active: active)
                             } else {
                                 RemoteChatView(tab: tab, model: model, active: active, visible: model.webVisible)
+                                    .overlay(alignment: .top) {
+                                        if web.signInTabs.contains(tab.id), let service = SessionImport.Service.of(tab) {
+                                            BrowserSignInBanner(service: service).padding(.top, 10)
+                                                .transition(.move(edge: .top).combined(with: .opacity))
+                                        }
+                                    }
+                                    .animation(.easeOut(duration: 0.2), value: web.signInTabs.contains(tab.id))
                             }
                         }
                         // Inactive tabs wait off to the side rather than hidden: a page that's told it was hidden
@@ -93,7 +100,7 @@ struct ExpandedIslandView: View {
             if settings.visibleTabs.contains(where: { $0.id == WebTab.claude.id }) { model.liveTabs.insert(WebTab.claude.id) }
         }
         .onChange(of: addingTab) { _, open in
-            model.isDialogOpen = open // don't auto-close (cursor leaving, outside click) while adding a tab
+            model.isDialogOpen = open || SignInPrompt.shared.card != nil // don't auto-close (cursor leaving, outside click) while adding a tab
         }
         .onChange(of: model.isExpanded) { _, expanded in
             if !expanded { addingTab = false } // closing the island (e.g. Esc) also closes the form
@@ -102,6 +109,16 @@ struct ExpandedIslandView: View {
             if let url = model.viewedImage {
                 ImageViewer(url: url) { withAnimation(.easeOut(duration: 0.15)) { model.viewedImage = nil } }
             }
+        }
+        .overlay {
+            // Browser sign-in questions: here, not as a system alert that may open behind the island.
+            if let card = SignInPrompt.shared.card {
+                SignInPromptView(card: card).id(card.id)
+            }
+        }
+        .onChange(of: SignInPrompt.shared.card?.id) { _, id in
+            model.isDialogOpen = id != nil || addingTab // stays open while it asks
+            if id != nil { model.makeKey() } // typing into the cookie field
         }
         .contentShape(Rectangle())
         .simultaneousGesture(TapGesture().onEnded { model.makeKey() })

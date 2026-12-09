@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         BackgroundCursor.enable()
+        SpinWatch.shared.start()
         activity.onStatuses = { [weak claude] in claude?.setElsewhere($0) }
         activity.start()
         RemoteWebViewPool.shared.activity = webActivity
@@ -22,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         claude.onBusyChanged = { [weak self] busy in self?.webActivity.update(tab: WebTab.claude.id, busy: busy) }
         AgentStores.shared.onBusyChanged = { [weak self] tab, busy in self?.webActivity.update(tab: tab, busy: busy) }
         let island = IslandController(activity: activity, web: webActivity, codex: codex, claude: claude, settings: settings)
+        SignInPrompt.shared.reveal = { [weak island] in island?.expand(focusComposer: false) }
         island.onOpenSettings = { [weak self] in self?.settingsWindow.show() }
         NotificationCenter.default.addObserver(forName: .aiislandOpenSettings, object: nil, queue: .main) { [weak self] note in
             let page = note.object as? Int

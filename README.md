@@ -44,7 +44,11 @@ and when it closes your keystrokes go straight back to where you were.
 - **Same chat as Claude Desktop** — with the Claude tab set to claude.ai, chats with Remote Control on are the
   very same live chat: write in Claude Desktop, continue from the notch, see the answer back in Desktop.
 - **Tab status at a glance** — a blue dot while an AI works, a check mark when it's done; each AI has its own
-  colour for progress and task lists, and chat tabs can be given colours too.
+  colour for progress and task lists, and chat tabs can be given colours too. A chat that finishes while you're
+  in another one lights up in the tabs and the list (a sweep of light, then a soft glow) until you open it.
+- **Sign in from your browser** — where passkeys or "Continue with Google" can't run inside the island, one
+  click copies your sign-in from Chrome, Firefox, Arc, Brave, Edge, Opera, Vivaldi, Yandex and others, for any
+  site. From Safari: paste the cookies by hand, with step-by-step instructions. Always asks first, inside the island.
 - **Status in the notch** — a spinner while Claude or Codex is working, an orange hand when one waits for your
   decision, a check mark when it's done; opening the island jumps to that chat. When one finishes while another
   still works, the finished one shows for a moment, with an optional sound and a Siri-like glow around the
@@ -76,8 +80,8 @@ and when it closes your keystrokes go straight back to where you were.
    ```
 3. Hover the notch and sign in to the services you use. The Codex tab needs the ChatGPT app or the Codex
    CLI installed and uses its sign-in; the Claude tab needs the Claude app (it includes Claude Code) and uses
-   its sign-in. For claude.ai, sign in with the **e-mailed code**
-   (Google sign-in isn't available in embedded web views).
+   its sign-in. For claude.ai and other sites, sign in with the **e-mailed code**, or right-click the tab →
+   **Sign in from Your Browser…** (Google sign-in and passkeys aren't available in embedded web views).
 
 ### Use it with Claude Desktop
 

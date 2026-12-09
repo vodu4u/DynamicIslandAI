@@ -352,7 +352,7 @@ private struct ProjectSection: View {
                             .onExitCommand { renaming = nil }
                     } else {
                         ThreadRow(thread: thread, selected: thread.id == store.selectedID, running: store.isWorking(thread.id),
-                                  unseen: store.unseenFinished?.id == thread.id,
+                                  unseen: store.doneChats.contains(thread.id),
                                   waiting: store.approvals.contains { $0.threadID == thread.id })
                             .onTapGesture { Task { await store.open(thread.id) } }
                             .onDrag { store.startDragging(thread.id) } // onto the tabs above the chat
@@ -427,12 +427,13 @@ private struct ThreadRow: View {
                                      startPoint: .leading, endPoint: .trailing))
             if waiting { Image(systemName: "hand.raised.fill").font(.system(size: ChatTheme.s(10))).foregroundStyle(.orange) }
             else if running { ProgressView().controlSize(.mini) }
-            else if unseen { Circle().fill(accent).frame(width: 6, height: 6) }
+            else if unseen { DoneMark() }
             else if hovering { Text(Self.ago(thread.updatedAt)).font(.system(size: ChatTheme.s(10.5))).foregroundStyle(.tertiary).monospacedDigit() }
         }
         .padding(.horizontal, 10)
         .frame(height: 31)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.ink.opacity(selected ? 0.1 : (hovering ? 0.05 : 0))))
+        .modifier(DoneGlow(on: unseen && !selected, key: "row-" + thread.id, radius: 8))
         .contentShape(Rectangle())
         .onPointerHover(clickable: true) { hovering = $0 }
         .help(thread.title)
@@ -479,8 +480,8 @@ private struct ChatTabs: View {
             HStack(spacing: 6) {
                 if tabs.isEmpty { Text(store.info.name).font(.system(size: ChatTheme.s(13), weight: .medium)).padding(.leading, 4) }
                 ForEach(tabs) { tab in
-                    PinnedTab(title: tab.title, selected: tab.id == store.selectedID, pinned: tab.pinned, tint: store.tabColor(tab.id),
-                              running: store.isWorking(tab.id), unseen: store.unseenFinished?.id == tab.id,
+                    PinnedTab(chatID: tab.id, title: tab.title, selected: tab.id == store.selectedID, pinned: tab.pinned, tint: store.tabColor(tab.id),
+                              running: store.isWorking(tab.id), unseen: store.doneChats.contains(tab.id),
                               waiting: store.approvals.contains { $0.threadID == tab.id },
                               unpin: { withAnimation(.easeOut(duration: 0.15)) { store.unpin(tab.id) } })
                         .onTapGesture { Task { await store.open(tab.id) } }
@@ -533,6 +534,7 @@ private struct ChatTabs: View {
 
 private struct PinnedTab: View {
     @Environment(\.chatAccent) private var accent
+    var chatID = ""
     let title: String
     let selected: Bool
     /// The open chat that isn't pinned has no ×.
@@ -549,7 +551,7 @@ private struct PinnedTab: View {
         HStack(spacing: 5) {
             if waiting { Image(systemName: "hand.raised.fill").font(.system(size: ChatTheme.s(9))).foregroundStyle(.orange) }
             else if running { ProgressView().controlSize(.mini).scaleEffect(0.8).frame(width: 12, height: 12) }
-            else if unseen { Circle().fill(accent).frame(width: 6, height: 6) }
+            else if unseen { DoneMark() }
             Text(title).font(.system(size: ChatTheme.s(13), weight: selected ? .semibold : .regular)).lineLimit(1)
                 .frame(maxWidth: ChatTheme.s(200), alignment: .leading)
                 .foregroundStyle(selected || hovering ? .primary : .secondary)
@@ -568,6 +570,7 @@ private struct PinnedTab: View {
             tint.map { selected ? $0.color.opacity(0.34) : Color.ink.opacity(hovering ? 0.05 : 0) } ?? Color.ink.opacity(selected ? 0.1 : hovering ? 0.05 : 0)))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(
             tint.map { $0.color.opacity(selected ? 0.9 : 0.28) } ?? Color.ink.opacity(pinned ? 0.14 : 0)))
+        .modifier(DoneGlow(on: unseen && !selected, key: "tab-" + chatID, radius: 8))
         .contentShape(Rectangle())
         .onPointerHover(clickable: true) { hovering = $0 }
         .help(title)
@@ -1065,5 +1068,79 @@ private struct LimitBar: View {
         if minutes < 1 { return "now" }
         let d = minutes / 1440, h = minutes % 1440 / 60, m = minutes % 60
         return "in " + (d > 0 ? "\(d) d \(h) h" : h > 0 ? "\(h) h \(m) min" : "\(m) min")
+    }
+}
+
+
+// MARK: - Finished, not looked at yet
+
+/// The mark on a chat that finished while another was open: a check in the AI's colour.
+private struct DoneMark: View {
+    @Environment(\.chatAccent) private var accent
+
+    var body: some View {
+        Image(systemName: "checkmark").font(.system(size: ChatTheme.s(7.5), weight: .heavy)).foregroundStyle(.white)
+            .frame(width: ChatTheme.s(13), height: ChatTheme.s(13))
+            .background(Circle().fill(accent))
+            .transition(.scale(scale: 0.3).combined(with: .opacity))
+    }
+}
+
+/// Lights a chat's tab or row when it finishes while you're elsewhere: a band of light sweeps across it
+/// twice and it pops a little, then it keeps a soft glow in the AI's colour until the chat is opened.
+/// The sweep plays once per finish (not again when the row scrolls back into view).
+private struct DoneGlow: ViewModifier {
+    @Environment(\.chatAccent) private var accent
+    let on: Bool
+    let key: String
+    let radius: CGFloat
+    /// Where the band of light is: -1 past the left edge, 1 past the right.
+    @State private var sweep: CGFloat = -1
+    @State private var pop = false
+    /// Which tabs/rows already showed this finish.
+    @MainActor private static var played: Set<String> = []
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            // The fade only on the fill and the outline: on the whole view it would also rush the sweep.
+            .background(shape.fill(accent.opacity(on ? 0.12 : 0)).animation(.easeOut(duration: 0.25), value: on))
+            .overlay(shape.strokeBorder(accent.opacity(on ? (pop ? 0.95 : 0.5) : 0), lineWidth: 1).animation(.easeOut(duration: 0.25), value: on))
+            .overlay {
+                // A soft band of light, waiting past the left edge; each sweep runs it across twice.
+                // Always there (not inserted when it starts): an inserted band would jump straight to its end.
+                // (An offset, not visualEffect: a value captured there isn't animated.)
+                GeometryReader { geo in
+                    LinearGradient(stops: [.init(color: .clear, location: 0.3), .init(color: accent.opacity(0.5), location: 0.44),
+                                           .init(color: .white.opacity(0.45), location: 0.5), .init(color: accent.opacity(0.5), location: 0.56),
+                                           .init(color: .clear, location: 0.7)], startPoint: .leading, endPoint: .trailing)
+                        .offset(x: sweep * geo.size.width)
+                }
+                .clipShape(shape)
+                .allowsHitTesting(false)
+            }
+            .scaleEffect(pop ? 1.035 : 1)
+            .onAppear { if on { play() } }
+            .onChange(of: on) { if on { play() } else { Self.played.remove(key) } }
+    }
+
+    /// Runs the band across `left` more times.
+    private func pass(_ left: Int) {
+        guard left > 0 else { return }
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) { sweep = -1 }
+        withAnimation(.easeInOut(duration: 0.8)) { sweep = 1 } completion: { pass(left - 1) }
+    }
+
+    private func play() {
+        guard !Self.played.contains(key) else { return }
+        Self.played.insert(key)
+        pass(2)
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.5)) { pop = true }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(260))
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) { pop = false }
+        }
     }
 }
