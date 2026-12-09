@@ -8,6 +8,8 @@ struct ChatView: View {
     let model: IslandViewModel
     /// The tab on screen (it stays alive in the background).
     var active = true
+    /// The colour the user gave the tab, in place of the AI's own.
+    var tint: Color? = nil
 
     @AppStorage("codexSidebarHidden") private var sidebarHidden = false
     /// Sidebar shown over the chat while the pointer is on its button or on it (sidebar hidden).
@@ -57,7 +59,7 @@ struct ChatView: View {
         .task { await store.connect() }
         // Opening the island re-reads the limits (the engine keeps it to once a minute).
         .onChange(of: model.isExpanded) { _, open in if open, active { Task { await store.refreshAccount() } } }
-        .environment(\.chatAccent, store.info.accent)
+        .environment(\.chatAccent, tint ?? store.info.accent)
     }
 
     /// The chat's name as a tab, the pinned chats beside it; with the sidebar hidden, its button and a new chat too.

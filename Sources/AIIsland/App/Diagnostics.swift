@@ -205,16 +205,17 @@ enum Diagnostics {
         if let i = CommandLine.arguments.firstIndex(of: "--diag-tabstatus"), i + 1 < CommandLine.arguments.count {
             // Tab icons idle, working and done, big enough to look at.
             let out = CommandLine.arguments[i + 1]
-            let tabs = [WebTab.claude, WebTab.codex, WebTab.agent(title: "Gemini", command: "gemini --acp")]
+            let tabs = [WebTab.claude, WebTab.codex, WebTab.agent(title: "Gemini", command: "gemini --acp"), WebTab.agent(title: "Kimi", command: "kimi acp")]
             let row = HStack(spacing: 10) {
                 ForEach(Array(tabs.enumerated()), id: \.offset) { n, tab in
-                    WebTabButton(tab: tab, selected: n == 0, busy: n == 1, done: n == 2, action: {}, reload: {}, remove: {})
+                    WebTabButton(tab: tab, selected: n == 0 || n == 3, busy: n == 1, done: n == 2,
+                                 tint: [nil, TabColor.teal, TabColor.pink, TabColor.purple][n], action: {}, reload: {}, remove: {})
                 }
             }
-            .padding(10).background(Color.black).scaleEffect(4).frame(width: 520, height: 180).background(Color.black)
+            .padding(10).background(Color.black).scaleEffect(4).frame(width: 680, height: 180).background(Color.black)
             let host = NSHostingView(rootView: row.environment(\EnvironmentValues.colorScheme, ColorScheme.dark))
-            host.frame = NSRect(x: 0, y: 0, width: 520, height: 180)
-            let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 520, height: 180), styleMask: [.borderless], backing: .buffered, defer: false)
+            host.frame = NSRect(x: 0, y: 0, width: 680, height: 180)
+            let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 680, height: 180), styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = host
             window.orderFrontRegardless()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {

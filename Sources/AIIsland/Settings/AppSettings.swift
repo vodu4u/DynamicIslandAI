@@ -180,6 +180,9 @@ final class AppSettings {
 
     /// Web tabs the user added (e.g. Discord), after the built-in Claude Code and ChatGPT.
     var customTabs: [WebTab] { didSet { d.set(try? JSONEncoder().encode(customTabs), forKey: "customTabs"); changed() } }
+    /// A colour the user gave a tab (right-click ▸ Color): tab id → `TabColor` name.
+    var tabColors: [String: String] { didSet { d.set(tabColors, forKey: "tabColors") } }
+    func tabColor(_ tab: WebTab) -> TabColor? { tabColors[tab.id].flatMap(TabColor.init(rawValue:)) }
     /// Bumped when a downloaded tab icon arrives, so the tab bar redraws (not persisted).
     var iconsVersion = 0
 
@@ -203,6 +206,7 @@ final class AppSettings {
 
     func removeCustomTab(_ tab: WebTab) {
         customTabs.removeAll { $0.id == tab.id }
+        tabColors[tab.id] = nil
         if tab.isAgent { AgentStores.shared.remove(tab.id) }
         TabIcons.remove(tab)
         if selectedWebAppRaw == tab.id { selectedTab = .claude }
@@ -300,6 +304,7 @@ final class AppSettings {
         showInFullscreen = d.bool(forKey: "showInFullscreen")
         showInScreenshots = d.bool(forKey: "showInScreenshots")
         selectedWebAppRaw = d.string(forKey: "selectedWebApp") ?? WebTab.claude.id
+        tabColors = d.dictionary(forKey: "tabColors") as? [String: String] ?? [:]
         customTabs = d.data(forKey: "customTabs").flatMap { try? JSONDecoder().decode([WebTab].self, from: $0) } ?? []
         hiddenWebAppsRaw = d.stringArray(forKey: "hiddenWebApps") ?? []
         panelWidth = d.double(forKey: "panelWidth")
