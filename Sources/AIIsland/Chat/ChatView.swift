@@ -567,6 +567,7 @@ struct ChatConversation: View {
         VStack(spacing: 0) {
             let id = store.selectedID ?? ""
             ChatTranscript(store: store, sendToken: sendToken)
+                .environment(\.chatOpenPicture) { url in withAnimation(.easeOut(duration: 0.15)) { model.viewedImage = url } }
                 .id(id) // a fresh scroll state per chat, starting at the end
             let waiting = store.approvals.filter { $0.threadID == id }
             if let first = waiting.first {

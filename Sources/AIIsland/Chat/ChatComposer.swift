@@ -104,6 +104,9 @@ struct ChatComposer: View {
         .onChange(of: store.selectedID, initial: true) { if active { focusToken += 1 }; images = []; matches = [] }
         .onChange(of: active) { if active { focusToken += 1 } }
         .task(id: mention) { await findFiles() }
+        .onReceive(NotificationCenter.default.publisher(for: .aiislandAttachPicture)) { note in
+            if active, let url = note.object as? URL { attach([url]) }
+        }
         .dropDestination(for: URL.self) { urls, _ in
             attach(urls.filter(\.isFileURL))
             return true

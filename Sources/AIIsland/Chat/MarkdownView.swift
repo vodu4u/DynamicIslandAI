@@ -328,12 +328,10 @@ private struct AnswerPicture: View {
     var body: some View {
         Group {
             if let image {
-                Button { if let url { NSWorkspace.shared.open(url) } } label: {
-                    Image(nsImage: image).resizable().scaledToFit()
-                        .frame(maxWidth: min(ChatTheme.s(420), image.size.width), maxHeight: ChatTheme.s(320), alignment: .leading)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                .buttonStyle(.plain).help("Open picture")
+                Image(nsImage: image).resizable().scaledToFit()
+                    .frame(maxWidth: min(ChatTheme.s(420), image.size.width), maxHeight: ChatTheme.s(320), alignment: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .pictureActions(url ?? URL(fileURLWithPath: path))
             } else if failed {
                 Label((path as NSString).lastPathComponent, systemImage: "photo").font(.system(size: ChatTheme.s(12))).foregroundStyle(.secondary)
             } else {

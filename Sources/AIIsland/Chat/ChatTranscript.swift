@@ -300,8 +300,7 @@ private struct EntryView: View, Equatable {
                     if !entry.images.isEmpty {
                         HStack(spacing: 6) {
                             ForEach(entry.images.prefix(5), id: \.self) { url in
-                                Button { NSWorkspace.shared.open(url) } label: { FileThumbnail(url: url, size: 64) }
-                                    .buttonStyle(SoftButtonStyle(radius: 9, horizontal: 1, vertical: 1)).help("Open \(url.lastPathComponent)")
+                                FileThumbnail(url: url, size: 64).pictureActions(url)
                             }
                         }
                     }
@@ -434,8 +433,7 @@ private struct StepPictures: View {
     var body: some View {
         HStack(spacing: 6) {
             ForEach(Array(urls.prefix(6).enumerated()), id: \.offset) { _, url in
-                Button { NSWorkspace.shared.open(url) } label: { FileThumbnail(url: url, size: ChatTheme.s(84), shaped: true) }
-                    .buttonStyle(SoftButtonStyle(radius: 9, horizontal: 1, vertical: 1)).help("Open picture")
+                FileThumbnail(url: url, size: ChatTheme.s(84), shaped: true).pictureActions(url)
             }
             if urls.count > 6 { Text("+\(urls.count - 6)").font(.system(size: ChatTheme.s(11.5))).foregroundStyle(.secondary) }
         }
