@@ -35,7 +35,8 @@ enum Diagnostics {
                 let chat = CommandLine.arguments.contains("chat")
                 let size = full ? NSSize(width: 1100, height: 1000) : chat ? NSSize(width: 820, height: 1100) : NSSize(width: 260, height: 760)
                 let saved = store.pins.map(\.id)
-                if full { for t in store.threads.prefix(3) { store.pin(t.id) } }
+                if full { for t in store.threads.prefix(2) { store.pin(t.id) } }
+                if full, ProcessInfo.processInfo.environment["AIISLAND_DIAG_DRAG"] != nil { store.draggingChat = store.threads.last?.id } // the drop slot
                 let view = full ? AnyView(ChatView(store: store, model: IslandViewModel()))
                     : chat ? AnyView(ChatConversation(store: store, model: IslandViewModel()))
                     : AnyView(ChatSidebar(store: store, model: IslandViewModel(), hide: {}))

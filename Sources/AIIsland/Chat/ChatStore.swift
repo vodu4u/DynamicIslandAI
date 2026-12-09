@@ -119,6 +119,19 @@ final class ChatStore {
         savePins(list)
     }
 
+    /// A chat being dragged (from the list or the tabs): the tabs show where it can go.
+    var draggingChat: String?
+
+    /// Starts dragging a chat; it stops when the mouse button comes up (dropped anywhere, or not at all).
+    func startDragging(_ id: String) -> NSItemProvider {
+        draggingChat = id
+        Task { [weak self] in
+            while NSEvent.pressedMouseButtons & 1 != 0 { try? await Task.sleep(for: .milliseconds(150)) }
+            self?.draggingChat = nil
+        }
+        return NSItemProvider(object: id as NSString)
+    }
+
     func unpin(_ id: String) { savePins(pins.filter { $0.id != id }) }
 
     func isPinned(_ id: String) -> Bool { pins.contains { $0.id == id } }
