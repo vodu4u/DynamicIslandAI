@@ -330,8 +330,8 @@ private struct AppearanceSettings: View {
         Form {
             Section {
                 Picker("Theme", selection: $settings.theme) {
+                    Text("Black").tag("black")
                     Text("Dark").tag("dark")
-                    Text("Gray").tag("gray")
                     Text("Light").tag("light")
                     Text("Match macOS").tag("system")
                 }

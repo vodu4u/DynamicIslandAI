@@ -16,7 +16,7 @@ struct IslandRootView: View {
         let glass = settings.liquidGlass && expanded
 
         ZStack(alignment: .top) {
-            IslandBackground(shape: shape, glass: glass, light: expanded && !model.darkTheme, gray: expanded && model.darkTheme && settings.theme == "gray")
+            IslandBackground(shape: shape, glass: glass, light: expanded && !model.darkTheme)
                 .shadow(color: .black.opacity(expanded ? (glass ? 0.25 : 0.45) : 0), radius: 18, y: 8)
 
             ZStack(alignment: .top) {
@@ -65,19 +65,16 @@ struct IslandBackground: View {
     let glass: Bool
     /// The open island on the light theme: a light panel (the notch itself stays black).
     var light = false
-    /// The open island on the gray theme: graphite instead of black.
-    var gray = false
 
     var body: some View {
         ZStack {
             if #available(macOS 26.0, *), glass {
                 Color.clear.glassEffect(.regular.tint(light ? .white.opacity(0.35) : .black.opacity(0.25)), in: shape)
             }
-            shape.fill(gray ? Color(white: ChatTheme.darkGrey(0.1, gray: true)) : Color.black).opacity(glass || light ? 0 : 1)
+            shape.fill(Color.black).opacity(glass || light ? 0 : 1)
             shape.fill(Color(white: 0.985)).opacity(light && !glass ? 1 : 0)
         }
         .animation(.easeOut(duration: 0.2), value: light)
-        .animation(.easeOut(duration: 0.2), value: gray)
     }
 }
 

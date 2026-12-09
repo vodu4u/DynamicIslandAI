@@ -306,7 +306,7 @@ final class AppSettings {
         animationSpeed = d.double(forKey: "animationSpeed")
         cornerRadius = d.double(forKey: "cornerRadius")
         liquidGlass = d.bool(forKey: "liquidGlass")
-        theme = d.string(forKey: "theme") ?? "dark"
+        theme = d.string(forKey: "theme").map { $0 == "gray" ? "dark" : $0 } ?? "dark" // "gray" was briefly a theme
         textScale = min(1.4, max(0.8, d.double(forKey: "textScale")))
         compactIndicator = d.bool(forKey: "compactIndicator")
         notifyWhenDone = d.bool(forKey: "notifyWhenDone")

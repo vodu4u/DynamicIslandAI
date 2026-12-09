@@ -163,7 +163,7 @@ enum Diagnostics {
                 let size = NSSize(width: 340, height: 620)
                 let host = NSHostingView(rootView: NotesPanel(model: model, expanded: false, toggleExpanded: {}, close: {})
                     .frame(width: size.width, height: size.height)
-                    .background(IslandBackground(shape: IslandShape(topRadius: 0, bottomRadius: 0), glass: false, light: light, gray: theme == "gray"))
+                    .background(IslandBackground(shape: IslandShape(topRadius: 0, bottomRadius: 0), glass: false, light: light))
                     .environment(\.colorScheme, light ? .light : .dark))
                 let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -3000, y: -3000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
                 window.appearance = NSAppearance(named: light ? .aqua : .darkAqua)

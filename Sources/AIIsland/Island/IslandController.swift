@@ -949,7 +949,7 @@ final class IslandController {
         } else {
             systemAppearance = nil
         }
-        let dark = settings.theme == "light" ? false : settings.theme == "dark" || settings.theme == "gray" ? true : NSApp.effectiveAppearance.isDark
+        let dark = settings.theme == "light" ? false : settings.theme == "dark" || settings.theme == "black" ? true : NSApp.effectiveAppearance.isDark
         if model.darkTheme != dark { model.darkTheme = dark }
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         if panel.appearance?.name != appearance?.name { panel.appearance = appearance }
