@@ -168,7 +168,7 @@ final class IslandController {
         case .notes:
             guard open else { return false }
             let d = UserDefaults.standard
-            withAnimation(.easeOut(duration: 0.18)) { d.set(!d.bool(forKey: "notesOpen"), forKey: "notesOpen") }
+            withAnimation(.notesSlide) { d.set(!d.bool(forKey: "notesOpen"), forKey: "notesOpen") }
         }
         return true
     }

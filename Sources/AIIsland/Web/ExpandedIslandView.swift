@@ -63,14 +63,16 @@ struct ExpandedIslandView: View {
                         HStack(spacing: 0) {
                             if !notesExpanded { NotesDivider(width: $notesWidth, limits: limits) }
                             NotesPanel(model: model, expanded: notesExpanded,
-                                       toggleExpanded: { withAnimation(.easeOut(duration: 0.18)) { notesExpanded.toggle() } },
-                                       close: { withAnimation(.easeOut(duration: 0.18)) { notesOpen = false; notesExpanded = false } })
+                                       toggleExpanded: { withAnimation(.notesSlide) { notesExpanded.toggle() } },
+                                       close: { withAnimation(.notesSlide) { notesOpen = false; notesExpanded = false } })
                         }
                         .frame(width: notesExpanded ? total : width + 7)
                         .shadow(color: .black.opacity(beside || notesExpanded ? 0 : 0.4), radius: 12)
                         .transition(.move(edge: .trailing))
                     }
                 }
+                // Also when the shortcut flips the setting from outside this view.
+                .animation(.notesSlide, value: notesOpen)
             }
                 .clipShape(RoundedRectangle(cornerRadius: settings.liquidGlass ? max(settings.cornerRadius - 8, 8) : 0))
                 .padding(.horizontal, settings.liquidGlass ? 6 : 0)
@@ -146,7 +148,7 @@ struct ExpandedIslandView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.7)))
                 }
                 IconButton(symbol: notesOpen ? "note.text.badge.plus" : "note.text", help: notesOpen ? "Hide notes" : "Notes") {
-                    withAnimation(.easeOut(duration: 0.18)) { notesOpen.toggle(); if !notesOpen { notesExpanded = false } }
+                    withAnimation(.notesSlide) { notesOpen.toggle(); if !notesOpen { notesExpanded = false } }
                 }
                 IconButton(symbol: "gearshape", help: Updater.shared.available.map { "Settings · AI Island \($0) is available" } ?? "Settings") {
                     model.openSettings()
@@ -202,4 +204,9 @@ private struct TabSwitchEffect: ViewModifier {
             .offset(x: role == .hidden ? 20_000 : style == .slide ? (role == .entering ? direction * (1 - p) * width : -direction * (1 - p) * width) : 0)
             .zIndex(role == .entering ? 1 : 0)
     }
+}
+
+extension Animation {
+    /// Notes slide in and out fast and settle slowly (ease-out expo).
+    static let notesSlide = Animation.timingCurve(0.16, 1, 0.3, 1, duration: 0.45)
 }
