@@ -74,9 +74,15 @@ struct ChatTranscript: View {
     }
 
     var body: some View {
-        let rows = ChatRow.rows(from: store.entries[key] ?? [])
+        var rows = ChatRow.rows(from: store.entries[key] ?? [])
         let running = store.isRunning(key)
         let working = running || store.isWorkingElsewhere(key) // here or in the Claude app
+        // While a turn runs, its latest steps sit inside the "working" line, as in Claude's app.
+        let live: [ChatEntry] = {
+            guard working, case .steps(let list)? = rows.last else { return [] }
+            return list
+        }()
+        let _ = live.isEmpty ? () : { rows.removeLast() }()
         ScrollView {
             // Lazy: every row drawn at once exhausts the window server's surfaces and freezes tab switches.
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -98,11 +104,14 @@ struct ChatTranscript: View {
                     }
                     .padding(.top, row.spacing(after: i > 0 ? rows[i - 1] : nil))
                 }
-                if running { WorkingRow(since: store.turnStarted[key], activity: store.thinking[key]).padding(.top, rows.isEmpty ? 0 : 14) }
-                else if store.isWorkingElsewhere(key) {
-                    WorkingRow(since: store.elsewhereSince[key],
-                               activity: store.elsewhere[key]?.status == "waiting" ? "Waiting for you in the Claude app" : "Working in the Claude app")
-                        .padding(.top, rows.isEmpty ? 0 : 14)
+                // The turn's task list, then what's happening now.
+                if let plan = store.plans[key], !plan.isEmpty { PlanList(steps: plan).padding(.top, rows.isEmpty ? 0 : 18) }
+                if working {
+                    let current = live.last { !$0.finished }?.stepTitle
+                    let activity = store.elsewhere[key]?.status == "waiting" && !running ? "Waiting for you in the Claude app"
+                        : store.thinking[key] ?? current ?? (running ? "Working…" : "Working in the Claude app")
+                    WorkingRow(since: running ? store.turnStarted[key] : store.elsewhereSince[key], activity: activity, steps: live)
+                        .padding(.top, rows.isEmpty ? 0 : 16)
                 }
             }
             .frame(maxWidth: ChatTheme.column, alignment: .leading)
@@ -229,25 +238,97 @@ private struct OverlayScrollers: NSViewRepresentable {
     }
 }
 
+/// "Running a command 44s ⌄": what the turn is doing now; open it for the turn's latest steps.
 private struct WorkingRow: View {
     @Environment(\.chatAccent) private var accent
     let since: Date?
-    /// What Codex is thinking about, if it says.
-    let activity: String?
+    let activity: String
+    var steps: [ChatEntry] = []
+    @State private var open = false
+    @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            Spinner(size: 13, color: NSColor(accent))
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let s = since.map { Int(context.date.timeIntervalSince($0)) } ?? 0
-                HStack(spacing: 6) {
-                    Text(activity ?? "Working…").lineLimit(1)
-                    if s >= 2 { Text(s < 60 ? "\(s)s" : "\(s / 60)m \(s % 60)s").monospacedDigit().foregroundStyle(.tertiary) }
+        VStack(alignment: .leading, spacing: 10) {
+            Button { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } } label: {
+                HStack(spacing: 10) {
+                    Spinner(size: ChatTheme.s(14), color: NSColor(accent))
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let s = since.map { Int(context.date.timeIntervalSince($0)) } ?? 0
+                        HStack(spacing: 7) {
+                            Text(activity.replacingOccurrences(of: "\n", with: " ")).lineLimit(1).truncationMode(.middle)
+                                .foregroundStyle(hovering && !steps.isEmpty ? .primary : .secondary)
+                            if s >= 2 { Text(s < 60 ? "\(s)s" : "\(s / 60)m \(s % 60)s").monospacedDigit().foregroundStyle(.tertiary) }
+                            if !steps.isEmpty {
+                                Image(systemName: "chevron.down").font(.system(size: ChatTheme.s(9), weight: .semibold))
+                                    .foregroundStyle(.tertiary).rotationEffect(.degrees(open ? 0 : -90))
+                            }
+                        }
+                    }
+                }
+                .font(ChatTheme.prose(serif: false, size: ChatTheme.stepSize))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .allowsHitTesting(!steps.isEmpty)
+            .onPointerHover(clickable: !steps.isEmpty) { hovering = $0 }
+            if open, !steps.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(steps.enumerated()), id: \.element.id) { i, step in
+                        if i > 0 { Color.ink.opacity(0.07).frame(height: 1) }
+                        StepRow(entry: step).padding(.horizontal, 14).padding(.vertical, 9)
+                    }
+                }
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.ink.opacity(0.02)))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.ink.opacity(0.09)))
+                .padding(.leading, ChatTheme.s(24))
+            }
+        }
+    }
+}
+
+/// The turn's task list, as Claude's app draws it: done ✓, the current step turning, the rest dashed.
+private struct PlanList: View {
+    let steps: [ChatPlanStep]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ChatTheme.s(11)) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                HStack(alignment: .firstTextBaseline, spacing: 11) {
+                    PlanMark(status: step.status).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + ChatTheme.s(4.5) }
+                    Text(step.text).font(ChatTheme.prose(serif: false))
+                        .foregroundStyle(step.status == .inProgress ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
                 }
             }
-            .foregroundStyle(.secondary)
         }
-        .font(ChatTheme.prose(serif: false, size: ChatTheme.stepSize))
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.ink.opacity(0.02)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.ink.opacity(0.09)))
+    }
+}
+
+private struct PlanMark: View {
+    let status: ChatPlanStep.Status
+    @State private var turning = false
+
+    var body: some View {
+        let size = ChatTheme.s(17)
+        Group {
+            switch status {
+            case .completed:
+                Image(systemName: "checkmark.circle.fill").resizable().foregroundStyle(.secondary)
+            case .inProgress:
+                Circle().trim(from: 0, to: 0.72).stroke(Color.ink.opacity(0.75), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                    .rotationEffect(.degrees(turning ? 360 : 0))
+                    .animation(.linear(duration: 1).repeatForever(autoreverses: false), value: turning)
+                    .padding(1.5)
+                    .onAppear { turning = true }
+            case .pending:
+                Circle().stroke(Color.ink.opacity(0.4), style: StrokeStyle(lineWidth: 1.4, dash: [2.6, 2.4])).padding(1.5)
+            }
+        }
+        .frame(width: size, height: size)
     }
 }
 
@@ -464,6 +545,7 @@ extension ChatEntry {
     /// "Ran git status" — without the shell Codex wraps commands in.
     var stepTitle: String {
         guard kind == .command else { return title }
+        if !text.isEmpty { return text } // what the command is for, when the engine says ("Read the composer")
         return (finished ? "Ran " : "Running ") + Self.unwrapped(String(title.prefix(400))) // one line on screen
     }
 

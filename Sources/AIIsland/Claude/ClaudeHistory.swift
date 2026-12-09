@@ -292,7 +292,7 @@ nonisolated enum ClaudeHistory {
         let file = (path as NSString).lastPathComponent
         switch name {
         case "Bash":
-            return ChatEntry(id: id, kind: .command, text: "", title: input["command"] as? String ?? "command", finished: false)
+            return ChatEntry(id: id, kind: .command, text: input["description"] as? String ?? "", title: input["command"] as? String ?? "command", finished: false)
         case "Edit", "MultiEdit":
             let edits = input["edits"] as? [[String: Any]] ?? [input]
             let diff = edits.map { e in
