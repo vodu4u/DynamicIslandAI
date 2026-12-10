@@ -160,10 +160,12 @@ struct ExpandedIslandView: View {
             Spacer(minLength: model.geometry.notchWidth + 16)
             // Built into the island | found on this Mac (engines, MCP).
             HStack(spacing: 6) {
-                if model.isPinned { // pinned with the mouse wheel button; shown only then
-                    IconButton(symbol: "pin.fill", help: "Pinned open. Click (or press the wheel) to unpin") { model.isPinned = false }
-                        .transition(.opacity.combined(with: .scale(scale: 0.7)))
-                }
+                // Always here (trackpads have no wheel button): filled while pinned open.
+                IconButton(symbol: model.isPinned ? "pin.fill" : "pin",
+                           help: model.isPinned ? "Pinned open. Click, Force Click the top bar or press the wheel to unpin"
+                                                : "Keep open. Or Force Click the top bar, or press the mouse wheel") { model.isPinned.toggle() }
+                    .opacity(model.isPinned ? 1 : 0.55)
+                    .contentTransition(.symbolEffect(.replace))
                 IconButton(symbol: notesOpen ? "note.text.badge.plus" : "note.text", help: notesOpen ? "Hide notes" : "Notes") {
                     withAnimation(.notesSlide) { notesOpen.toggle(); if !notesOpen { notesExpanded = false } }
                 }

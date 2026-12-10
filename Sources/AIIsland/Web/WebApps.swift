@@ -109,6 +109,8 @@ struct WebAppSwitcher: View {
     var onReload: (WebTab) -> Void = { _ in }
     /// A tab was clicked (also the open one: it leaves the "+" page).
     var onPick: () -> Void = {}
+    /// The tab being dragged to a new place.
+    @State private var dragging: String?
 
     var body: some View {
         HStack(spacing: 4) {
@@ -135,8 +137,37 @@ struct WebAppSwitcher: View {
             // AIs with settings of their own (Claude's; an agent's command) open them.
             tab.id == WebTab.claude.id || tab.isAgent ? { NotificationCenter.default.post(name: .aiislandOpenSettings, object: 1) } : nil
         }
+        // Drag a tab to another place: the others move over as it passes them.
+        .onDrag {
+            dragging = tab.id
+            return NSItemProvider(object: tab.title as NSString)
+        }
         // Holding a dragged file over a tab opens it, so the file can be dropped there.
-        .onDrop(of: [.fileURL, .image], delegate: SpringLoaded { settings.selectedTab = tab })
+        .onDrop(of: [.fileURL, .image, .plainText, .utf8PlainText],
+                delegate: TabDrop(tab: tab.id, dragging: $dragging, files: SpringLoaded { settings.selectedTab = tab }) { id in
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { settings.moveTab(id, to: tab.id) }
+                })
+    }
+}
+
+/// A tab of the island's top bar as a drop place: a dragged tab takes its place, a file opens it after a second.
+private struct TabDrop: DropDelegate {
+    let tab: String
+    @Binding var dragging: String?
+    let files: SpringLoaded
+    let move: @MainActor (String) -> Void
+
+    private func isFiles(_ info: DropInfo) -> Bool { info.hasItemsConforming(to: [.fileURL, .image]) }
+    func validateDrop(info: DropInfo) -> Bool { isFiles(info) || dragging != nil }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: isFiles(info) ? .copy : .move) }
+    func dropEntered(info: DropInfo) {
+        if isFiles(info) { files.dropEntered(info: info) } else if let dragging, dragging != tab { move(dragging) }
+    }
+    func dropExited(info: DropInfo) { files.dropExited(info: info) }
+    func performDrop(info: DropInfo) -> Bool {
+        if isFiles(info) { return files.performDrop(info: info) }
+        dragging = nil
+        return true
     }
 }
 

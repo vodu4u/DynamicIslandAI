@@ -424,6 +424,13 @@ private struct ComposerOptions: View {
                     .foregroundStyle(store.permission.risky ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
             }
             .softMenu().help(store.permission.detail)
+            if let url = store.remoteURLs[threadID] {
+                Button { NSWorkspace.shared.open(url) } label: {
+                    Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: ChatTheme.s(11), weight: .semibold))
+                }
+                .buttonStyle(SoftButtonStyle(radius: 6, horizontal: 5, vertical: 3))
+                .help("Remote Control is on: continue this chat on claude.ai or in the Claude app on your phone. Click to open it on claude.ai")
+            }
             UsageRing(usage: store.tokenUsage[threadID], limits: store.limits) { store.showingLimits = true }
         }
         .font(.system(size: ChatTheme.s(12.5)))

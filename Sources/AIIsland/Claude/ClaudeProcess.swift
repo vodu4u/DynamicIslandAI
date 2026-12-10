@@ -56,7 +56,9 @@ final class ClaudeProcess {
         p.arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                        "--include-partial-messages", "--permission-prompt-tool", "stdio"] + arguments
         p.currentDirectoryURL = folder
-        p.environment = CodexClient.environment()
+        var env = CodexClient.environment()
+        env["AIISLAND_OWN"] = "1" // the status hooks skip AI Island's own chats: they report here directly
+        p.environment = env
         let inPipe = Pipe(), outPipe = Pipe()
         p.standardInput = inPipe
         p.standardOutput = outPipe

@@ -36,6 +36,8 @@ final class ClaudeBackend: ChatBackend {
         var mapper = ClaudeHistory.Mapper()
         var contextTokens = 0
         var idleTimer: Task<Void, Never>?
+        /// On Remote Control: the chat's claude.ai/code page.
+        var remoteURL: URL?
         init(cwd: String, model: String?, effort: String?, mode: String) {
             self.cwd = cwd
             self.model = model
@@ -309,6 +311,16 @@ final class ClaudeBackend: ChatBackend {
         sessions[thread] = s
         let reply = try await s.process.start(in: URL(fileURLWithPath: cwd), arguments: args)
         if let a = reply["account"] as? [String: Any] { accountInfo = a }
+        // Remote Control, the way the Claude app turns it on for its own chats: the chat also opens on
+        // claude.ai/code and in the Claude app on a phone. Not waited for: the message goes out right away.
+        if AppSettings.shared.claudeRemoteControl, reply["remote_control_available"] as? Bool != false {
+            Task { [weak self, weak s] in
+                guard let s, let r = try? await s.process.control(["subtype": "remote_control", "enabled": true]),
+                      let url = (r["session_url"] as? String).flatMap(URL.init(string:)) else { return }
+                s.remoteURL = url
+                self?.store?.setRemoteURL(thread, url)
+            }
+        }
         return s
     }
 
@@ -449,6 +461,17 @@ final class ClaudeBackend: ChatBackend {
             if store.plans[thread] != s.mapper.plan { store.setPlan(thread, s.mapper.plan) }
         case "user":
             guard let message = m["message"] as? [String: Any], m["parent_tool_use_id"] as? String == nil else { return }
+            // Written on claude.ai or a phone (Remote Control): shown here too, and the chat is working.
+            if s.remoteURL != nil, ClaudeHistory.toolResults(message, extra: nil).isEmpty,
+               let text = ClaudeHistory.userText(message), !text.isEmpty,
+               store.entries[thread]?.last(where: { $0.kind == .user })?.text != text, // not our own, echoed
+               let entry = ClaudeHistory.userEntry(message, id: m["uuid"] as? String ?? UUID().uuidString) {
+                var e = entry
+                e.date = Date()
+                store.upsert(thread, e)
+                if s.waiting == 0 { s.waiting = 1; s.idleTimer?.cancel(); store.setActive(thread, m["uuid"] as? String ?? "remote") }
+                return
+            }
             for (id, update) in ClaudeHistory.toolResults(message, extra: m["tool_use_result"] ?? m["toolUseResult"]) {
                 guard var e = store.entries[thread]?.last(where: { $0.id == id }) else { continue }
                 update(&e)
@@ -541,6 +564,7 @@ final class ClaudeBackend: ChatBackend {
     private func exited(thread: String, session s: Session) {
         guard sessions[thread] === s else { return }
         sessions[thread] = nil
+        store?.setRemoteURL(thread, nil)
         for (key, p) in prompts where p.thread == thread { prompts[key] = nil }
         store?.removeApprovals { $0.threadID == thread }
         if s.waiting > 0 { store?.turnEnded(thread, turn: nil, interrupted: false, error: "Claude Code stopped.") }
@@ -550,10 +574,12 @@ final class ClaudeBackend: ChatBackend {
     private func scheduleIdleStop(_ thread: String, _ s: Session) {
         s.idleTimer?.cancel()
         s.idleTimer = Task { [weak self, weak s] in
-            try? await Task.sleep(for: .seconds(15 * 60))
+            // On Remote Control it stays longer, so the chat can be continued from a phone.
+            try? await Task.sleep(for: .seconds(s?.remoteURL == nil ? 15 * 60 : 2 * 3600))
             guard !Task.isCancelled, let self, let s, s.waiting == 0, self.store?.approvals.contains(where: { $0.threadID == thread }) != true
             else { return }
             self.sessions[thread] = nil
+            self.store?.setRemoteURL(thread, nil)
             s.process.stop()
         }
     }

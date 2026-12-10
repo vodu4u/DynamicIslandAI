@@ -27,6 +27,18 @@ final class IslandController {
     private var sideButtonMonitor: Any?
     private var clickMonitor: Any?
     private var swipeMonitor: Any?
+    /// Force Click on the island's top strip pins it (trackpads have no wheel button).
+    private var pressureMonitor: Any?
+    private var pressureStage = 0
+    /// A file dragged from another app over the closed notch opens the island. The island's own SwiftUI
+    /// view takes the drag events over the notch, so this watches the mouse instead (needs no Accessibility).
+    private var dragWatch: Any?
+    /// A two-finger click (right click) that opens no menu pins the island: on its empty parts and
+    /// the top bar. Where there's a menu (tabs, chats, pictures, pages) the menu wins.
+    private var rightClickWatch: Any?
+    private var menuOpened = false
+    private var menuObserver: Any?
+    private var dragBase = NSPasteboard(name: .drag).changeCount
     /// The trackpad gesture in progress: where it started, how far the fingers went, whether it acted.
     private var swipe: Swipe?
     private var swallowMomentum = false
@@ -107,6 +119,36 @@ final class IslandController {
             self.openTask?.cancel()
             self.expand(focusComposer: false)
             return nil
+        }
+        pressureMonitor = NSEvent.addLocalMonitorForEvents(matching: .pressure) { [weak self] event in
+            guard let self else { return event }
+            let stage = event.stage, was = self.pressureStage
+            self.pressureStage = stage
+            // Only in the strip with the tabs: elsewhere Force Click stays the page's (Look Up, previews).
+            guard stage == 2, was < 2, event.window === self.panel, self.phase == .expanded,
+                  NSEvent.mouseLocation.y >= self.panel.frame.maxY - (self.model.geometry.notchHeight + 8) else { return event }
+            self.model.isPinned.toggle()
+            if !self.model.isPinned, !self.isMouseOverPanel { self.scheduleAutoCollapse() }
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+            return nil
+        }
+        menuObserver = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.menuOpened = true }
+        }
+        rightClickWatch = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
+            guard let self, event.window === self.panel, self.phase == .expanded else { return event }
+            self.menuOpened = false
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, !self.menuOpened, self.phase == .expanded else { return }
+                self.model.isPinned.toggle()
+                if !self.model.isPinned, !self.isMouseOverPanel { self.scheduleAutoCollapse() }
+                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+            }
+            return event // the click still goes on: a view with a menu opens it
+        }
+        dragWatch = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged]) { [weak self] event in
+            MainActor.assumeIsolated { self?.watchDrag(event) }
         }
         swipeMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
             guard let self else { return event }
@@ -586,10 +628,28 @@ final class IslandController {
         collapse()
     }
 
+    private func watchDrag(_ event: NSEvent) {
+        let board = NSPasteboard(name: .drag)
+        if event.type == .leftMouseDown { dragBase = board.changeCount; return } // a new drag changes it
+        guard phase == .collapsed || phase == .closing, !model.isDragging,
+              notchFrame.insetBy(dx: -24, dy: -10).contains(NSEvent.mouseLocation),
+              board.changeCount != dragBase,
+              let types = board.types, types.contains(.fileURL) || types.contains(.png) || types.contains(.tiff) else { return }
+        dragChanged(true)
+        // The drop (or giving up) ends it: the button comes up.
+        Task { [weak self] in
+            while NSEvent.pressedMouseButtons & 1 != 0 { try? await Task.sleep(for: .milliseconds(150)) }
+            try? await Task.sleep(for: .milliseconds(200)) // let the drop land first
+            if self?.model.isDragging == true { self?.dragChanged(false) }
+        }
+    }
+
     private func dragChanged(_ dragging: Bool) {
         model.isDragging = dragging
         if dragging {
             expand(focusComposer: false)
+        } else if isMouseOverPanel { // dropped on the island: no hover event came during the drag
+            model.isHovering = true
         } else if !model.isHovering, model.isExpanded {
             scheduleAutoCollapse()
         }

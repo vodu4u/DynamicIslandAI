@@ -92,16 +92,23 @@ private struct TabsSettings: View {
             }
             Section("Claude") {
                 Picker("Claude tab shows", selection: $settings.claudeTabNative) {
-                    Text("Claude Code").tag(true)
-                    Text("claude.ai page").tag(false)
+                    Text("AI Island chat").tag(true)
+                    Text("claude.ai website").tag(false)
                 }
                 Text(settings.claudeTabNative
                      ? (ClaudeProcess.executable() == nil ? "Needs the Claude app (it includes Claude Code)."
                         : "Runs Claude Code on this Mac with the Claude app's account. Chats are Claude Code's own: they also appear in the Claude app and `claude --resume`.")
-                     : "claude.ai/code — the same chats as Claude Desktop (Remote Control).")
+                     : "The claude.ai/code website in the tab: the chats of Claude Desktop and your phone, as on the site.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if settings.claudeTabNative {
+                    Toggle(isOn: $settings.claudeRemoteControl) {
+                        Text("Remote Control for chats started here")
+                        Text("They also open on claude.ai/code and in the Claude app on your phone, as when you turn on Remote Control in Claude Code. The chat keeps running on this Mac.")
+                    }
+                }
                 Toggle("Show Claude Desktop chats' status in the notch", isOn: $settings.claudeStatus)
                     .help("Working, done, or waiting for you — read from Claude Code's own session list, never changed.")
+                if settings.claudeStatus { ClaudeHooksRow() }
             }
             Section("Your tabs") {
                 if settings.customTabs.isEmpty { Text("None yet").foregroundStyle(.secondary) }
@@ -428,6 +435,45 @@ private struct PrivacySettings: View {
 
 /// Sign-in carried over from the user's browser, for sites whose sign-in can't run inside the island.
 /// Rarely needed, so it stays folded.
+/// Claude Code's hooks as the status source: asks first, says exactly what goes into settings.json.
+private struct ClaudeHooksRow: View {
+    @State private var on = ClaudeHooks.isInstalled
+    @State private var asking = false
+    @State private var error: String?
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { on }, set: { want in want ? (asking = true) : change(false) })) {
+            Text("Get the status from Claude Code's hooks")
+            Text("More reliable: Claude Code itself reports each prompt, question and finished turn. Names still come from its session list.")
+        }
+        .alert("Add AI Island's hook to Claude Code?", isPresented: $asking) {
+            Button("Add Hook") { change(true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("""
+            AI Island will add one hook to \(ClaudeHooks.settingsFile.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")) for these events: \(ClaudeHooks.events.joined(separator: ", ")).
+
+            The hook is a single shell line: it appends the event (chat id, event name, message) to ~/Library/Application Support/AI Island/claude-hooks.log and exits. It doesn't change or slow down Claude Code, and nothing leaves this Mac.
+
+            Your other settings stay as they are; a copy of the file is kept as settings.json.aiisland-backup. Turning this off removes only AI Island's hook.
+            """)
+        }
+        .alert("Couldn't change Claude Code's settings", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK") {}
+        } message: { Text(error ?? "") }
+    }
+
+    private func change(_ install: Bool) {
+        do {
+            if install { try ClaudeHooks.install() } else { try ClaudeHooks.uninstall() }
+        } catch {
+            self.error = error.localizedDescription
+        }
+        on = ClaudeHooks.isInstalled
+        NotificationCenter.default.post(name: .aiislandClaudeHooksChanged, object: nil)
+    }
+}
+
 private struct SessionImportRow: View {
     @State private var site = SessionImport.Service.claude.host
     @State private var other = ""

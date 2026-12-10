@@ -111,6 +111,68 @@ enum Diagnostics {
             }
             return true
         }
+        if CommandLine.arguments.contains("--claude-hooks-install") { // what the Settings switch does
+            do { try ClaudeHooks.install(); print("installed:", ClaudeHooks.isInstalled) } catch { print("failed:", error.localizedDescription) }
+            exit(0)
+        }
+        if CommandLine.arguments.contains("--diag-claude-hooks") {
+            // Run with CLAUDE_CONFIG_DIR set to a scratch folder: never touches the real ~/.claude.
+            let folder = ClaudeHooks.configFolder
+            guard folder.path.contains("diag") else { print("set CLAUDE_CONFIG_DIR to a scratch folder with 'diag' in its name"); exit(1) }
+            var ok = true
+            func check(_ name: String, _ pass: Bool) { print(name, pass ? "pass" : "FAIL"); ok = ok && pass }
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let mine = #"{"model":"opus","hooks":{"Stop":[{"hooks":[{"type":"command","command":"say done"}]}]},"permissions":{"allow":["Bash(ls:*)"]}}"#
+            try? mine.write(to: ClaudeHooks.settingsFile, atomically: true, encoding: .utf8)
+            check("not installed at first:", !ClaudeHooks.isInstalled)
+            try? ClaudeHooks.install()
+            try? ClaudeHooks.install() // twice: still one entry each
+            let after = (try? JSONSerialization.jsonObject(with: Data(contentsOf: ClaudeHooks.settingsFile))) as? [String: Any] ?? [:]
+            let hooks = after["hooks"] as? [String: Any] ?? [:]
+            check("installed:", ClaudeHooks.isInstalled)
+            check("other settings kept:", after["model"] as? String == "opus" && after["permissions"] != nil)
+            check("their own Stop hook kept, ours once:", (hooks["Stop"] as? [Any])?.count == 2 && (hooks["UserPromptSubmit"] as? [Any])?.count == 1)
+            check("backup made:", FileManager.default.fileExists(atPath: ClaudeHooks.settingsFile.path + ".aiisland-backup"))
+            // The command itself, with a scratch HOME.
+            let home = folder.appendingPathComponent("home")
+            func runHook(_ json: String, own: Bool = false) {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/bin/sh")
+                p.arguments = ["-c", ClaudeHooks.command]
+                var env = ["HOME": home.path, "PATH": "/usr/bin:/bin"]
+                if own { env["AIISLAND_OWN"] = "1" }
+                p.environment = env
+                let pipe = Pipe()
+                p.standardInput = pipe
+                try? p.run()
+                pipe.fileHandleForWriting.write(Data(json.utf8)); try? pipe.fileHandleForWriting.close()
+                p.waitUntilExit()
+            }
+            runHook(#"{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"hi\\nthere"}"#)
+            runHook(#"{"session_id":"s1","hook_event_name":"Notification","message":"Claude needs your permission to use Bash"}"#)
+            runHook(#"{"session_id":"own","hook_event_name":"UserPromptSubmit"}"#, own: true)
+            runHook("{\n \"session_id\": \"s1\",\n \"hook_event_name\": \"Stop\"\n}") // spread over lines
+            let log = (try? String(contentsOf: home.appendingPathComponent("Library/Application Support/AI Island/claude-hooks.log"), encoding: .utf8)) ?? ""
+            let events = log.split(separator: "\n").compactMap(ClaudeHooks.parse)
+            check("events written, own chat skipped:", events.map(\.name) == ["UserPromptSubmit", "Notification", "Stop"])
+            var status: String?
+            var trail: [String] = []
+            for e in events { status = ClaudeHooks.status(after: e, from: status); trail.append(status ?? "gone") }
+            check("status busy → waiting → idle: \(trail)", trail == ["busy", "waiting", "idle"])
+            check("question reason:", events.count > 1 && ClaudeHooks.reason(events[1]) == "permission")
+            let reminder = ClaudeHooks.Event(time: Date(), session: "s1", name: "Notification", message: "Claude is waiting for your input")
+            check("idle reminder stays idle:", ClaudeHooks.status(after: reminder, from: "idle") == "idle")
+            try? ClaudeHooks.uninstall()
+            let back = (try? JSONSerialization.jsonObject(with: Data(contentsOf: ClaudeHooks.settingsFile))) as? [String: Any] ?? [:]
+            let left = back["hooks"] as? [String: Any] ?? [:]
+            check("removed, theirs kept:", !ClaudeHooks.isInstalled && (left["Stop"] as? [Any])?.count == 1 && left["UserPromptSubmit"] == nil)
+            try? "{ // comment\n}".write(to: ClaudeHooks.settingsFile, atomically: true, encoding: .utf8)
+            var refused = false
+            do { try ClaudeHooks.install() } catch { refused = true }
+            check("file with comments left alone:", refused && (try? String(contentsOf: ClaudeHooks.settingsFile, encoding: .utf8)) == "{ // comment\n}")
+            print(ok ? "claude hooks: all pass" : "claude hooks: FAIL")
+            exit(ok ? 0 : 1)
+        }
         if CommandLine.arguments.contains("--diag-spinwatch") {
             // A view that re-lays itself out forever: the watch must notice and the notice must get through.
             setvbuf(stdout, nil, _IOLBF, 0)

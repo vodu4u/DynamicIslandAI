@@ -183,8 +183,25 @@ final class AppSettings {
     /// Bumped when a downloaded tab icon arrives, so the tab bar redraws (not persisted).
     var iconsVersion = 0
 
+    /// The tabs' order, as the user dragged them (ids). Tabs not in it keep their usual place, at the end.
+    var tabOrder: [String] { didSet { d.set(tabOrder, forKey: "tabOrder"); changed() } }
+
     var visibleTabs: [WebTab] {
-        WebTab.builtIns.filter { !hiddenWebAppsRaw.contains($0.id) } + customTabs
+        let tabs = WebTab.builtIns.filter { !hiddenWebAppsRaw.contains($0.id) } + customTabs
+        guard !tabOrder.isEmpty else { return tabs }
+        let rank = Dictionary(tabOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        return tabs.enumerated().sorted { a, b in
+            (rank[a.element.id] ?? tabOrder.count + a.offset, a.offset) < (rank[b.element.id] ?? tabOrder.count + b.offset, b.offset)
+        }.map(\.element)
+    }
+
+    /// Puts a dragged tab where `target` is (the others move over).
+    func moveTab(_ id: String, to target: String) {
+        var ids = visibleTabs.map(\.id)
+        guard id != target, let from = ids.firstIndex(of: id), let to = ids.firstIndex(of: target) else { return }
+        ids.remove(at: from)
+        ids.insert(id, at: to)
+        tabOrder = ids + tabOrder.filter { !ids.contains($0) } // hidden tabs keep their place for when they're back
     }
 
     var selectedTab: WebTab {
@@ -248,6 +265,8 @@ final class AppSettings {
     var reopenLastChat: Bool { didSet { d.set(reopenLastChat, forKey: "reopenLastChat"); changed() } }
     /// The Claude tab runs Claude Code on this Mac (AI Island's own chat screen); off = the claude.ai/code page.
     var claudeTabNative: Bool { didSet { d.set(claudeTabNative, forKey: "claudeTabNative"); changed() } }
+    /// Chats AI Island runs also open on claude.ai/code and the Claude app (Remote Control).
+    var claudeRemoteControl: Bool { didSet { d.set(claudeRemoteControl, forKey: "claudeRemoteControl"); changed() } }
     /// What each mouse button does over the island.
     var mouseActions: [String: String] { didSet { d.set(mouseActions, forKey: "mouseActions"); changed() } }
     func action(for button: MouseButton) -> IslandAction { mouseActions[button.rawValue].flatMap(IslandAction.init) ?? button.defaultAction }
@@ -290,7 +309,7 @@ final class AppSettings {
             "selectedWebApp": WebTab.claude.id,
             "panelWidth": 800.0, "panelHeight": 600.0, "animationSpeed": 1.0, "cornerRadius": 22.0,
             "liquidGlass": false, "theme": "dark", "textScale": 1.0, "compactIndicator": false, "openAnimation": "island", "closeAnimation": "island",
-            "notifyWhenDone": false, "checkForUpdates": true, "claudeStatus": true, "finishSound": false, "finishSoundName": "Glass", "finishAnimation": true, "finishAnimationStyle": "glow", "reopenLastChat": true, "claudeTabNative": true, "swipeTabs": true, "mouseSwipeButton": "wheel", "swipeClose": false, "tabAnimation": "slide",
+            "notifyWhenDone": false, "checkForUpdates": true, "claudeStatus": true, "finishSound": false, "finishSoundName": "Glass", "finishAnimation": true, "finishAnimationStyle": "glow", "reopenLastChat": true, "claudeTabNative": true, "claudeRemoteControl": true, "swipeTabs": true, "mouseSwipeButton": "wheel", "swipeClose": false, "tabAnimation": "slide",
         ])
         launchAtLogin = d.bool(forKey: "launchAtLogin")
         showMenuBarIcon = d.bool(forKey: "showMenuBarIcon")
@@ -303,6 +322,7 @@ final class AppSettings {
         showInFullscreen = d.bool(forKey: "showInFullscreen")
         showInScreenshots = d.bool(forKey: "showInScreenshots")
         selectedWebAppRaw = d.string(forKey: "selectedWebApp") ?? WebTab.claude.id
+        tabOrder = d.stringArray(forKey: "tabOrder") ?? []
         customTabs = d.data(forKey: "customTabs").flatMap { try? JSONDecoder().decode([WebTab].self, from: $0) } ?? []
         // The first launch opens on the New tab page: you pick your AIs there (Claude and ChatGPT first).
         hiddenWebAppsRaw = d.stringArray(forKey: "hiddenWebApps") ?? (firstLaunch ? WebTab.builtIns.map(\.id) : [])
@@ -324,6 +344,7 @@ final class AppSettings {
         reopenLastChat = d.object(forKey: "claudeReopenLast") as? Bool ?? d.bool(forKey: "reopenLastChat")
         d.removeObject(forKey: "claudeReopenLast")
         claudeTabNative = d.bool(forKey: "claudeTabNative")
+        claudeRemoteControl = d.bool(forKey: "claudeRemoteControl")
         tabAnimationRaw = d.string(forKey: "tabAnimation") ?? "slide"
         mouseActions = d.dictionary(forKey: "mouseActions") as? [String: String] ?? [:]
         swipeTabs = d.bool(forKey: "swipeTabs")

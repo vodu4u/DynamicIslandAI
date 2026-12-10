@@ -25,6 +25,11 @@ enum IslandTarget: Equatable {
     case tab(String)
 }
 
+extension Notification.Name {
+    /// The status hooks were turned on or off in Settings.
+    static let aiislandClaudeHooksChanged = Notification.Name("aiislandClaudeHooksChanged")
+}
+
 struct WaitingChat: Equatable, Identifiable {
     var id: String
     var title: String?
@@ -72,6 +77,11 @@ final class DesktopActivity {
     @ObservationIgnored private var fileSources: [URL: DispatchSourceFileSystemObject] = [:]
     @ObservationIgnored private var processSources: [Int32: DispatchSourceProcess] = [:]
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    /// Status as Claude Code's hooks report it (when turned on in Settings): session id → latest.
+    @ObservationIgnored private var hookState: [String: (status: String, reason: String?, time: Date)] = [:]
+    @ObservationIgnored private var hooksOn = false
+    @ObservationIgnored private var hookOffset: UInt64 = 0
+    @ObservationIgnored private var hookSource: DispatchSourceFileSystemObject?
 
     private var registry: URL {
         let home = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
@@ -80,6 +90,10 @@ final class DesktopActivity {
     }
 
     func start() {
+        setHooks(ClaudeHooks.isInstalled)
+        NotificationCenter.default.addObserver(forName: .aiislandClaudeHooksChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.setHooks(ClaudeHooks.isInstalled) }
+        }
         refresh()
         let fd = open(registry.path, O_EVTONLY)
         guard fd >= 0 else { return }
@@ -111,6 +125,8 @@ final class DesktopActivity {
         var nowChats: [String: ChatElsewhere] = [:]
         var files: [URL] = []
         var pids = Set<Int32>()
+        var reasons: [String: String] = [:]
+        // Names, Remote Control ids and live processes come from Claude Code's session list.
         for file in (try? FileManager.default.contentsOfDirectory(at: registry, includingPropertiesForKeys: nil)) ?? []
         where file.pathExtension == "json" {
             guard let data = try? Data(contentsOf: file),
@@ -121,12 +137,26 @@ final class DesktopActivity {
             latest[sid] = obj["status"] as? String ?? "idle"
             nowChats[sid] = ChatElsewhere(status: latest[sid]!, bridge: obj["bridgeSessionId"] as? String, host: obj["hostSessionId"] as? String)
             latestInfo[sid] = ((obj["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }, obj["bridgeSessionId"] as? String)
-            if latest[sid] == "waiting" {
-                nowWaiting.append(WaitingChat(id: sid, title: latestInfo[sid]?.title, bridgeSessionID: latestInfo[sid]?.bridge,
-                                              reason: obj["waitingFor"] as? String))
-            }
+            reasons[sid] = obj["waitingFor"] as? String
             files.append(file)
             pids.insert(Int32(pid))
+        }
+        // The status itself, from the hooks when they're on: Claude Code reports it officially.
+        if hooksOn {
+            let recent = Date().addingTimeInterval(-6 * 3600)
+            for (sid, hook) in hookState {
+                if nowChats[sid] != nil {
+                    latest[sid] = hook.status
+                    nowChats[sid]?.status = hook.status
+                } else if hook.status != "idle", hook.time > recent { // not in the list (yet): still shown, unnamed
+                    latest[sid] = hook.status
+                    nowChats[sid] = ChatElsewhere(status: hook.status, bridge: nil, host: nil)
+                }
+                if hook.status == "waiting" { reasons[sid] = hook.reason }
+            }
+        }
+        for (sid, status) in latest where status == "waiting" {
+            nowWaiting.append(WaitingChat(id: sid, title: latestInfo[sid]?.title, bridgeSessionID: latestInfo[sid]?.bridge, reason: reasons[sid]))
         }
         // A chat whose turn was running and isn't any more (finished, or its process went away) = completed.
         // Waiting for the user is still mid-turn.
@@ -147,6 +177,63 @@ final class DesktopActivity {
         let busy = latest.values.filter { $0 == "busy" }.count
         if busy != busyCount { busyCount = busy }
         watch(files: files, pids: pids)
+    }
+
+    // MARK: - Hooks
+
+    /// Turns the hooks' events on or off as the status source (Settings).
+    func setHooks(_ on: Bool) {
+        hooksOn = on
+        hookSource?.cancel()
+        hookSource = nil
+        hookState = [:]
+        hookOffset = 0
+        guard on else { scheduleRefresh(); return }
+        let fm = FileManager.default
+        let log = ClaudeHooks.logFile
+        try? fm.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if !fm.fileExists(atPath: log.path) { fm.createFile(atPath: log.path, contents: nil) }
+        // Old events don't matter much: past half a megabyte, keep only the last ones.
+        if let size = (try? fm.attributesOfItem(atPath: log.path))?[.size] as? UInt64, size > 512_000,
+           let text = try? String(contentsOf: log, encoding: .utf8) {
+            try? (text.split(separator: "\n").suffix(300).joined(separator: "\n") + "\n").write(to: log, atomically: true, encoding: .utf8)
+        }
+        readHooks()
+        let fd = open(log.path, O_EVTONLY)
+        guard fd >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .extend, .rename, .delete], queue: .main)
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if source.data.contains(.rename) || source.data.contains(.delete) { self.setHooks(true) } else { self.readHooks() }
+            }
+        }
+        source.setCancelHandler { close(fd) }
+        source.resume()
+        hookSource = source
+    }
+
+    /// Reads the events written since last time.
+    private func readHooks() {
+        guard let handle = try? FileHandle(forReadingFrom: ClaudeHooks.logFile) else { return }
+        defer { try? handle.close() }
+        let end = (try? handle.seekToEnd()) ?? 0
+        if end < hookOffset { hookOffset = 0 } // cut short: start over
+        try? handle.seek(toOffset: hookOffset)
+        guard let data = try? handle.readToEnd(), !data.isEmpty, let text = String(data: data, encoding: .utf8),
+              let lastBreak = text.lastIndex(of: "\n") else { return }
+        let complete = text[...lastBreak] // a line still being written waits for next time
+        hookOffset += UInt64(complete.utf8.count)
+        for line in complete.split(separator: "\n") {
+            guard let event = ClaudeHooks.parse(line) else { continue }
+            let old = hookState[event.session]?.status
+            if let status = ClaudeHooks.status(after: event, from: old) {
+                hookState[event.session] = (status, event.name == "Notification" ? ClaudeHooks.reason(event) : hookState[event.session]?.reason, event.time)
+            } else {
+                hookState[event.session] = nil
+            }
+        }
+        scheduleRefresh()
     }
 
     /// Status changes are written inside each registry file; process exits can leave a stale file.

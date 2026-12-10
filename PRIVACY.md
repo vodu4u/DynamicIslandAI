@@ -32,6 +32,9 @@ Everything else is traffic of the services you choose to use:
 - **Web tabs** (claude.ai, chatgpt.com, any site you add) are ordinary web pages in Apple's WebKit, talking to
   their own site. Their sign-ins and cookies live in AI Island's own web storage, separate from your browsers.
   *Settings → Privacy → Sign out of all services* erases them.
+- **Remote Control** (on by default for chats started in the Claude tab, can be turned off in Settings): Claude
+  Code connects the chat to claude.ai/code itself, as when you turn on Remote Control in Claude Code, so it also
+  opens on the web and on your phone. AI Island only asks Claude Code to do it; it makes no connection of its own.
 - **Sign in from your browser** (optional, only when you click it): see [below](#sign-in-from-your-browser).
 - **Claude Code tab:** runs the Claude Code that ships with the Claude app on your Mac. It talks to Anthropic
   with the Claude app's sign-in. AI Island never sees or stores your Claude password or tokens.
@@ -59,7 +62,12 @@ Everything else is traffic of the services you choose to use:
 - `~/Library/Logs/AI Island`: only if the app freezes for seconds — a note and a `sample` of what kept it busy,
   for finding the bug. Nothing is sent; share it only if you want to.
 
-**Changed or deleted only when you ask:** deleting a Claude chat moves its file to the Trash. Files in your
+**Changed or deleted only when you ask:** deleting a Claude chat moves its file to the Trash. Turning on
+*Get the status from Claude Code's hooks* (Settings → Tabs & AI, after a dialog that shows what's added) adds
+one hook to `~/.claude/settings.json` for `UserPromptSubmit`, `PostToolUse`, `Notification`, `Stop` and
+`SessionEnd`, and keeps the old file as `settings.json.aiisland-backup`. The hook is a single shell line that
+appends Claude Code's event (chat id, event name, message) to `~/Library/Application Support/AI Island/claude-hooks.log`;
+it skips chats AI Island runs itself and never blocks Claude Code. Turning it off removes only that hook. Files in your
 projects are changed only by Claude Code, Codex or an agent, under the permission mode you picked in the
 message box. Claude starts in **Ask**: it asks before every edit and command. Codex starts in **Auto**: it
 works inside the project folder and asks for anything outside it.

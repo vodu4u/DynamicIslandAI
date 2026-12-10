@@ -50,6 +50,9 @@ final class ChatStore {
     private(set) var queued: [String: [ChatQueued]] = [:]
     /// What the AI is doing right now (a short headline), per chat.
     private(set) var thinking: [String: String] = [:]
+    /// Chats on Remote Control: their claude.ai/code page.
+    private(set) var remoteURLs: [String: URL] = [:]
+    func setRemoteURL(_ thread: String, _ url: URL?) { if remoteURLs[thread] != url { remoteURLs[thread] = url } }
     var newChatFolder: URL? {
         didSet { UserDefaults.standard.set(newChatFolder?.path, forKey: key("NewChatFolder")) }
     }

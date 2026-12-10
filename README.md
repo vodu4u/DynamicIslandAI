@@ -41,8 +41,11 @@ and when it closes your keystrokes go straight back to where you were.
   [Agent Client Protocol](https://agentclientprotocol.com): the same chat screen, approvals, plans and diffs.
 - **A real chat for Codex** — live plan and progress, approvals for commands, edits and MCP tools, lists and
   formatting as you type, `@` to mention project files, image and file drops, highlighted code.
-- **Same chat as Claude Desktop** — with the Claude tab set to claude.ai, chats with Remote Control on are the
-  very same live chat: write in Claude Desktop, continue from the notch, see the answer back in Desktop.
+- **Continue anywhere with Remote Control** — chats you start in the island turn on Claude Code's Remote Control,
+  so the same chat also opens on claude.ai/code and in the Claude app on your phone (can be turned off). Prefer
+  the website? Set the Claude tab to the claude.ai site instead.
+- **Official status hooks** — optionally, Claude Code's own hooks tell the island when a chat works, waits for you
+  or is done; turning them on shows exactly what's added to Claude Code's settings.
 - **Tab status at a glance** — a blue dot while an AI works, a check mark when it's done; each AI has its own
   colour for progress and task lists, and chat tabs can be given colours too. A chat that finishes while you're
   in another one lights up in the tabs and the list (a sweep of light, then a soft glow) until you open it.
@@ -63,7 +66,8 @@ and when it closes your keystrokes go straight back to where you were.
 - **Your way to switch** — keyboard shortcuts, mouse buttons, two-finger swipes over the island; every one can
   be changed or removed. Turn Claude or Codex off to use the island for your own tabs only.
 - **Over full-screen apps** — no Space switch, no focus theft; focus returns to your app when it closes.
-- **Make it yours** — resize from the edges, pin it open (mouse wheel button), pick the open/close animation (Island, Elastic, Fade,
+- **Make it yours** — resize from the edges, pin it open (pin button, mouse wheel button, or a Force Click / two-finger click on the island),
+  drag tabs into the order you like, drag a file onto the notch to open it, pick the open/close animation (Island, Elastic, Fade,
   Slide, Zoom, Instant), Liquid Glass on macOS 26.
 - **Light** — ~0% CPU while collapsed; tabs switch instantly and stay loaded.
 - **Private** — no telemetry, no servers of its own, no Accessibility or Full Disk Access. What it reads, writes
