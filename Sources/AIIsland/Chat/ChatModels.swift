@@ -33,7 +33,9 @@ struct ChatThread: Identifiable, Hashable {
 
 /// One visible line of a conversation.
 nonisolated struct ChatEntry: Identifiable, Hashable {
-    enum Kind: Hashable { case user, agent, command, fileChange, tool, plan, error, stopped }
+    /// nextStep: the Claude app's end-of-turn box (text = recap, title = question, detail = answer buttons, one per line;
+    /// finished = still open, false once you've written after it).
+    enum Kind: Hashable { case user, agent, command, fileChange, tool, plan, error, stopped, nextStep }
     var id: String
     var kind: Kind
     var text: String
@@ -198,6 +200,8 @@ struct ChatApproval: Identifiable, Hashable {
     var unsupported = false
     /// permissions: the profile to grant, as sent by Codex.
     var payload = Data()
+    /// Asked in a Claude app chat: answered through its Remote Control page.
+    var remote = false
     var id: String { requestID }
 }
 
@@ -210,6 +214,8 @@ struct ChatField: Identifiable, Hashable {
     var kind: Kind
     var options: [Option] = []
     var allowsOther = false
+    /// Choice: several options may be picked (the value is their labels joined by ",", as Claude Code takes them).
+    var multiple = false
     var required = true
     var initial = ""
 }
@@ -263,3 +269,9 @@ enum TabColor: String, CaseIterable, Identifiable {
     }
 }
 
+
+/// A chat's folder that is gone: where it was, and where it most likely is now.
+struct LostFolder: Hashable {
+    var old: String
+    var likely: String?
+}

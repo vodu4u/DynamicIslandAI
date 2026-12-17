@@ -1,4 +1,5 @@
 import SwiftUI
+import QuartzCore
 
 /// How the island opens and closes. Chosen separately for opening and closing in Settings.
 enum IslandAnimation: String, CaseIterable, Identifiable {
@@ -28,6 +29,33 @@ enum IslandAnimation: String, CaseIterable, Identifiable {
     // How the panel looks while hidden (only for presentation styles).
     var hiddenScale: CGFloat { self == .zoom ? 0.86 : 1 }
     var hiddenOffset: CGFloat { self == .slide ? -60 : 0 }
+
+    /// Fade, slide and zoom show and hide the whole island at once (animated on the window's layer).
+    var presentsWhole: Bool { self == .fade || self == .slide || self == .zoom }
+
+    /// The same timing as `openAnimation` / `closeAnimation`, for Core Animation.
+    func layerAnimation(opening: Bool, _ k: Double) -> CABasicAnimation {
+        func spring(_ response: Double, _ damping: Double) -> CABasicAnimation {
+            let a = CASpringAnimation(perceptualDuration: response * k, bounce: 1 - damping)
+            a.duration = a.settlingDuration
+            return a
+        }
+        func eased(_ duration: Double, _ name: CAMediaTimingFunctionName) -> CABasicAnimation {
+            let a = CABasicAnimation()
+            a.duration = duration * k
+            a.timingFunction = CAMediaTimingFunction(name: name)
+            return a
+        }
+        switch (self, opening) {
+        case (.fade, true): return eased(0.12, .easeOut)
+        case (.slide, true): return spring(0.32, 0.9)
+        case (.zoom, true): return spring(0.3, 0.82)
+        case (.fade, false): return eased(0.1, .easeIn)
+        case (.slide, false): return eased(0.18, .easeIn)
+        case (.zoom, false): return eased(0.15, .easeIn)
+        default: return eased(0.2, .easeOut)
+        }
+    }
 
     /// `k` = 1 / animation speed setting.
     func openAnimation(_ k: Double) -> Animation {

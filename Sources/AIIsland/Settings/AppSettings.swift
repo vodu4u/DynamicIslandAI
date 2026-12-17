@@ -254,6 +254,12 @@ final class AppSettings {
 
     // When a chat finishes: a sound and/or an animation of the notch ("Nothing" = off).
     var finishSound: Bool { didSet { d.set(finishSound, forKey: "finishSound"); changed() } }
+    /// Claude chats: show what you'll likely write next in the empty message box (Tab takes it).
+    var claudeSuggestions: Bool { didSet { d.set(claudeSuggestions, forKey: "claudeSuggestions"); changed() } }
+    /// While an answer is coming, ↩ queues the message (⌘↩ sends it right away) instead of the other way round.
+    var queueByDefault: Bool { didSet { d.set(queueByDefault, forKey: "queueByDefault"); changed() } }
+    /// A queued message went out by itself: a quiet light in the notch (no sound, no notification).
+    var queueAnimation: Bool { didSet { d.set(queueAnimation, forKey: "queueAnimation"); changed() } }
     var finishSoundName: String { didSet { d.set(finishSoundName, forKey: "finishSoundName"); changed() } }
     var finishAnimation: Bool { didSet { d.set(finishAnimation, forKey: "finishAnimation"); changed() } }
     var finishAnimationStyle: String { didSet { d.set(finishAnimationStyle, forKey: "finishAnimationStyle"); changed() } }
@@ -309,7 +315,7 @@ final class AppSettings {
             "selectedWebApp": WebTab.claude.id,
             "panelWidth": 800.0, "panelHeight": 600.0, "animationSpeed": 1.0, "cornerRadius": 22.0,
             "liquidGlass": false, "theme": "dark", "textScale": 1.0, "compactIndicator": false, "openAnimation": "island", "closeAnimation": "island",
-            "notifyWhenDone": false, "checkForUpdates": true, "claudeStatus": true, "finishSound": false, "finishSoundName": "Glass", "finishAnimation": true, "finishAnimationStyle": "glow", "reopenLastChat": true, "claudeTabNative": true, "claudeRemoteControl": true, "swipeTabs": true, "mouseSwipeButton": "wheel", "swipeClose": false, "tabAnimation": "slide",
+            "notifyWhenDone": false, "checkForUpdates": true, "claudeStatus": true, "finishSound": false, "claudeSuggestions": true, "queueByDefault": false, "queueAnimation": true, "finishSoundName": "Glass", "finishAnimation": true, "finishAnimationStyle": "glow", "reopenLastChat": true, "claudeTabNative": true, "claudeRemoteControl": true, "swipeTabs": true, "mouseSwipeButton": "wheel", "swipeClose": false, "tabAnimation": "slide",
         ])
         launchAtLogin = d.bool(forKey: "launchAtLogin")
         showMenuBarIcon = d.bool(forKey: "showMenuBarIcon")
@@ -338,6 +344,9 @@ final class AppSettings {
         checkForUpdates = d.bool(forKey: "checkForUpdates")
         claudeStatus = d.bool(forKey: "claudeStatus")
         finishSound = d.bool(forKey: "finishSound")
+        claudeSuggestions = d.bool(forKey: "claudeSuggestions")
+        queueByDefault = d.bool(forKey: "queueByDefault")
+        queueAnimation = d.bool(forKey: "queueAnimation")
         finishSoundName = d.string(forKey: "finishSoundName") ?? "Glass"
         finishAnimation = d.bool(forKey: "finishAnimation")
         finishAnimationStyle = d.string(forKey: "finishAnimationStyle") ?? "glow"

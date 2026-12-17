@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Observation
 
@@ -118,6 +119,14 @@ final class DesktopActivity {
         }
     }
 
+    /// A process AI Island started itself (its chats in the Claude tab).
+    private static func isOurs(_ pid: pid_t) -> Bool {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return false }
+        return pid_t(info.pbi_ppid) == getpid()
+    }
+
     private func refresh() {
         var latest: [String: String] = [:]
         var latestInfo: [String: (title: String?, bridge: String?)] = [:]
@@ -126,6 +135,7 @@ final class DesktopActivity {
         var files: [URL] = []
         var pids = Set<Int32>()
         var reasons: [String: String] = [:]
+        var statusTime: [String: Date] = [:]
         // Names, Remote Control ids and live processes come from Claude Code's session list.
         for file in (try? FileManager.default.contentsOfDirectory(at: registry, includingPropertiesForKeys: nil)) ?? []
         where file.pathExtension == "json" {
@@ -133,8 +143,10 @@ final class DesktopActivity {
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let sid = obj["sessionId"] as? String, let pid = obj["pid"] as? Int,
                   (obj["kind"] as? String ?? "interactive") == "interactive",
-                  kill(pid_t(pid), 0) == 0 else { continue }
+                  kill(pid_t(pid), 0) == 0,
+                  !Self.isOurs(pid_t(pid)) else { continue } // AI Island's own chats report here directly
             latest[sid] = obj["status"] as? String ?? "idle"
+            if let ms = obj["statusUpdatedAt"] as? Double { statusTime[sid] = Date(timeIntervalSince1970: ms / 1000) }
             nowChats[sid] = ChatElsewhere(status: latest[sid]!, bridge: obj["bridgeSessionId"] as? String, host: obj["hostSessionId"] as? String)
             latestInfo[sid] = ((obj["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }, obj["bridgeSessionId"] as? String)
             reasons[sid] = obj["waitingFor"] as? String
@@ -146,6 +158,9 @@ final class DesktopActivity {
             let recent = Date().addingTimeInterval(-6 * 3600)
             for (sid, hook) in hookState {
                 if nowChats[sid] != nil {
+                    // Only what's newer than the list's own status: a hook from before the process was
+                    // restarted (the Claude app quit mid-turn, no Stop came) would keep it "busy" for good.
+                    if let listed = statusTime[sid], hook.time < listed.addingTimeInterval(-1) { continue }
                     latest[sid] = hook.status
                     nowChats[sid]?.status = hook.status
                 } else if hook.status != "idle", hook.time > recent { // not in the list (yet): still shown, unnamed

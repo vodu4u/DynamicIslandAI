@@ -91,6 +91,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                                  target: .claudeCode(threadID: thread.id)))
             if shouldNotify() { notifier.post(source: "Claude", title: thread.title, target: .claudeCode(threadID: thread.id)) }
         }
+        // A queued message went out as the answer before it ended: a quiet light, no sound, no notification.
+        codex.onQueueSent = { [weak island] _ in island?.playQueueFeedback() }
+        claude.onQueueSent = { [weak island] _ in island?.playQueueFeedback() }
+        // A message that didn't go out: the notch shows that chat for a moment (no sound), and a notification if wanted.
+        for (store, name, tab) in [(claude, "Claude", WebTab.claude.id), (codex, "Codex", WebTab.codex.id)] {
+            store.onSendFailed = { [weak island] thread, message in
+                let target: IslandTarget = name == "Claude" ? .claudeCode(threadID: thread?.id ?? "") : .codex(threadID: thread?.id ?? "")
+                island?.flashAttention(IslandIndicator(kind: .attention, source: tab, title: thread?.title ?? "Message not sent", target: target))
+                if shouldNotify() { notifier.post(source: name, title: (thread.map { "\($0.title): " } ?? "") + message, target: target, waiting: true) }
+            }
+        }
         claude.onNeedsUser = { approval, thread in
             if shouldNotify() {
                 notifier.post(source: "Claude", title: thread.map { "\($0.title): \(approval.title)" } ?? approval.title,

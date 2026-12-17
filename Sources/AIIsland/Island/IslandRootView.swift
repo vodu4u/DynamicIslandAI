@@ -25,8 +25,13 @@ struct IslandRootView: View {
                 ExpandedIslandView(model: model, web: web, codex: codex, claude: claude, settings: settings)
                     .padding(.horizontal, topEar)
                     .frame(width: model.expandedSize.width, height: model.expandedSize.height, alignment: .top)
-                    .opacity(model.contentVisible ? 1 : 0)
-                    .offset(y: model.contentVisible ? 0 : -10)
+                    // It never moves or fades itself: that touched every text field and web page in it on every
+                    // frame (dropped frames). A cover in the island's own colour fades away instead.
+                    .overlay {
+                        IslandBackground(shape: shape, glass: glass, light: expanded && !model.darkTheme)
+                            .opacity(model.contentVisible ? 0 : 1)
+                            .allowsHitTesting(false)
+                    }
                     .allowsHitTesting(expanded)
 
                 CollapsedIndicatorView(indicator: model.shownIndicator, notchWidth: model.geometry.notchWidth,
@@ -38,8 +43,11 @@ struct IslandRootView: View {
                     .scaleEffect(model.wingsVisible && model.wingContentVisible ? 1 : 0.8)
                     .allowsHitTesting(false)
             }
+            // The content keeps its full size and place; only the mask grows. Resizing a frame around it
+            // relaid out the whole open island on every frame of the animation.
+            .frame(width: model.expandedSize.width, height: max(model.expandedSize.height, size.height), alignment: .top)
+            .mask(alignment: .top) { shape.frame(width: size.width, height: size.height) }
             .frame(width: size.width, height: size.height, alignment: .top)
-            .clipShape(shape)
         }
         .frame(width: size.width, height: size.height, alignment: .top)
         .overlay(alignment: .top) {
@@ -48,9 +56,8 @@ struct IslandRootView: View {
                                glow: model.finishGlow, orbit: model.finishOrbit)
             }
         }
-        .opacity(model.presented ? 1 : 0)
-        .scaleEffect(model.presented ? 1 : model.transitionStyle.hiddenScale, anchor: .top)
-        .offset(y: model.presented ? 0 : model.transitionStyle.hiddenOffset)
+        // Fade, slide and zoom are on the window's layer (IslandController.present): done here, they moved
+        // every text field and page inside on every frame.
         .scaleEffect(x: model.finishScale.width, y: model.finishScale.height, anchor: .top)
         .offset(model.finishOffset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

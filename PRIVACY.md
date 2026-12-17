@@ -35,6 +35,9 @@ Everything else is traffic of the services you choose to use:
 - **Remote Control** (on by default for chats started in the Claude tab, can be turned off in Settings): Claude
   Code connects the chat to claude.ai/code itself, as when you turn on Remote Control in Claude Code, so it also
   opens on the web and on your phone. AI Island only asks Claude Code to do it; it makes no connection of its own.
+- **Writing into a Claude app chat** (only when you send a message or answer a question in one): it goes in
+  through that chat's Remote Control page on claude.ai/code, opened in a hidden web view with the Claude tab's
+  sign-in, the way you would type it there.
 - **Sign in from your browser** (optional, only when you click it): see [below](#sign-in-from-your-browser).
 - **Claude Code tab:** runs the Claude Code that ships with the Claude app on your Mac. It talks to Anthropic
   with the Claude app's sign-in. AI Island never sees or stores your Claude password or tokens.
@@ -48,6 +51,8 @@ Everything else is traffic of the services you choose to use:
 **Read:**
 - `~/.claude/projects`: the Claude tab's chat list and history (Claude Code's own chat files).
 - `~/.claude/sessions`: read-only, for the "working / done" status of Claude app chats in the notch.
+- `~/Library/Application Support/Claude/claude-code-sessions`: read-only, to tell which chats belong to the
+  Claude app (those are written into through Remote Control, never resumed here).
 - The *names* of MCP servers from `~/.codex/config.toml`, `~/.claude.json` and Claude Desktop's config. Their
   settings, keys and environment are not read or shown.
 - The names of running processes, only to tell whether Roblox Studio or Unity is open.
@@ -62,7 +67,9 @@ Everything else is traffic of the services you choose to use:
 - `~/Library/Logs/AI Island`: only if the app freezes for seconds — a note and a `sample` of what kept it busy,
   for finding the bug. Nothing is sent; share it only if you want to.
 
-**Changed or deleted only when you ask:** deleting a Claude chat moves its file to the Trash. Turning on
+**Changed or deleted only when you ask:** deleting a Claude chat moves its file to the Trash. *Change folder…*
+asks Claude Code or Codex to move the chat to the folder you pick; the engine moves its own chat file (and
+Claude Code, after its own question, remembers that you trust the folder). Turning on
 *Get the status from Claude Code's hooks* (Settings → Tabs & AI, after a dialog that shows what's added) adds
 one hook to `~/.claude/settings.json` for `UserPromptSubmit`, `PostToolUse`, `Notification`, `Stop` and
 `SessionEnd`, and keeps the old file as `settings.json.aiisland-backup`. The hook is a single shell line that

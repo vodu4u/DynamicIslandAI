@@ -202,6 +202,48 @@ enum Diagnostics {
             }
             return true
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-switch-time"), i + 1 < CommandLine.arguments.count {
+            // "--diag-switch-time id1,id2,…": how long switching between these Claude chats keeps the main thread.
+            setvbuf(stdout, nil, _IOLBF, 0)
+            let ids = CommandLine.arguments[i + 1].split(separator: ",").map(String.init)
+            Task {
+                let store = ChatStore(backend: ClaudeBackend())
+                await store.connect()
+                for id in ids { await store.open(id) }
+                let host = NSHostingView(rootView: ChatConversation(store: store, model: IslandViewModel())
+                    .environment(\.chatAccent, store.info.accent).background(ChatTheme.background).environment(\.colorScheme, .dark))
+                let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 900, height: 760), styleMask: [.borderless], backing: .buffered, defer: false)
+                window.contentView = host
+                window.orderFrontRegardless()
+                try? await Task.sleep(for: .seconds(2))
+                for round in 0..<(Int(ProcessInfo.processInfo.environment["ROUNDS"] ?? "3") ?? 3) {
+                    for id in ids {
+                        let t0 = CFAbsoluteTimeGetCurrent()
+                        store.selectedID = id
+                        host.layoutSubtreeIfNeeded(); host.displayIfNeeded()
+                        let t1 = CFAbsoluteTimeGetCurrent()
+                        // What else lands in the next moments (deferred layout, scroll pinning).
+                        let c0 = clock()
+                        try? await Task.sleep(for: .milliseconds(600))
+                        let cpu = Double(clock() - c0) / Double(CLOCKS_PER_SEC)
+                        print(String(format: "round %d  %@  %4d entries  switch %6.1f ms  next 0.6s CPU %5.0f ms", round, String(id.prefix(8)),
+                                     store.entries[id]?.count ?? 0, (t1 - t0) * 1000, cpu * 1000))
+                    }
+                }
+                if let shot = ProcessInfo.processInfo.environment["SHOT"] {
+                    for (n, width) in [900.0, 560.0].enumerated() {
+                        window.setContentSize(NSSize(width: width, height: 760))
+                        try? await Task.sleep(for: .seconds(4))
+                        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                            host.cacheDisplay(in: host.bounds, to: rep)
+                            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: shot + "-\(n).png"))
+                        }
+                    }
+                }
+                exit(0)
+            }
+            return true
+        }
         if let i = CommandLine.arguments.firstIndex(of: "--diag-transcript-live"), i + 1 < CommandLine.arguments.count {
             // A real Claude chat in a live window, scrolled, resized and added to; after each step the app
             // must go quiet (it once spun forever re-laying out the messages).
@@ -373,6 +415,18 @@ enum Diagnostics {
             }
             return true
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-rc-answer"), i + 2 < CommandLine.arguments.count {
+            // "--diag-rc-answer <bridge> <answers.json>": answers the chat's open question through its Remote Control page.
+            setvbuf(stdout, nil, _IOLBF, 0)
+            let bridge = CommandLine.arguments[i + 1]
+            let answers = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[i + 2])))) as? [[String: Any]] ?? []
+            Task {
+                do { try await RemoteControlSender.shared.answer(answers, bridge: bridge); print("answered") }
+                catch { print("error:", error.localizedDescription) }
+                exit(0)
+            }
+            return true
+        }
         if let i = CommandLine.arguments.firstIndex(of: "--diag-rc-dry"), i + 1 < CommandLine.arguments.count {
             // Types into a Remote Control page and clears it again (sends nothing).
             setvbuf(stdout, nil, _IOLBF, 0)
@@ -437,6 +491,79 @@ enum Diagnostics {
                     try? await Task.sleep(for: .seconds(5))
                     let list = store.entries[id] ?? []
                     print("entries:", list.count, "last:", list.last.map { "\($0.kind) \(($0.title.isEmpty ? $0.text : $0.title).prefix(70))" } ?? "")
+                }
+                exit(0)
+            }
+            return true
+        }
+        if CommandLine.arguments.contains("--diag-open-fps") {
+            // Opens and closes a real island a few times and reports the frames its window got.
+            setvbuf(stdout, nil, _IOLBF, 0)
+            Task {
+                let settings = AppSettings.shared
+                let web = WebActivity()
+                RemoteWebViewPool.shared.activity = web
+                let claude = ChatStore(backend: ClaudeBackend()), codex = ChatStore(backend: CodexBackend())
+                let island = IslandController(activity: DesktopActivity(), web: web, codex: codex, claude: claude, settings: settings)
+                island.start()
+                await claude.connect()
+                if let first = claude.threads.first?.id { await claude.open(first) }
+                try? await Task.sleep(for: .seconds(2))
+                final class Ticks: NSObject {
+                    var times: [CFTimeInterval] = []
+                    @objc func tick(_ link: CADisplayLink) { times.append(link.timestamp) }
+                }
+                let ticks = Ticks()
+                guard let view = island.panel.contentView else { exit(1) }
+                let link = view.displayLink(target: ticks, selector: #selector(Ticks.tick(_:)))
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+                link.add(to: .main, forMode: .common)
+                func report(_ what: String) {
+                    let gaps = zip(ticks.times.dropFirst(), ticks.times).map { ($0 - $1) * 1000 }.sorted()
+                    guard !gaps.isEmpty else { print(what, "no frames"); return }
+                    let fps = Double(gaps.count) / (ticks.times.last! - ticks.times.first!)
+                    print(String(format: "%-6@ frames %3d  ~%3.0f fps  median %5.1f ms  worst %5.1f ms  over 20 ms: %d", what as NSString,
+                                 gaps.count, fps, gaps[gaps.count / 2], gaps.last!, gaps.filter { $0 > 20 }.count))
+                }
+                for _ in 0..<(Int(ProcessInfo.processInfo.environment["ROUNDS"] ?? "4") ?? 4) {
+                    ticks.times = []
+                    LayoutTimer.since = CFAbsoluteTimeGetCurrent()
+                    print("open…")
+                    island.expand(focusComposer: false)
+                    for ms in [30, 60, 120] {
+                        try? await Task.sleep(for: .milliseconds(ms == 30 ? 30 : ms / 2))
+                        if let l = island.panel.contentView?.layer, let p = l.presentation() {
+                            print(String(format: "  +%d ms: window %.0fx%.0f, picture x %.1f…%.1f y %.1f…%.1f, opacity %.2f, flipped %@", ms,
+                                         l.bounds.width, l.bounds.height, p.frame.minX, p.frame.maxX, p.frame.minY, p.frame.maxY, p.opacity,
+                                         l.isGeometryFlipped ? "yes" : "no"))
+                        }
+                    }
+                    try? await Task.sleep(for: .milliseconds(410))
+                    report("open")
+                    try? await Task.sleep(for: .milliseconds(400))
+                    ticks.times = []
+                    LayoutTimer.since = CFAbsoluteTimeGetCurrent()
+                    print("close…")
+                    island.collapse()
+                    try? await Task.sleep(for: .milliseconds(450))
+                    report("close")
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+                // Switching tabs in the open island.
+                island.expand(focusComposer: false)
+                try? await Task.sleep(for: .seconds(1.5))
+                let tabs = settings.visibleTabs
+                print("tabs:", tabs.map(\.id).joined(separator: ", "), "animation:", settings.tabAnimation)
+                for round in 0..<2 {
+                    for tab in tabs + [tabs[0]] where tab != settings.selectedTab {
+                        ticks.times = []
+                        LayoutTimer.since = CFAbsoluteTimeGetCurrent()
+                        print("tab → \(tab.id) (\(round))")
+                        settings.selectedTab = tab
+                        try? await Task.sleep(for: .milliseconds(450))
+                        report("tab")
+                        try? await Task.sleep(for: .milliseconds(300))
+                    }
                 }
                 exit(0)
             }
@@ -834,7 +961,7 @@ enum Diagnostics {
             item(["id": "c\(n)", "type": "commandExecution", "command": "/bin/zsh -lc 'git status'", "status": "completed", "exitCode": 0])
             item(["id": "a\(n)", "type": "agentMessage", "text": "## Answer \(n)\n\nSome **bold** text with `code`.\n\n- one\n- two\n\n```lua\nprint(\(n))\n```"])
         }
-        let host = NSHostingView(rootView: ChatTranscript(store: store, sendToken: 0).frame(width: 640, height: 520).environment(\.colorScheme, .dark))
+        let host = NSHostingView(rootView: ChatTranscript(store: store, chatID: store.selectedID ?? "", sendToken: 0).frame(width: 640, height: 520).environment(\.colorScheme, .dark))
         let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 640, height: 520), styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
         window.orderFrontRegardless()

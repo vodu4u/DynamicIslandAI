@@ -84,6 +84,41 @@ final class ChatStore {
     @ObservationIgnored var onBusyChanged: ((Bool) -> Void)?
     /// A chat's turn ended (finished, failed or stopped).
     @ObservationIgnored var onTurnFinished: ((ChatThread) -> Void)?
+    /// A message couldn't be sent (or hasn't arrived): the chat, and why.
+    @ObservationIgnored var onSendFailed: ((ChatThread?, String) -> Void)?
+    /// A queued message went out by itself as the answer before it finished.
+    @ObservationIgnored var onQueueSent: ((String) -> Void)?
+
+    // MARK: - Composer helpers
+
+    /// What the engine expects you to write next, per chat (Claude Code's prompt suggestion).
+    var suggestions: [String: String] = [:]
+
+    /// Messages you sent and drafts you erased, newest last: ↑ and ↓ in the message box go through them.
+    /// Each chat has its own (a chat not seen yet: the messages you wrote in it).
+    func composerHistory(_ chat: String) -> [String] {
+        let saved = (UserDefaults.standard.dictionary(forKey: historyKey) as? [String: [String]])?[chat] ?? []
+        if !saved.isEmpty { return saved }
+        return (entries[chat] ?? []).filter { $0.kind == .user && !$0.text.isEmpty }.map(\.text).suffix(50)
+    }
+
+    func remember(_ text: String, in chat: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        var all = UserDefaults.standard.dictionary(forKey: historyKey) as? [String: [String]] ?? [:]
+        var list = all[chat] ?? composerHistory(chat)
+        list.removeAll { $0 == t }
+        list.append(t)
+        if list.count > 50 { list.removeFirst(list.count - 50) }
+        all[chat] = list
+        if all.count > 150 { // forget the chats not written in for longest
+            let recent = Set(threads.prefix(120).map(\.id) + [chat])
+            all = all.filter { recent.contains($0.key) }
+        }
+        UserDefaults.standard.set(all, forKey: historyKey)
+    }
+
+    private var historyKey: String { info.defaultsPrefix + "ComposerHistoryByChat" }
 
     var info: ChatEngineInfo { backend.info }
     var currentModel: ChatModel? { models.first { $0.id == modelID } ?? models.first { $0.isDefault } ?? models.first }
@@ -225,6 +260,8 @@ final class ChatStore {
     func refreshThreads() async {
         guard let list = await backend.listThreads() else { return }
         threads = list
+        let folders = list.map(\.cwd)
+        Task.detached(priority: .utility) { FolderTracker.remember(folders) } // to follow them if renamed or moved
         // Pinned chats keep their current names.
         savePins(pins.map { pin in var p = pin; p.title = list.first { $0.id == pin.id }?.title ?? pin.title; return p })
         if selectedID == nil { // just started: the chat that was open last time
@@ -254,6 +291,7 @@ final class ChatStore {
     /// Loads a chat's history (once) and attaches to it.
     func open(_ id: String) async {
         selectedID = id
+        await checkFolder(id)
         guard !loaded.contains(id) else { return }
         loaded.insert(id)
         loading.insert(id)
@@ -270,6 +308,8 @@ final class ChatStore {
             return nil
         }
         threads.insert(thread, at: 0)
+        let path = folder.path
+        Task.detached(priority: .utility) { FolderTracker.remember([path]) }
         loaded.insert(thread.id)
         entries[thread.id] = []
         selectedID = thread.id
@@ -282,21 +322,33 @@ final class ChatStore {
     func send(_ text: String, images: [URL], to thread: String? = nil) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !images.isEmpty else { return false }
-        // Another app holds this chat: sending from here would quietly start a separate copy of it.
+        if let id = thread ?? selectedID { suggestions[id] = nil }
         // Another app holds this chat (resuming it here would quietly start a copy): go through its Remote Control page.
-        if let id = thread ?? selectedID, let chat = elsewhere[id], !isRunning(id) {
+        // The Claude app's own chat, even with no process for it right now: through its Remote Control too
+        // (the message waits there until the Claude app opens the chat again), never a second process here.
+        var owner = (thread ?? selectedID).flatMap { elsewhere[$0] }
+        if owner == nil, let id = thread ?? selectedID, !isRunning(id), info.id == "claude",
+           let record = await Task.detached(operation: { ClaudeAppChats.record(for: id) }).value {
+            owner = ChatElsewhere(status: "idle", bridge: record.bridge, host: record.host)
+        }
+        if let id = thread ?? selectedID, let chat = owner, !isRunning(id) {
             guard let bridge = chat.bridge else {
                 appendError(id, "Not sent: this chat is open in the Claude app. Turn on Remote Control for it there to write from here.")
                 return false
             }
-            let local = ChatEntry(id: "local-" + UUID().uuidString, kind: .user, text: trimmed, images: images, pending: true)
+            let local = ChatEntry(id: "rc-" + UUID().uuidString, kind: .user, text: trimmed, images: images, pending: true)
             upsert(id, local)
             do {
                 _ = try await RemoteControlSender.shared.send(trimmed, images: images, bridge: bridge)
-                // The chat's file brings the message back in a moment, as the Claude app wrote it.
+                // The chat's file brings the message back once the Claude app has taken it (upsert replaces this one).
+                // Until then it stays, dimmed: before, it went away after 4 s, and a message the Claude app hadn't
+                // taken (closed, or the chat not open there) looked as if it had never been sent (Dec 2026).
                 Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(4))
-                    self?.entries[id]?.removeAll { $0.id == local.id }
+                    try? await Task.sleep(for: .seconds(25))
+                    guard let self, self.entries[id]?.contains(where: { $0.id == local.id }) == true else { return }
+                    self.appendNotice(id, "Sent to the Claude app, but it hasn't taken it yet. If the Claude app is closed "
+                                      + "or this chat isn't open there, it goes through once you open the chat in the Claude app.",
+                                      about: local.id)
                 }
                 return true
             } catch {
@@ -313,7 +365,11 @@ final class ChatStore {
             threadID = await newChat(in: folder)
             if let threadID { upsert(threadID, local) }
         }
-        guard let threadID else { lastError = "Choose a project folder for the new chat."; return false }
+        guard let threadID else {
+            lastError = "Choose a project folder for the new chat."
+            onSendFailed?(nil, "Not sent: choose a project folder for the new chat first.")
+            return false
+        }
         do {
             try await backend.send(ChatMessage(text: trimmed, images: images, model: modelID, effort: effort, permission: permissionID),
                                    to: threadID)
@@ -390,9 +446,68 @@ final class ChatStore {
     func rename(_ thread: ChatThread, to name: String) async {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let i = threads.firstIndex(where: { $0.id == thread.id }) else { return }
+        // Open in the Claude app right now: renaming from here would start a second copy of the chat.
+        if elsewhere[thread.id] != nil {
+            appendError(thread.id, "This chat is open in the Claude app: rename it there.")
+            return
+        }
         threads[i].title = name
         savePins(pins.map { var p = $0; if p.id == thread.id { p.title = name }; return p })
         await backend.rename(thread.id, to: name)
+    }
+
+    var canMoveFolder: Bool { backend.canMoveFolder }
+
+    /// Chats whose folder is gone, with where it probably is now.
+    private(set) var lostFolders: [String: LostFolder] = [:]
+
+    /// The chat's folder is gone (renamed, moved, deleted): follow it if it's surely the same folder
+    /// moved elsewhere; otherwise say so above the message box, with the likely new place to pick.
+    func checkFolder(_ id: String) async {
+        guard canMoveFolder, let cwd = threads.first(where: { $0.id == id })?.cwd, !cwd.isEmpty else { return }
+        guard !FolderTracker.isFolder(cwd) else { lostFolders[id] = nil; return }
+        guard lostFolders[id]?.old != cwd, elsewhere[id] == nil else { return }
+        if info.id == "claude", await Task.detached(operation: { ClaudeAppChats.record(for: id) != nil }).value { return } // the Claude app's own
+        let transcript = backend.transcript(id)
+        let (sure, likely) = await Task.detached(priority: .userInitiated) {
+            let sure = FolderTracker.follow(cwd)
+            return (sure, sure ?? FolderTracker.guess(cwd, transcript: transcript))
+        }.value
+        if let sure, await moveFolder(id, to: URL(fileURLWithPath: sure), ask: false) == nil,
+           FolderTracker.isFolder(threads.first(where: { $0.id == id })?.cwd ?? "") {
+            lostFolders[id] = nil
+            return
+        }
+        lostFolders[id] = LostFolder(old: cwd, likely: likely)
+    }
+
+    /// Moves a chat to another folder. Claude Code asks first about a folder it hasn't worked in
+    /// (`ask: false`: leave it as it was then). Returns an error to show, or nil.
+    func moveFolder(_ id: String, to folder: URL, ask: Bool = true) async -> String? {
+        let ownedByApp = info.id == "claude" ? await Task.detached(operation: { ClaudeAppChats.record(for: id) != nil }).value : false
+        if elsewhere[id] != nil || ownedByApp { return "This chat belongs to the Claude app: change its folder there." }
+        var result = await backend.moveFolder(id, to: folder, trusted: false)
+        if case .needsTrust(let dir) = result {
+            guard ask else { return "Needs your OK to work in \((dir as NSString).lastPathComponent)." }
+            let alert = NSAlert()
+            alert.messageText = "Let \(info.name) work in “\((dir as NSString).lastPathComponent)”?"
+            alert.informativeText = "\((dir as NSString).abbreviatingWithTildeInPath)\n\n\(info.name) hasn't worked in this folder before. It will be able to read and change the files in it, and run commands there."
+            alert.addButton(withTitle: "Trust and Move")
+            alert.addButton(withTitle: "Cancel")
+            alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1) // above the island
+            NSApp.activate()
+            guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+            result = await backend.moveFolder(id, to: URL(fileURLWithPath: dir), trusted: true)
+        }
+        switch result {
+        case .moved(let path):
+            if let i = threads.firstIndex(where: { $0.id == id }) { threads[i].cwd = path }
+            lostFolders[id] = nil
+            Task.detached(priority: .utility) { FolderTracker.remember([path]) }
+            return nil
+        case .needsTrust: return "Claude Code still didn't trust the folder."
+        case .failed(let message): return message
+        }
     }
 
     func delete(_ thread: ChatThread) async {
@@ -492,7 +607,13 @@ final class ChatStore {
     /// except those listed in `replacing` (shown before this load and now superseded).
     func showHistory(_ thread: String, _ list: [ChatEntry], replacing: Set<String> = []) {
         let ids = Set(list.map(\.id))
-        entries[thread] = list + (entries[thread] ?? []).filter { !ids.contains($0.id) && !replacing.contains($0.id) }
+        let written = list.filter { $0.kind == .user }.suffix(20).map(\.text)
+        entries[thread] = list + (entries[thread] ?? []).filter { e in
+            guard !ids.contains(e.id), !replacing.contains(e.id) else { return false }
+            // A message sent through the Claude app that its file now has: shown once.
+            if e.pending, e.id.hasPrefix("rc-"), written.contains(where: { Self.sameText(e.text, $0) }) { return false }
+            return true
+        }
     }
 
     /// The history's messages are on screen; the rest may still be loading.
@@ -511,13 +632,18 @@ final class ChatStore {
         flushText()
         let wasRunning = isRunning(thread)
         setActive(thread, nil)
+        let next = interrupted || error != nil ? nil : queued[thread]?.first
         if wasRunning, let t = threads.first(where: { $0.id == thread }) {
-            unseenFinished = t
-            markDone(thread)
-            onTurnFinished?(t)
+            if next != nil {
+                onQueueSent?(thread) // not finished: your queued message goes on with it (quietly)
+            } else {
+                unseenFinished = t
+                markDone(thread)
+                onTurnFinished?(t)
+            }
         }
         approvals.removeAll { $0.threadID == thread }
-        if !interrupted, let next = queued[thread]?.first { sendNow(next, in: thread) }
+        if let next { sendNow(next, in: thread) }
         if let error { appendError(thread, error) } else if interrupted { upsert(thread, Self.stopped(turn)) }
         bump(thread)
     }
@@ -556,7 +682,7 @@ final class ChatStore {
                 } else if let i = list.lastIndex(where: { $0.id == piece.item }) {
                     list[i].text += piece.text
                 } else {
-                    list.append(ChatEntry(id: piece.item, kind: .agent, text: piece.text))
+                    list.append(ChatEntry(id: piece.item, kind: .agent, text: piece.text, date: Date()))
                 }
             }
             entries[thread] = list
@@ -579,21 +705,52 @@ final class ChatStore {
             var e = entry
             if e.kind == .agent, e.text.isEmpty { e.text = list[i].text }
             if e.kind == .command, e.detail.isEmpty { e.detail = list[i].detail }
+            if e.date == nil { e.date = list[i].date }
             list[i] = e
-        } else if entry.kind == .user, !entry.pending, let i = list.firstIndex(where: { $0.pending && $0.text == entry.text }) {
+        } else if entry.kind == .user, !entry.pending,
+                  // The newest copy: the same message sent again (e.g. after turning Remote Control on) is the one that went.
+                  let i = list.lastIndex(where: { $0.pending && $0.text == entry.text })
+                    ?? list.lastIndex(where: { $0.pending && $0.id.hasPrefix("rc-")
+                        && Self.sameText($0.text, entry.text) }) {
             // The engine confirmed the message already on screen: keep its place.
             var e = entry
             if e.images.isEmpty { e.images = list[i].images }
+            if e.date == nil { e.date = list[i].date }
+            let replaced = list[i].id
             list[i] = e
+            // Earlier copies of it that never went (and their notices): one message, shown once.
+            let stale = Set(list.filter { $0.pending && $0.id.hasPrefix("rc-") && Self.sameText($0.text, entry.text) }.map(\.id) + [replaced])
+            list.removeAll { ($0.pending && stale.contains($0.id)) || ($0.id.hasPrefix("note-") && stale.contains(String($0.id.dropFirst(5)))) }
         } else {
-            list.append(entry)
+            var e = entry
+            if e.date == nil, [.user, .agent, .plan].contains(e.kind) { e.date = Date() } // live: written now
+            list.append(e)
         }
         entries[thread] = list
+    }
+
+    /// The same message, give or take spacing (the Claude app may write it back a little differently).
+    nonisolated static func sameText(_ a: String, _ b: String) -> Bool {
+        func norm(_ s: String) -> String { s.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        let x = norm(a), y = norm(b)
+        return x == y || (!x.isEmpty && (y.hasPrefix(x) || y.hasSuffix(x)))
     }
 
     func appendError(_ thread: String, _ message: String) {
         flushText()
         entries[thread, default: []].append(ChatEntry(id: UUID().uuidString, kind: .error, text: message))
+        // A message that didn't go out: also said in the notch (and a notification), you may not be looking at this chat.
+        if message.hasPrefix("Not sent") || message.hasPrefix("Sent to the Claude app") {
+            onSendFailed?(threads.first { $0.id == thread }, message)
+        }
+    }
+
+    /// Something to know about a message, not a failure (shown like an error, in the chat).
+    /// `about`: the message it's about; the notice goes when that message arrives.
+    func appendNotice(_ thread: String, _ message: String, about: String) {
+        flushText()
+        entries[thread, default: []].append(ChatEntry(id: "note-" + about, kind: .error, text: message))
+        onSendFailed?(threads.first { $0.id == thread }, message)
     }
 
     func bump(_ thread: String) {

@@ -184,6 +184,17 @@ nonisolated enum ClaudeHistory {
                     textCount[msgID] = n
                     let text = block["text"] as? String ?? ""
                     if !text.isEmpty { out.append(ChatEntry(id: "\(msgID)-t\(n)", kind: .agent, text: text)) }
+                case "tool_use" where (block["name"] as? String ?? "").hasSuffix("ccd_turn__wrap_up"):
+                    // The Claude app's "next step" box: what's done, the question, and buttons that answer it.
+                    let input = block["input"] as? [String: Any] ?? [:]
+                    let replies = (input["actions"] as? [[String: Any]] ?? [])
+                        .filter { $0["action"] == nil } // app buttons (commit, PR…) belong to the Claude app
+                        .compactMap { ($0["label"] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+                    let recap = input["recap"] as? String ?? ""
+                    if !recap.isEmpty || !replies.isEmpty {
+                        out.append(ChatEntry(id: block["id"] as? String ?? UUID().uuidString, kind: .nextStep, text: recap,
+                                             title: input["ask"] as? String ?? "", detail: replies.joined(separator: "\n")))
+                    }
                 case "tool_use":
                     updatePlan(block)
                     if let e = ClaudeHistory.toolEntry(block) { out.append(e) }

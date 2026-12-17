@@ -9,13 +9,15 @@ final class RemoteControlSender: NSObject, WKNavigationDelegate {
     static let shared = RemoteControlSender()
 
     enum Failure: LocalizedError {
-        case signedOut, noPromptBox, notSent, picturesNotTaken
+        case signedOut, noPromptBox, notSent, picturesNotTaken, disconnected, notAnswered
         var errorDescription: String? {
             switch self {
             case .signedOut: "sign in to claude.ai first (Settings → Tabs & AI → Claude tab shows: claude.ai page)."
             case .noPromptBox: "the Remote Control page didn't open. Is Remote Control still on for this chat?"
             case .notSent: "the Remote Control page didn't take the message."
             case .picturesNotTaken: "the Remote Control page didn't take the pictures. Add them in the Claude app."
+            case .disconnected: "Remote Control for this chat isn't connected (it's off, or the Claude app is closed). Turn it on in the Claude app, then send again."
+            case .notAnswered: "the Remote Control page didn't take the answer."
             }
         }
     }
@@ -53,6 +55,11 @@ final class RemoteControlSender: NSObject, WKNavigationDelegate {
             }
         }
         guard ready else { throw Failure.noPromptBox }
+        // A disconnected chat takes the message on the page but never passes it on (it looked sent, Dec 2026).
+        try await Task.sleep(for: .milliseconds(1200))
+        if (try? await web.evaluateJavaScript("document.body.innerText.includes('Remote Control disconnected')")) as? Bool == true {
+            throw Failure.disconnected
+        }
         let result = try await web.callAsyncJavaScript(Self.script, arguments: ["text": text, "pictures": pictures, "dryRun": dryRun], contentWorld: .defaultClient)
         let outcome = result as? String ?? ""
         if dryRun { return outcome }
@@ -60,6 +67,81 @@ final class RemoteControlSender: NSObject, WKNavigationDelegate {
         guard outcome.hasPrefix("sent") else { throw Failure.notSent }
         return outcome
     }
+
+    /// Answers the question the chat is asking (AskUserQuestion), the way it's done on the page: per question,
+    /// the picked options or "Something else" text, then "Send all". `answers`: [question, picks, other] in order.
+    func answer(_ answers: [[String: Any]], bridge: String) async throws {
+        idle?.cancel()
+        defer { idle = Task { try? await Task.sleep(for: .seconds(120)); if !Task.isCancelled { close() } } }
+        let web = page()
+        let url = URL(string: "https://claude.ai/code/\(bridge)")!
+        if web.url != url { web.load(URLRequest(url: url)) }
+        var ready = false
+        for _ in 0..<60 {
+            try await Task.sleep(for: .milliseconds(250))
+            if let host = web.url?.host, host != "claude.ai" || web.url?.path.hasPrefix("/login") == true { throw Failure.signedOut }
+            if (try? await web.evaluateJavaScript("!!document.querySelector('[data-testid=\"code-prompt-input\"]')")) as? Bool == true {
+                ready = true
+                break
+            }
+        }
+        guard ready else { throw Failure.noPromptBox }
+        try await Task.sleep(for: .milliseconds(1200))
+        if (try? await web.evaluateJavaScript("document.body.innerText.includes('Remote Control disconnected')")) as? Bool == true {
+            throw Failure.disconnected
+        }
+        let result = try await web.callAsyncJavaScript(Self.answerScript, arguments: ["answers": answers], contentWorld: .defaultClient)
+        guard (result as? String) == "answered" else { throw Failure.notAnswered }
+    }
+
+    /// Tried on a test chat (Dec 2026): options are buttons (single) or role=checkbox (several) holding a <bdi>
+    /// with the label; one question shows at a time; a single choice moves on by itself; "Send all" sends.
+    private static let answerScript = """
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const norm = s => (s || '').replace(/\\s+/g, ' ').trim();
+    const shown = q => [...document.querySelectorAll('main bdi')].some(b => norm(b.textContent) === norm(q));
+    const option = l => [...document.querySelectorAll('main bdi')].filter(b => norm(b.textContent) === norm(l))
+        .map(b => b.closest('button,[role=checkbox]')).find(Boolean);
+    const on = e => (e.getAttribute('aria-pressed') || e.getAttribute('aria-checked')) === 'true';
+    const visible = e => e && e.offsetParent !== null;
+    for (let i = 0; i < answers.length; i++) {
+        const a = answers[i];
+        for (let t = 0; t < 24 && !shown(a.question); t++) {
+            if (t % 4 === 3) { const n = document.querySelector('button[aria-label="Next question"]'); if (n && !n.disabled) n.click(); }
+            await wait(250);
+        }
+        if (!shown(a.question)) return 'no-question-' + i;
+        for (const p of a.picks) { const e = option(p); if (!e) return 'no-option-' + p; if (!on(e)) e.click(); await wait(350); }
+        if (a.other) {
+            const box = [...document.querySelectorAll('main textarea[aria-label="Something else"]')].filter(visible).pop();
+            if (!box) return 'no-other-box';
+            box.focus();
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, a.other);
+            box.dispatchEvent(new Event('input', { bubbles: true }));
+            await wait(400);
+        }
+        await wait(500);
+        if (i < answers.length - 1 && shown(a.question)) {
+            const n = document.querySelector('button[aria-label="Next question"]'); if (n && !n.disabled) n.click();
+            await wait(600);
+        }
+    }
+    await wait(500);
+    const buttons = () => [...document.querySelectorAll('main button')].filter(b => b.getAttribute('data-testid') !== 'code-prompt-send');
+    let send = buttons().find(b => norm(b.textContent) === 'Send all' && !b.disabled)
+        || buttons().find(b => ['Send', 'Submit'].includes(norm(b.textContent)) && !b.disabled);
+    const last = answers[answers.length - 1];
+    if (send) send.click();
+    else if (shown(last.question)) {
+        const box = [...document.querySelectorAll('main textarea[aria-label="Something else"]')].filter(visible).pop();
+        if (box) box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+    }
+    // Answered: the page stops asking for input (the question itself stays in the conversation).
+    const asking = () => !!document.querySelector('button[aria-label^="Needs your input"]')
+        || [...document.querySelectorAll('main textarea[aria-label="Something else"]')].some(visible);
+    for (let t = 0; t < 20; t++) { await wait(250); if (!asking()) return 'answered'; }
+    return 'still-open';
+    """
 
     /// Diagnostics: runs `js` (an async function body; `pictures` holds the given files) on the chat's
     /// Remote Control page once its prompt box is there. For looking, not sending.
@@ -122,7 +204,13 @@ final class RemoteControlSender: NSObject, WKNavigationDelegate {
     let area = box.closest('[data-cds="ChatComposer"]');
     if (!area) { area = box; for (let i = 0; i < 10 && area.parentElement; i++) area = area.parentElement; }
     const shown = () => area.querySelectorAll('[data-cds-attachment]').length;
-    const uploading = () => area.querySelectorAll('[data-cds-attachment] [data-cds="Skeleton"], [data-cds-attachment] [role="status"]').length > 0;
+    // Still uploading: the page keeps Send disabled until its pictures are in. (The cards' "Loading" shimmer
+    // is no sign: on this page, never shown, it stays after the upload, Dec 2026.)
+    const uploading = () => {
+      const own = area.querySelector('[data-testid="code-prompt-send"]');
+      if (own) return own.disabled || own.getAttribute('aria-disabled') === 'true';
+      return area.querySelectorAll('[data-cds-attachment] [data-cds="Skeleton"], [data-cds-attachment] [role="status"]').length > 0;
+    };
     box.focus();
     document.execCommand('selectAll'); document.execCommand('delete'); // a leftover draft must not go along
     for (const r of [...area.querySelectorAll('[data-cds-attachment-remove]')]) { r.click(); await sleep(100); }

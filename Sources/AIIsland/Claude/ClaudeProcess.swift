@@ -57,6 +57,11 @@ final class ClaudeProcess {
                        "--include-partial-messages", "--permission-prompt-tool", "stdio"] + arguments
         p.currentDirectoryURL = folder
         var env = CodexClient.environment()
+        // Nothing from a Claude Code session AI Island may have been started from: those would make the chat
+        // a child of that session (its id, its host, its entry point). The config folder stays.
+        for key in env.keys where (key.hasPrefix("CLAUDE") || key == "CLAUDECODE") && key != "CLAUDE_CONFIG_DIR" {
+            env[key] = nil
+        }
         env["AIISLAND_OWN"] = "1" // the status hooks skip AI Island's own chats: they report here directly
         p.environment = env
         let inPipe = Pipe(), outPipe = Pipe()

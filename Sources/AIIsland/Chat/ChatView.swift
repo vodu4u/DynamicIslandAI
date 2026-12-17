@@ -138,6 +138,35 @@ extension ChatStore {
         }
         panel.makeKeyAndOrderFront(nil)
     }
+
+    /// Moves a chat to a folder you choose; a problem shows in the chat.
+    func chooseFolder(for id: String, model: IslandViewModel) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.prompt = "Move Chat Here"
+        panel.message = "Choose the folder \(info.name) should work in from now on"
+        if let cwd = threads.first(where: { $0.id == id })?.cwd, !cwd.isEmpty { panel.directoryURL = URL(fileURLWithPath: cwd) }
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        model.isDialogOpen = true
+        NSApp.activate()
+        panel.begin { response in
+            MainActor.assumeIsolated {
+                guard response == .OK, let url = panel.url else {
+                    model.isDialogOpen = false
+                    model.makeKey()
+                    return
+                }
+                Task {
+                    let error = await self.moveFolder(id, to: url) // may ask about trusting the folder first
+                    model.isDialogOpen = false
+                    model.makeKey()
+                    if let error { self.appendError(id, error) }
+                }
+            }
+        }
+        panel.makeKeyAndOrderFront(nil)
+    }
 }
 
 // MARK: - Sidebar
@@ -171,7 +200,7 @@ struct ChatSidebar: View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 6) {
                 SidebarToggle(hidden: false, action: hide)
-                Text(store.info.name).font(.system(size: ChatTheme.s(20), weight: .medium, design: .serif))
+                Text(store.info.name).font(.system(size: ChatTheme.s(16), weight: .semibold)).tracking(-0.2)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10).padding(.bottom, 8)
@@ -184,7 +213,7 @@ struct ChatSidebar: View {
                 Button("Choose project folder…") { store.chooseChatFolder(model: model) }
             } label: { SidebarLabel(title: "New", symbol: "plus") }
             .menuStyle(.button)
-            .buttonStyle(SoftButtonStyle(radius: 8, horizontal: 10, vertical: 7, selected: true))
+            .buttonStyle(SoftButtonStyle(radius: 8, horizontal: 10, vertical: 6))
             .menuIndicator(.hidden)
             .padding(.horizontal, 6)
             .help("New chat (⌘N)")
@@ -208,7 +237,7 @@ struct ChatSidebar: View {
                     model.makeKey()
                     DispatchQueue.main.async { searchFocused = true }
                 } label: { SidebarLabel(title: "Search", symbol: "magnifyingglass") }
-                .buttonStyle(SoftButtonStyle(radius: 8, horizontal: 10, vertical: 7))
+                .buttonStyle(SoftButtonStyle(radius: 8, horizontal: 10, vertical: 6))
                 .padding(.horizontal, 6)
             }
 
@@ -254,8 +283,8 @@ private struct SidebarLabel: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol).font(.system(size: ChatTheme.s(13))).frame(width: 16)
-            Text(title).font(.system(size: ChatTheme.s(13.5)))
+            Image(systemName: symbol).font(.system(size: ChatTheme.s(12), weight: .medium)).frame(width: 16).foregroundStyle(.secondary)
+            Text(title).font(.system(size: ChatTheme.s(13)))
             Spacer(minLength: 0)
         }
         .foregroundStyle(.primary)
@@ -317,11 +346,12 @@ private struct ProjectSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 5) {
-                Image(systemName: collapsed ? "folder" : "folder.fill").font(.system(size: ChatTheme.s(10.5))).frame(width: 14)
-                Text(project.label).font(.system(size: ChatTheme.s(12), weight: .medium)).lineLimit(1)
-                Image(systemName: "chevron.down").font(.system(size: ChatTheme.s(8), weight: .semibold))
+            HStack(spacing: 4) {
+                // Just the project's name, small and quiet; the arrow shows on hover (or when folded).
+                Text(project.label).font(.system(size: ChatTheme.s(11.5), weight: .medium)).lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: ChatTheme.s(7.5), weight: .bold))
                     .rotationEffect(.degrees(collapsed ? -90 : 0))
+                    .opacity(hovering || collapsed ? 1 : 0)
                 Spacer(minLength: 0)
                 if !project.isScratch, !project.path.isEmpty {
                     Button { Task { await store.newChat(in: URL(fileURLWithPath: project.path)) } } label: {
@@ -332,8 +362,8 @@ private struct ProjectSection: View {
                     .help("New chat in \(project.baseLabel)")
                 }
             }
-            .foregroundStyle(hovering ? .primary : .secondary)
-            .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 4)
+            .foregroundStyle(hovering ? .secondary : .tertiary)
+            .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 3)
             .contentShape(Rectangle())
             .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { toggle() } }
             .onPointerHover(clickable: true) { hovering = $0 }
@@ -369,6 +399,9 @@ private struct ProjectSection: View {
                                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: thread.cwd)])
                                 }
                                 .disabled(thread.cwd.isEmpty)
+                                if store.canMoveFolder {
+                                    Button("Change folder…") { store.chooseFolder(for: thread.id, model: model) }
+                                }
                                 Divider()
                                 Button("Delete chat", role: .destructive) { Task { await store.delete(thread) } }
                             }
@@ -380,14 +413,10 @@ private struct ProjectSection: View {
                         .padding(.leading, 3)
                 }
                 }
-                // A project's chats hang under it, with a thin line down the left like a tree.
-                .padding(.leading, 18)
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(Color.ink.opacity(0.12)).frame(width: 1).padding(.leading, 16.5).padding(.vertical, 4)
-                }
+                // Straight under the project's name: no indent or tree line.
             }
         }
-        .padding(.bottom, 10) // space between projects
+        .padding(.bottom, 14) // space between projects
     }
 
     private func startRename(_ thread: ChatThread) {
@@ -431,8 +460,8 @@ private struct ThreadRow: View {
             else if hovering { Text(Self.ago(thread.updatedAt)).font(.system(size: ChatTheme.s(10.5))).foregroundStyle(.tertiary).monospacedDigit() }
         }
         .padding(.horizontal, 10)
-        .frame(height: 31)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.ink.opacity(selected ? 0.1 : (hovering ? 0.05 : 0))))
+        .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.ink.opacity(selected ? 0.09 : (hovering ? 0.045 : 0))))
         .modifier(DoneGlow(on: unseen && !selected, key: "row-" + thread.id, radius: 8))
         .contentShape(Rectangle())
         .onPointerHover(clickable: true) { hovering = $0 }
@@ -460,6 +489,8 @@ private struct ThreadRow: View {
 private struct ChatTabs: View {
     @Bindable var store: ChatStore
     @State private var slotTargeted = false
+    /// The open tab's highlight glides from tab to tab.
+    @Namespace private var highlight
 
     private struct Tab: Identifiable {
         let id: String
@@ -481,6 +512,7 @@ private struct ChatTabs: View {
                 if tabs.isEmpty { Text(store.info.name).font(.system(size: ChatTheme.s(13), weight: .medium)).padding(.leading, 4) }
                 ForEach(tabs) { tab in
                     PinnedTab(chatID: tab.id, title: tab.title, selected: tab.id == store.selectedID, pinned: tab.pinned, tint: store.tabColor(tab.id),
+                              highlight: highlight,
                               running: store.isWorking(tab.id), unseen: store.doneChats.contains(tab.id),
                               waiting: store.approvals.contains { $0.threadID == tab.id },
                               unpin: { withAnimation(.easeOut(duration: 0.15)) { store.unpin(tab.id) } })
@@ -520,6 +552,7 @@ private struct ChatTabs: View {
             }
             .padding(.vertical, 2)
             .animation(.easeOut(duration: 0.15), value: dragging)
+            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: store.selectedID)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -541,6 +574,7 @@ private struct PinnedTab: View {
     let pinned: Bool
     /// The colour the user gave this tab.
     var tint: TabColor? = nil
+    var highlight: Namespace.ID? = nil
     let running: Bool
     let unseen: Bool
     let waiting: Bool
@@ -552,7 +586,8 @@ private struct PinnedTab: View {
             if waiting { Image(systemName: "hand.raised.fill").font(.system(size: ChatTheme.s(9))).foregroundStyle(.orange) }
             else if running { ProgressView().controlSize(.mini).scaleEffect(0.8).frame(width: 12, height: 12) }
             else if unseen { DoneMark() }
-            Text(title).font(.system(size: ChatTheme.s(13), weight: selected ? .semibold : .regular)).lineLimit(1)
+            // One weight open or not: the open tab shows by its colour and fill, and keeps its width.
+            Text(title).font(.system(size: ChatTheme.s(13))).lineLimit(1)
                 .frame(maxWidth: ChatTheme.s(200), alignment: .leading)
                 .foregroundStyle(selected || hovering ? .primary : .secondary)
             if pinned {
@@ -565,9 +600,14 @@ private struct PinnedTab: View {
         }
         .padding(.leading, 11).padding(.trailing, pinned ? 5 : 11)
         .frame(height: ChatTheme.s(28))
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(
-            // Not selected: the colour is only in the outline, so the open tab stands out.
-            tint.map { selected ? $0.color.opacity(0.34) : Color.ink.opacity(hovering ? 0.05 : 0) } ?? Color.ink.opacity(selected ? 0.1 : hovering ? 0.05 : 0)))
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.ink.opacity(hovering && !selected ? 0.05 : 0)))
+        .background {
+            // The open tab's fill (its colour, if it has one), one shape that glides to whichever tab opens.
+            if selected {
+                let fill = RoundedRectangle(cornerRadius: 8, style: .continuous).fill(tint.map { $0.color.opacity(0.34) } ?? Color.ink.opacity(0.1))
+                if let highlight { fill.matchedGeometryEffect(id: "open", in: highlight) } else { fill }
+            }
+        }
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(
             tint.map { $0.color.opacity(selected ? 0.9 : 0.28) } ?? Color.ink.opacity(pinned ? 0.14 : 0)))
         .modifier(DoneGlow(on: unseen && !selected, key: "tab-" + chatID, radius: 8))
@@ -579,19 +619,139 @@ private struct PinnedTab: View {
 
 // MARK: - Conversation
 
+/// One chat's messages in a hosting view of their own. Kept chats sit hidden behind the open one: in one
+/// SwiftUI tree, switching laid them all out again (most of what a switch cost).
+private struct HostedTranscript: NSViewRepresentable {
+    let store: ChatStore
+    let chatID: String
+    let sendToken: Int
+    let shown: Bool
+    /// Where the chat comes from when it's opened: -1 from the left, 1 from the right, 0 just fades.
+    var from: CGFloat = 0
+    let openPicture: @MainActor (URL) -> Void
+    @Environment(\.chatAccent) private var accent
+    @Environment(\.colorScheme) private var scheme
+
+    final class Coordinator {
+        var openPicture: @MainActor (URL) -> Void = { _ in }
+        var token: Int?
+        var accent: Color?
+        var scheme: ColorScheme?
+        var shown: Bool?
+        var hides = 0
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSHostingView<AnyView> {
+        let host = NSHostingView(rootView: AnyView(EmptyView()))
+        host.sizingOptions = []
+        update(host, context.coordinator)
+        return host
+    }
+
+    func updateNSView(_ host: NSHostingView<AnyView>, context: Context) {
+        update(host, context.coordinator)
+    }
+
+    private func update(_ host: NSHostingView<AnyView>, _ c: Coordinator) {
+        c.openPicture = openPicture
+        // A new root only when what it shows changes; the rest it reads from the store itself.
+        // A hidden chat keeps its own token: showing it again mustn't count as a send (that scrolls to the end).
+        let token = shown || c.token == nil ? sendToken : c.token!
+        if c.token != token || c.accent != accent || c.scheme != scheme {
+            c.token = token; c.accent = accent; c.scheme = scheme
+            host.rootView = AnyView(ChatTranscript(store: store, chatID: chatID, sendToken: token)
+                .environment(\.chatAccent, accent)
+                .environment(\.colorScheme, scheme)
+                .environment(\.chatOpenPicture) { [weak c] url in c?.openPicture(url) })
+        }
+        let was = c.shown
+        c.shown = shown
+        guard was != shown else { return }
+        host.wantsLayer = true
+        let k = 1 / max(AppSettings.shared.animationSpeed, 0.1)
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        c.hides += 1
+        if shown {
+            host.isHidden = false
+            guard was != nil, let layer = host.layer else { return }
+            // Opened: fades in, sliding the short way from the side of its tab.
+            layer.removeAnimation(forKey: "hide")
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0; fade.toValue = 1
+            fade.duration = 0.2 * k
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(fade, forKey: "show")
+            if from != 0, !still {
+                let slide = CASpringAnimation(perceptualDuration: 0.34 * k, bounce: 0.08)
+                slide.keyPath = "transform.translation.x"
+                slide.fromValue = from * 18; slide.toValue = 0
+                slide.duration = slide.settlingDuration
+                layer.add(slide, forKey: "slide")
+            }
+        } else if was == nil {
+            host.isHidden = true
+        } else if let layer = host.layer {
+            // Closed: fades out under the one opening, then hides.
+            let generation = c.hides
+            layer.removeAnimation(forKey: "show"); layer.removeAnimation(forKey: "slide")
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [weak host, weak c] in
+                guard let host, let c, c.hides == generation, c.shown == false else { return }
+                host.isHidden = true
+                host.layer?.removeAnimation(forKey: "hide")
+            }
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 1; fade.toValue = 0
+            fade.duration = 0.14 * k
+            fade.fillMode = .forwards; fade.isRemovedOnCompletion = false
+            layer.add(fade, forKey: "hide")
+            CATransaction.commit()
+        } else {
+            host.isHidden = true
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSHostingView<AnyView>, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: CGSize(width: 600, height: 400))
+    }
+}
+
 struct ChatConversation: View {
     @Bindable var store: ChatStore
     let model: IslandViewModel
     var active = true
     @State private var sendToken = 0
     @State private var dropTargeted = false
+    /// Chats opened lately, newest first: they stay built (hidden), so switching back is instant.
+    @State private var recent: [String] = []
+    /// The same chats in a fixed order: reordering them on every switch made SwiftUI lay them all out again.
+    @State private var kept: [String] = []
+    /// The side the open chat came in from.
+    @State private var from: CGFloat = 0
+    private static let keptChats = ProcessInfo.processInfo.environment["AIISLAND_KEEP_CHATS"].flatMap { Int($0) } ?? 4
 
     var body: some View {
         VStack(spacing: 0) {
             let id = store.selectedID ?? ""
-            ChatTranscript(store: store, sendToken: sendToken)
-                .environment(\.chatOpenPicture) { url in withAnimation(.easeOut(duration: 0.15)) { model.viewedImage = url } }
-                .id(id) // a fresh scroll state per chat, starting at the end
+            ZStack {
+                ForEach(kept.contains(id) ? kept : kept + [id], id: \.self) { chat in
+                    let shown = chat == id
+                    // Each in its own host: switching only shows one and hides another, nothing is laid out again.
+                    HostedTranscript(store: store, chatID: chat, sendToken: sendToken, shown: shown, from: from,
+                                     openPicture: { url in withAnimation(.easeOut(duration: 0.15)) { model.viewedImage = url } })
+                        .zIndex(shown ? 1 : 0)
+                }
+            }
+            .onChange(of: id, initial: true) { old, id in
+                // The way the tabs go: a chat to the right of the last one comes in from the right.
+                let order = store.pins.map(\.id)
+                if let a = order.firstIndex(of: old), let b = order.firstIndex(of: id), a != b { from = b > a ? 1 : -1 }
+                else { from = old.isEmpty || old == id ? 0 : (order.contains(id) ? 1 : -1) }
+                recent = Array(([id] + recent.filter { old in old != id && store.threads.contains { $0.id == old } }).prefix(Self.keptChats))
+                kept = kept.filter(recent.contains) + recent.filter { !kept.contains($0) }
+            }
             let waiting = store.approvals.filter { $0.threadID == id }
             if let first = waiting.first {
                 ApprovalCard(approval: first, more: waiting.count - 1, model: model) { store.answer(first, $0, values: $1) }
@@ -950,10 +1110,12 @@ private struct LimitsSheet: View {
                 }
                 ForEach(store.limitGroups) { group in
                     VStack(alignment: .leading, spacing: 12) {
-                        if store.limitGroups.count > 1 || group.reached {
+                        // "Reached" only while a window is still full: one whose reset time passed starts over.
+                        let full = group.reached && group.limits.contains { $0.used >= 100 }
+                        if store.limitGroups.count > 1 || full {
                             HStack {
                                 Text(group.name).font(.system(size: ChatTheme.s(12.5), weight: .medium))
-                                if group.reached { Text("Limit reached").font(.system(size: ChatTheme.s(11))).foregroundStyle(.orange) }
+                                if full { Text("Limit reached").font(.system(size: ChatTheme.s(11))).foregroundStyle(.orange) }
                             }
                         }
                         ForEach(group.limits) { LimitBar(limit: $0) }

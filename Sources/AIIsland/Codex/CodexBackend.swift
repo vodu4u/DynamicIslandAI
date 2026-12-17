@@ -151,7 +151,16 @@ final class CodexBackend: ChatBackend {
     func listThreads() async -> [ChatThread]? {
         guard let data = try? await client.request("thread/list", ["limit": 60, "sourceKinds": ["cli", "vscode", "exec", "appServer"]])
         else { return nil }
-        return (data.jsonObject["data"] as? [[String: Any]] ?? []).compactMap(Self.thread(from:))
+        return FolderMoves.apply("codex", (data.jsonObject["data"] as? [[String: Any]] ?? []).compactMap(Self.thread(from:)))
+    }
+
+    var canMoveFolder: Bool { true }
+
+    /// Codex takes the folder with the next turn (and keeps it for the ones after).
+    func moveFolder(_ thread: String, to folder: URL, trusted: Bool) async -> FolderMove {
+        guard store?.activeTurns[thread] == nil else { return .failed("Wait until the answer is done, then change the folder.") }
+        FolderMoves.set("codex", thread, folder.path)
+        return .moved(folder.path)
     }
 
     /// Two steps, because a long chat's full history can be tens of megabytes (diffs, command output):
@@ -211,6 +220,7 @@ final class CodexBackend: ChatBackend {
                                      "approvalPolicy": permissions.approvalPolicy, "sandboxPolicy": permissions.sandboxPolicy]
         if let model = message.model { params["model"] = model }
         if let effort = message.effort { params["effort"] = effort }
+        if let moved = FolderMoves.all("codex")[threadID] { params["cwd"] = moved } // the chat was moved to another folder
         let data = try await client.request("turn/start", params)
         if let turn = data.jsonObject["turn"] as? [String: Any], let turnID = turn["id"] as? String {
             // A very short turn may already have ended by now.

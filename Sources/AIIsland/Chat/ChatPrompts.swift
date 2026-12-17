@@ -81,7 +81,9 @@ struct ApprovalCard: View {
                     Button("Open \(url.host ?? "page")") { NSWorkspace.shared.open(url) }.buttonStyle(PillButtonStyle()).help(url.absoluteString)
                 }
                 Spacer()
-                Button(approval.kind == .question ? "Skip" : "Decline") { decide(.decline, values) }.buttonStyle(PillButtonStyle())
+                Button(approval.remote ? "Hide" : approval.kind == .question ? "Skip" : "Decline") { decide(.decline, values) }
+                    .buttonStyle(PillButtonStyle())
+                    .help(approval.remote ? "Hide it here; it stays open in the Claude app" : "")
                 if approval.canRemember, !approval.unsupported, approval.fields.isEmpty {
                     Button("Allow for this chat") { decide(.allowForChat, values) }.buttonStyle(PillButtonStyle())
                 }
@@ -137,9 +139,11 @@ private struct FieldRow: View {
                 Toggle(field.title, isOn: Binding(get: { value == "true" }, set: { value = $0 ? "true" : "false" })).font(.system(size: ChatTheme.s(12.5)))
             case .choice:
                 ForEach(field.options, id: \.value) { option in
-                    Button { value = option.value } label: {
+                    let on = field.multiple ? picked.contains(option.value) : value == option.value
+                    Button { pick(option.value) } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 7) {
-                            Image(systemName: value == option.value ? "largecircle.fill.circle" : "circle").font(.system(size: ChatTheme.s(11)))
+                            Image(systemName: field.multiple ? (on ? "checkmark.square.fill" : "square") : (on ? "largecircle.fill.circle" : "circle"))
+                                .font(.system(size: ChatTheme.s(11)))
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(option.label).font(.system(size: ChatTheme.s(12.5)))
                                 if !option.detail.isEmpty { Text(option.detail).font(.system(size: ChatTheme.s(11))).foregroundStyle(.secondary) }
@@ -147,9 +151,9 @@ private struct FieldRow: View {
                             Spacer(minLength: 0)
                         }
                     }
-                    .buttonStyle(SoftButtonStyle(selected: value == option.value))
+                    .buttonStyle(SoftButtonStyle(selected: on))
                 }
-                if field.allowsOther {
+                if field.allowsOther && !field.multiple {
                     text("Something else…", Binding(get: { field.options.contains { $0.value == value } ? "" : value }, set: { value = $0 }))
                 }
             case .secret:
@@ -158,6 +162,16 @@ private struct FieldRow: View {
                 text(field.detail, $value)
             }
         }
+    }
+
+    /// Several picked: their labels in the options' order, joined by ",".
+    private var picked: [String] { value.split(separator: ",").map(String.init) }
+
+    private func pick(_ option: String) {
+        guard field.multiple else { value = option; return }
+        var set = Set(picked)
+        if set.contains(option) { set.remove(option) } else { set.insert(option) }
+        value = field.options.map(\.value).filter(set.contains).joined(separator: ",")
     }
 
     private func text(_ placeholder: String, _ binding: Binding<String>) -> some View {
@@ -277,10 +291,24 @@ struct FileThumbnail: View {
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .task(id: url) {
             let pixels = size * (shaped ? 6 : 2.5)
+            let key = "\(url.path)|\(pixels)" as NSString
+            if let known = Self.decoded.object(forKey: key) { image = known; return }
             let cg = await Task.detached(priority: .utility) { Self.decode(url, pixels) }.value
-            if let cg { image = NSImage(cgImage: cg, size: .zero) } else { missing = true }
+            if let cg {
+                let picture = NSImage(cgImage: cg, size: .zero)
+                Self.decoded.setObject(picture, forKey: key)
+                image = picture
+            } else { missing = true }
         }
     }
+
+    /// Decoded once per picture and size: opening a chat again shows them at once.
+    private static let decoded: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.totalCostLimit = 0
+        c.countLimit = 400
+        return c
+    }()
 
     private nonisolated static func decode(_ url: URL, _ pixels: CGFloat) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }

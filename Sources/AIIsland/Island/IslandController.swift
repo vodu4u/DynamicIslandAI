@@ -10,7 +10,7 @@ final class IslandController {
     private let codex: ChatStore
     private let claude: ChatStore
     private let settings: AppSettings
-    private let panel = IslandPanel()
+    let panel = IslandPanel()
     private let container = IslandContainerView()
     private var hotKey: HotKey?
     private var pinHotKey: HotKey?
@@ -67,11 +67,11 @@ final class IslandController {
 
     func start() {
         let root = IslandRootView(model: model, web: web, codex: codex, claude: claude, settings: settings)
-        let hosting = NSHostingView(rootView: root)
+        let hosting = TimedHostingView(rootView: root)
         hostingView = hosting
         hosting.sizingOptions = [] // the controller, not SwiftUI, decides the window size
         hosting.translatesAutoresizingMaskIntoConstraints = true
-        hosting.autoresizingMask = [.width, .height]
+        hosting.autoresizingMask = [] // placed by placeHosting()
         container.addSubview(hosting)
         for handle in resizeHandles {
             handle.currentSize = { [weak self] in self?.model.expandedSize ?? .zero }
@@ -85,6 +85,7 @@ final class IslandController {
         }
         hosting.frame = container.bounds
         panel.contentView = container
+        placeHosting()
         Pointer.shared.panel = panel
         Pointer.shared.onInsideChanged = { [weak self] _ in self?.updateHoverKeys() }
 
@@ -452,6 +453,7 @@ final class IslandController {
                 model.contentVisible = false
                 model.presented = true
             }
+            present(true, style: model.transitionStyle, animation: nil) // the notch shows again
             withAnimation(.easeOut(duration: 0.2 * speedFactor)) { model.wingsVisible = true }
         }
         DispatchQueue.main.async { [weak self] in
@@ -499,24 +501,27 @@ final class IslandController {
         case .instant:
             withoutAnimation { model.presented = true; model.isExpanded = true; model.contentVisible = true }
         case .fade, .slide, .zoom:
-            // Full panel appears at once (hidden), then its presentation animates as one piece.
-            withoutAnimation { model.presented = false; model.isExpanded = true; model.contentVisible = true }
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.generation == token else { return }
-                withAnimation(style.openAnimation(k)) { self.model.presented = true }
-            }
+            // Full panel appears at once, and the window's layer animates as one picture: SwiftUI does no
+            // work per frame. (Scaling it in SwiftUI moved every text field and page in it each frame.)
+            withoutAnimation { model.presented = true; model.isExpanded = true; model.contentVisible = true }
+            present(false, style: style, animation: nil)
+            hostingView?.layoutSubtreeIfNeeded()
+            present(true, style: style, animation: style.layerAnimation(opening: true, k))
         }
+        if !style.presentsWhole { present(true, style: style, animation: nil) }
     }
 
     /// Reopened mid-close: continue from whatever is on screen.
     private func reopenAnimation(_ style: IslandAnimation) {
         let k = speedFactor
         withAnimation(.easeOut(duration: 0.15 * k)) { model.wingsVisible = false }
-        withAnimation(style == .instant ? nil : style.openAnimation(k)) {
+        withAnimation(style == .instant || style.presentsWhole ? nil : style.openAnimation(k)) {
             model.presented = true
             model.isExpanded = true
             model.contentVisible = true
         }
+        // From wherever the closing picture is now.
+        present(true, style: model.transitionStyle, animation: style == .instant ? nil : style.layerAnimation(opening: true, k))
     }
 
     private func runCloseAnimation(_ style: IslandAnimation, token: Int) {
@@ -535,10 +540,52 @@ final class IslandController {
             withoutAnimation { model.isExpanded = false; model.contentVisible = false; model.presented = true; model.wingsVisible = true }
             ended()
         case .fade, .slide, .zoom:
-            withAnimation(style.closeAnimation(k), completionCriteria: .removed) {
-                model.presented = false
-            } completion: { ended() }
+            model.presented = false
+            present(false, style: style, animation: style.layerAnimation(opening: false, k), completion: ended)
         }
+    }
+
+    /// Shows or hides the whole island (fade, slide, zoom) by animating the window's layer: the scale is
+    /// around the top middle, under the notch.
+    private func present(_ shown: Bool, style: IslandAnimation, animation: CAAnimation?, completion: (() -> Void)? = nil) {
+        container.wantsLayer = true
+        guard let layer = container.layer else { completion?(); return }
+        let b = layer.bounds, a = layer.anchorPoint
+        let anchor = CGPoint(x: a.x * b.width, y: a.y * b.height)
+        let pivot = CGPoint(x: b.midX, y: layer.isGeometryFlipped ? b.minY : b.maxY)
+        var transform = CATransform3DIdentity
+        if !shown {
+            let s = style.hiddenScale
+            transform = CATransform3DMakeTranslation(pivot.x - anchor.x, pivot.y - anchor.y, 0)
+            transform = CATransform3DScale(transform, s, s, 1)
+            transform = CATransform3DTranslate(transform, anchor.x - pivot.x, anchor.y - pivot.y, 0)
+            let up = -style.hiddenOffset // SwiftUI's offset goes down; the layer's y goes up
+            transform = CATransform3DConcat(transform, CATransform3DMakeTranslation(0, layer.isGeometryFlipped ? -up : up, 0))
+        }
+        let opacity: Float = shown ? 1 : 0
+        // Mid-animation: from what's on screen. Otherwise from the layer's own values (a state set just now
+        // isn't on screen yet, so the screen's copy would be stale).
+        let moving = layer.animation(forKey: "presentOpacity") != nil || layer.animation(forKey: "presentTransform") != nil
+        let fromOpacity = moving ? layer.presentation()?.opacity ?? layer.opacity : layer.opacity
+        let fromTransform = moving ? layer.presentation()?.transform ?? layer.transform : layer.transform
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let completion { CATransaction.setCompletionBlock { MainActor.assumeIsolated { completion() } } }
+        layer.removeAnimation(forKey: "presentOpacity")
+        layer.removeAnimation(forKey: "presentTransform")
+        layer.opacity = opacity
+        layer.transform = transform
+        if let animation {
+            if let o = animation.copy() as? CABasicAnimation {
+                o.keyPath = "opacity"; o.fromValue = fromOpacity; o.toValue = opacity
+                layer.add(o, forKey: "presentOpacity")
+            }
+            if let t = animation.copy() as? CABasicAnimation {
+                t.keyPath = "transform"; t.fromValue = NSValue(caTransform3D: fromTransform); t.toValue = NSValue(caTransform3D: transform)
+                layer.add(t, forKey: "presentTransform")
+            }
+        }
+        CATransaction.commit()
     }
 
     /// Settings → Preview: open, then close, with the chosen styles.
@@ -868,6 +915,40 @@ final class IslandController {
         }
     }
 
+    /// Something needs a look (a message that didn't go out): that chat shows in the notch for a moment, no sound.
+    func flashAttention(_ indicator: IslandIndicator) {
+        guard phase == .collapsed else { return }
+        finishFlash = indicator
+        animateWings()
+        finishFlashTask?.cancel()
+        finishFlashTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, !Task.isCancelled else { return }
+            self.finishFlash = nil
+            self.animateWings()
+        }
+    }
+
+    /// A queued message went out by itself as the answer ended: not "done", so no sound, no check mark,
+    /// no notification. Just the light breathing once, dimmer and without the notch swelling (settings → When a chat finishes).
+    func playQueueFeedback() {
+        guard settings.queueAnimation, phase == .collapsed, !finishPlaying else { return }
+        finishTask?.cancel()
+        finishTask = Task { [weak self] in
+            guard let self else { return }
+            self.finishPlaying = true
+            self.setFrame(self.collapsedFrame())
+            withAnimation(.easeInOut(duration: 0.5)) { self.model.finishGlow = 0.5 }
+            if await self.hold(0.9) {
+                withAnimation(.easeInOut(duration: 0.8)) { self.model.finishGlow = 0 }
+                _ = await self.hold(0.85)
+            }
+            self.withoutAnimation { self.resetFinish() }
+            self.finishPlaying = false
+            if self.phase == .collapsed { self.setFrame(self.collapsedFrame()) }
+        }
+    }
+
     private func resetFinish() {
         model.finishScale = CGSize(width: 1, height: 1)
         model.finishOffset = .zero
@@ -954,12 +1035,25 @@ final class IslandController {
         }
     }
 
+    /// The SwiftUI content keeps the open island's size whatever the window's size, pinned to the top middle.
+    /// When it followed the window, every open and close resized it, and SwiftUI laid out everything in it
+    /// again (every chat, every page): the dropped frames at the start of the animation.
+    private func placeHosting() {
+        guard let hosting = hostingView else { return }
+        let open = expandedFrame().size
+        let bounds = container.bounds
+        let size = CGSize(width: max(open.width, bounds.width), height: max(open.height, bounds.height))
+        let frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: bounds.height - size.height, width: size.width, height: size.height)
+        if hosting.frame != frame { hosting.frame = frame }
+    }
+
     private func setFrame(_ frame: CGRect) {
         if panel.frame != frame {
             // Resize and re-lay out in one go, so no frame shows the old layout in the new window.
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             panel.setFrame(frame, display: false)
+            placeHosting()
             hostingView?.layoutSubtreeIfNeeded()
             panel.displayIfNeeded()
             CATransaction.commit()
@@ -1053,4 +1147,20 @@ final class IslandController {
             }
         })
     }
+}
+
+/// The island's SwiftUI host. With AIISLAND_TIME_LAYOUT set it reports layouts that take over 8 ms.
+final class TimedHostingView: NSHostingView<IslandRootView> {
+    override func layout() {
+        guard LayoutTimer.logging else { return super.layout() }
+        let t0 = CFAbsoluteTimeGetCurrent()
+        super.layout()
+        let ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000
+        if ms > 8 { print(String(format: "  layout %5.1f ms at +%4.0f ms", ms, (t0 - LayoutTimer.since) * 1000)) }
+    }
+}
+
+enum LayoutTimer {
+    static let logging = ProcessInfo.processInfo.environment["AIISLAND_TIME_LAYOUT"] != nil
+    static var since: CFAbsoluteTime = 0
 }

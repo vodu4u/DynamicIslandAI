@@ -106,6 +106,8 @@ private struct TabsSettings: View {
                         Text("They also open on claude.ai/code and in the Claude app on your phone, as when you turn on Remote Control in Claude Code. The chat keeps running on this Mac.")
                     }
                 }
+                Toggle("Suggest my next message", isOn: $settings.claudeSuggestions)
+                    .help("After an answer, Claude Code guesses what you'll write next. It shows in the empty message box; Tab takes it. Starts with the chat's next message.")
                 Toggle("Show Claude Desktop chats' status in the notch", isOn: $settings.claudeStatus)
                     .help("Working, done, or waiting for you — read from Claude Code's own session list, never changed.")
                 if settings.claudeStatus { ClaudeHooksRow() }
@@ -175,6 +177,8 @@ private struct NotificationSettings: View {
                     Spacer()
                     Button("Try it") { NotificationCenter.default.post(name: .previewFinishFeedback, object: nil) }
                 }
+                Toggle("Soft light when a queued message goes out", isOn: $settings.queueAnimation)
+                    .help("The answer ended and your queued message was sent on its own: the notch glows softly once, with no sound and no notification.")
             } header: { Text("When a chat finishes") }
             Section("macOS notifications") {
                 Toggle("Notify me when a chat finishes or needs me", isOn: Binding(get: { settings.notifyWhenDone }, set: { on in

@@ -76,4 +76,48 @@ protocol ChatBackend: AnyObject {
     func signOut() async
     /// Spends a free limit reset; returns what happened. Engines without resets never get asked.
     func useResetCredit(_ credit: ChatResetCredit?) async -> String
+    /// Whether a chat can move to another folder (Claude Code, Codex).
+    var canMoveFolder: Bool { get }
+    /// Moves a chat to another folder: its next steps run there. `trusted`: you agreed to let the AI work in it.
+    func moveFolder(_ thread: String, to folder: URL, trusted: Bool) async -> FolderMove
+}
+
+/// What moving a chat to another folder did.
+enum FolderMove {
+    case moved(String)
+    /// Claude Code hasn't worked in this folder yet: ask first, then move again with `trusted`.
+    case needsTrust(String)
+    case failed(String)
+}
+
+extension ChatBackend {
+    var canMoveFolder: Bool { false }
+    /// The chat's saved text on disk, if the engine keeps one (to find its folder again by the files it names).
+    func transcript(_ thread: String) -> URL? { nil }
+    func moveFolder(_ thread: String, to folder: URL, trusted: Bool) async -> FolderMove {
+        .failed("\(info.name) chats stay in the folder they started in.")
+    }
+}
+
+/// Chats moved to another folder, kept across launches: the engines' own lists still name the first folder
+/// until something is written in the new one.
+enum FolderMoves {
+    private static func key(_ engine: String) -> String { engine + "FolderMoves" }
+    static func all(_ engine: String) -> [String: String] {
+        UserDefaults.standard.dictionary(forKey: key(engine)) as? [String: String] ?? [:]
+    }
+    static func set(_ engine: String, _ thread: String, _ path: String) {
+        var d = all(engine); d[thread] = path
+        UserDefaults.standard.set(d, forKey: key(engine))
+    }
+    /// The list with moved chats in their new folders (if those still exist).
+    static func apply(_ engine: String, _ list: [ChatThread]) -> [ChatThread] {
+        let moves = all(engine)
+        guard !moves.isEmpty else { return list }
+        return list.map { t in
+            var t = t
+            if let path = moves[t.id], FileManager.default.fileExists(atPath: path) { t.cwd = path }
+            return t
+        }
+    }
 }

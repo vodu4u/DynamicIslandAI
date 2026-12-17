@@ -218,20 +218,20 @@ struct WebTabButton: View {
                 if let icon = TabIcons.icon(for: tab) {
                     if tab.isBuiltIn {
                         // App icons already include macOS's transparent margin.
-                        Image(nsImage: icon).resizable().interpolation(.high).frame(width: 18, height: 18)
+                        Image(nsImage: icon).resizable().interpolation(.high).frame(width: 21, height: 21)
                     } else {
                         // Site icons fill their square: draw them a bit smaller and rounded to match.
-                        Image(nsImage: icon).resizable().interpolation(.high).frame(width: 14, height: 14)
-                            .clipShape(RoundedRectangle(cornerRadius: 3.5))
+                        Image(nsImage: icon).resizable().interpolation(.high).frame(width: 16.5, height: 16.5)
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
                     }
                 } else {
-                    Image(systemName: tab.isAgent ? AgentPreset.symbol(for: tab) : "globe").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.ink)
+                    Image(systemName: tab.isAgent ? AgentPreset.symbol(for: tab) : "globe").font(.system(size: 15, weight: .medium)).foregroundStyle(Color.ink)
                 }
             }
-            .frame(width: 26, height: 26)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Color.ink.opacity(selected ? 0.16 : (hovering ? 0.08 : 0))))
+            .frame(width: 29, height: 29)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.ink.opacity(selected ? 0.16 : (hovering ? 0.08 : 0))))
             .opacity(selected || hovering ? 1 : 0.55)
-            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .contentShape(RoundedRectangle(cornerRadius: 8))
             .overlay(alignment: .bottomTrailing) {
                 TabStatus(busy: busy, done: done).offset(x: 2, y: 2)
                     .animation(.spring(response: 0.3, dampingFraction: 0.7), value: busy)
@@ -351,7 +351,7 @@ struct NewTabPage: View {
             ScrollView {
                 VStack(spacing: 22) {
                     VStack(spacing: 6) {
-                        Text("New tab").font(.system(size: 26, weight: .medium, design: .serif))
+                        Text("New tab").font(.system(size: 24, weight: .semibold)).tracking(-0.4)
                         Text(agent ? "An AI that works on this Mac, in the chat screen you know." : "Any site as a tab, signed in like in a browser.")
                             .font(.system(size: 12.5)).foregroundStyle(.secondary)
                             .id(agent).transition(.opacity)
@@ -404,7 +404,7 @@ struct NewTabPage: View {
     private func segment(_ title: String, symbol: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button { withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { action() } } label: {
             Label(title, systemImage: symbol)
-                .font(.system(size: 13, weight: on ? .semibold : .regular))
+                .font(.system(size: 13, weight: .medium)) // one weight: the switch keeps its width
                 .padding(.horizontal, 16).padding(.vertical, 7)
                 .foregroundStyle(on ? Color.ink : Color.ink.opacity(0.6))
                 .background {
@@ -471,7 +471,7 @@ struct NewTabPage: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1).foregroundStyle(Color.ink)
-                    Text(detail).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Color.ink.opacity(0.55)).lineLimit(1)
+                    Text(detail).font(.system(size: 11)).foregroundStyle(Color.ink.opacity(0.55)).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
@@ -489,7 +489,6 @@ struct NewTabPage: View {
     private var webPage: some View {
         VStack(spacing: 8) {
             field("Address, e.g. discord.com/app", text: $address)
-            field("Name (optional)", text: $name)
             addButton("Add tab")
         }
         .frame(maxWidth: 340)
@@ -518,7 +517,7 @@ struct NewTabPage: View {
             let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
             settings.addCustomTab(.agent(title: title.isEmpty ? String(cmd.split(separator: " ")[0]) : title, command: cmd))
         } else {
-            guard let tab = WebTab.custom(title: name, address: address) else { invalid = true; return }
+            guard let tab = WebTab.custom(title: "", address: address) else { invalid = true; return }
             settings.addCustomTab(tab)
         }
         address = ""; name = ""; command = ""; invalid = false; other = false

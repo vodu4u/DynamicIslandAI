@@ -39,7 +39,19 @@ enum ChatRow: Identifiable, Hashable {
         func flush() {
             if !steps.isEmpty { out.append(.steps(steps)); steps = [] }
         }
-        for e in entries {
+        // A next-step box answers nothing once you've written after it: its buttons go.
+        let lastUser = entries.lastIndex { $0.kind == .user }
+        // Claude writes its closing message after the box, but the box belongs under it: hold it until the turn ends.
+        var held: [ChatEntry] = []
+        func release() {
+            flush(); for e in held { out.append(.entry(e)) }; held = []
+        }
+        for (i, var e) in entries.enumerated() {
+            if e.kind == .nextStep {
+                e.finished = lastUser.map { $0 < i } ?? true
+                held.append(e); continue
+            }
+            if e.kind == .user { release() }
             switch e.kind {
             case .command, .tool: steps.append(e)
             case .fileChange where e.files.isEmpty: steps.append(e)
@@ -47,7 +59,7 @@ enum ChatRow: Identifiable, Hashable {
             default: flush(); out.append(.entry(e))
             }
         }
-        flush()
+        release()
         return out
     }
 }
@@ -55,6 +67,8 @@ enum ChatRow: Identifiable, Hashable {
 /// The messages of one chat. Sticks to the bottom while new text arrives, unless you scroll up.
 struct ChatTranscript: View {
     let store: ChatStore
+    /// The chat shown (recent chats stay built behind the open one, so going back is instant).
+    let chatID: String
     /// Bumped when a message is sent: always jump to the end.
     let sendToken: Int
 
@@ -62,11 +76,14 @@ struct ChatTranscript: View {
     @State private var following = true
     @State private var hovering = false
     @State private var scrollable = false
-    @State private var showCount = 60
+    @State private var showCount = 40
     @State private var rebuilds = 0
+    /// The history is in place: rows and text that come after it animate in.
+    @State private var settled = false
     private let page = 60
 
-    private var key: String { store.selectedID ?? "" }
+    private var key: String { chatID }
+    private var thread: ChatThread? { chatID.isEmpty ? nil : store.threads.first { $0.id == chatID } }
 
     private struct Metrics: Equatable {
         var offset: CGFloat, content: CGFloat, container: CGFloat
@@ -105,6 +122,8 @@ struct ChatTranscript: View {
                         case .steps(let list): StepsView(steps: list).equatable()
                         }
                     }
+                    .environment(\.chatLive, settled && i >= rows.count - 2)
+                    .modifier(RiseIn(id: row.id, animate: settled && i >= rows.count - 2, user: row.isUser))
                     .padding(.top, row.spacing(after: i > 0 ? rows[i - 1] : nil))
                 }
                 // The turn's task list, then what's happening now.
@@ -122,7 +141,7 @@ struct ChatTranscript: View {
             .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 20)
             .background(OverlayScrollers())
             .textSelection(.enabled)
-            .environment(\.chatFolder, store.selected?.cwd ?? "")
+            .environment(\.chatFolder, thread?.cwd ?? "")
         }
         .id(rebuilds) // a fresh list when the old one kept the app busy (SpinWatch)
         .scrollPosition($position)
@@ -147,9 +166,10 @@ struct ChatTranscript: View {
                 try? await Task.sleep(for: .seconds(delay))
                 if following { pin() }
             }
+            if !(store.entries[key] ?? []).isEmpty { settled = true }
         }
         .overlay {
-            if store.selected == nil || rows.isEmpty {
+            if thread == nil || rows.isEmpty {
                 if store.loading.contains(key) { ProgressView().controlSize(.small) }
                 else { EmptyCodexHint(name: store.info.name, folder: folderName, connected: store.isConnected) }
             }
@@ -187,7 +207,7 @@ struct ChatTranscript: View {
     }
 
     private var folderName: String? {
-        if let thread = store.selected { return thread.cwd.isEmpty ? nil : (thread.cwd as NSString).lastPathComponent }
+        if let thread { return thread.cwd.isEmpty ? nil : (thread.cwd as NSString).lastPathComponent }
         return store.newChatFolder?.lastPathComponent
     }
 
@@ -322,7 +342,6 @@ private struct PlanMark: View {
     @Environment(\.chatAccent) private var accent
     let status: ChatPlanStep.Status
     var working = true
-    @State private var turning = false
 
     var body: some View {
         let size = ChatTheme.s(17)
@@ -336,11 +355,9 @@ private struct PlanMark: View {
                     .background(Circle().stroke(Color.ink.opacity(0.2), lineWidth: 1.4))
                     .padding(1.5)
             case .inProgress:
-                Circle().trim(from: 0, to: 0.72).stroke(accent, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
-                    .rotationEffect(.degrees(turning ? 360 : 0))
-                    .animation(.linear(duration: 1).repeatForever(autoreverses: false), value: turning)
-                    .padding(1.5)
-                    .onAppear { turning = true }
+                // Turned by Core Animation: a SwiftUI forever-animation redrew the whole chat every frame
+                // (a quarter of a core in a long chat, Dec 2026).
+                RingSpinner(size: size - 3, color: NSColor(accent)).padding(1.5)
             case .pending:
                 Circle().stroke(Color.ink.opacity(0.4), style: StrokeStyle(lineWidth: 1.4, dash: [2.6, 2.4])).padding(1.5)
             }
@@ -358,6 +375,42 @@ private struct StoppedRow: View {
             Text("Stopped").font(ChatTheme.prose(serif: false, size: ChatTheme.stepSize)).foregroundStyle(.tertiary)
             if canContinue { Button("Continue", action: resume).buttonStyle(PillButtonStyle()) }
         }
+    }
+}
+
+extension Notification.Name {
+    /// A ready answer to send in the open chat (object: the text).
+    static let aiislandSendReply = Notification.Name("aiislandSendReply")
+}
+
+/// The Claude app's end-of-turn box: what's now true, and a question with answers to click.
+private struct NextStepCard: View {
+    let entry: ChatEntry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !entry.text.isEmpty {
+                Text(entry.text).font(.system(size: ChatTheme.s(13))).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
+            if !entry.title.isEmpty {
+                Text(entry.title).font(.system(size: ChatTheme.s(13.5))).fixedSize(horizontal: false, vertical: true)
+            }
+            let replies = entry.detail.split(separator: "\n").map(String.init)
+            if entry.finished, !replies.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(Array(replies.enumerated()), id: \.offset) { i, reply in
+                        Button(reply) { NotificationCenter.default.post(name: .aiislandSendReply, object: reply) }
+                            .buttonStyle(PillButtonStyle(prominent: i == 0))
+                            .help("Send “\(reply)”")
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.surface(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.line(0.14), lineWidth: 1))
     }
 }
 
@@ -411,12 +464,19 @@ private struct EntryView: View, Equatable {
                             .padding(.horizontal, 16).padding(.vertical, 11)
                             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.surface(0.19)))
                     }
+                    if let date = entry.date, !entry.pending {
+                        Text(ChatEntry.clock(date)).font(.system(size: ChatTheme.s(11))).monospacedDigit()
+                            .foregroundStyle(.tertiary).opacity(hovering ? 1 : 0.7).padding(.trailing, 6)
+                            .help(ChatEntry.ago(date))
+                    }
                 }
             }
             .opacity(entry.pending ? 0.65 : 1)
             .onPointerHover { hovering = $0 }
         case .stopped:
             EmptyView()
+        case .nextStep:
+            NextStepCard(entry: entry)
         case .agent, .plan:
             VStack(alignment: .leading, spacing: 4) {
                 MiniMarkdown(text: entry.text)
@@ -425,9 +485,9 @@ private struct EntryView: View, Equatable {
                     HStack(spacing: 6) {
                         CopyButton(text: entry.text)
                         if let date = entry.date {
-                            TimelineView(.periodic(from: .now, by: 30)) { _ in
-                                Text(ChatEntry.ago(date)).font(.system(size: ChatTheme.s(11.5))).foregroundStyle(.tertiary)
-                            }
+                            // When it was answered (the time), and how long ago on hover.
+                            Text(ChatEntry.clock(date)).font(.system(size: ChatTheme.s(11.5))).monospacedDigit()
+                                .foregroundStyle(.tertiary).help(ChatEntry.ago(date))
                         }
                     }
                     .opacity(hovering ? 1 : 0.6).offset(x: -5).padding(.top, 2).padding(.bottom, -6)
@@ -551,6 +611,12 @@ private struct Chevron: View {
 
 extension ChatEntry {
     /// "just now", "2 minutes ago", "3 hours ago", "yesterday".
+    /// "14:32" today, "Dec 10, 14:32" before.
+    static func clock(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date) ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+    }
+
     static func ago(_ date: Date) -> String {
         if Date().timeIntervalSince(date) < 45 { return "just now" }
         let f = RelativeDateTimeFormatter()
@@ -605,5 +671,33 @@ private struct StepRow: View {
         let output = entry.detail.count > 8000 ? String(entry.detail.prefix(8000)) + "\n…" : entry.detail
         guard entry.kind == .command else { return output }
         return "$ " + ChatEntry.unwrapped(String(entry.title.prefix(8000))) + (output.isEmpty ? "" : "\n" + output)
+    }
+}
+
+/// A message that arrives while the chat is open rises into place (yours from the message box, a bit further).
+/// Only once per message, and never for the history shown when a chat opens.
+private struct RiseIn: ViewModifier {
+    @State private var shown: Bool
+    private let id: String
+    private let user: Bool
+    @MainActor private static var seen = Set<String>()
+
+    init(id: String, animate: Bool, user: Bool) {
+        self.id = id
+        self.user = user
+        _shown = State(initialValue: !animate || Self.seen.contains(id) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : (user ? 22 : 10))
+            .scaleEffect(shown ? 1 : (user ? 0.97 : 1), anchor: .bottomTrailing)
+            .onAppear {
+                Self.seen.insert(id)
+                guard !shown else { return }
+                let k = 1 / max(AppSettings.shared.animationSpeed, 0.1)
+                withAnimation(.spring(response: (user ? 0.36 : 0.3) * k, dampingFraction: 0.86)) { shown = true }
+            }
     }
 }

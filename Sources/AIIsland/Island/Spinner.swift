@@ -53,3 +53,53 @@ final class SpinnerView: NSView {
         spoke.add(fade, forKey: "spin")
     }
 }
+
+/// An open ring that turns: a task list's current step. Core Animation, like `Spinner`.
+struct RingSpinner: NSViewRepresentable {
+    var size: CGFloat = 14
+    var color: NSColor = .white
+    var lineWidth: CGFloat = 1.8
+
+    func makeNSView(context: Context) -> RingSpinnerView { RingSpinnerView(size: size, color: color, lineWidth: lineWidth) }
+    func updateNSView(_ view: RingSpinnerView, context: Context) { view.setColor(color) }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: RingSpinnerView, context: Context) -> CGSize? { CGSize(width: size, height: size) }
+}
+
+final class RingSpinnerView: NSView {
+    private let ring = CAShapeLayer()
+
+    init(size: CGFloat, color: NSColor, lineWidth: CGFloat) {
+        super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
+        wantsLayer = true
+        ring.frame = bounds
+        let inset = lineWidth / 2
+        ring.path = CGPath(ellipseIn: bounds.insetBy(dx: inset, dy: inset), transform: nil)
+        ring.fillColor = nil
+        ring.strokeColor = color.cgColor
+        ring.lineWidth = lineWidth
+        ring.lineCap = .round
+        ring.strokeEnd = 0.72
+        layer?.addSublayer(ring)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func setColor(_ color: NSColor) { ring.strokeColor = color.cgColor }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        ring.removeAnimation(forKey: "turn")
+        guard let window else { return }
+        ring.contentsScale = window.backingScaleFactor
+        let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+        turn.fromValue = 0
+        turn.toValue = -2 * Double.pi // clockwise on screen
+        turn.duration = 1
+        turn.repeatCount = .infinity
+        turn.isRemovedOnCompletion = false
+        turn.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 60, preferred: 30)
+        ring.add(turn, forKey: "turn")
+    }
+}

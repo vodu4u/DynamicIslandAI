@@ -92,6 +92,12 @@ struct ChatComposer: View {
     @State private var matches: [ChatFileMatch] = []
     @State private var matchIndex = 0
     @State private var dropTargeted = false
+    /// Going through earlier messages with ↑ ↓: where we are, and the draft to come back to.
+    @State private var historyIndex: Int?
+    @State private var savedDraft = ""
+    /// The longest the draft got since the box was last empty: kept in the history if it gets erased.
+    @State private var peakDraft = ""
+    @State private var settings = AppSettings.shared
 
     private var key: String { store.selectedID ?? "" }
     private var running: Bool { store.isRunning(key) }
@@ -103,6 +109,11 @@ struct ChatComposer: View {
 
     var body: some View {
         VStack(spacing: 5) {
+            if let lost = store.lostFolders[key] {
+                LostFolderBar(lost: lost,
+                              use: { path in Task { if let e = await store.moveFolder(key, to: URL(fileURLWithPath: path)) { store.appendError(key, e) } } },
+                              choose: { store.chooseFolder(for: key, model: model) })
+            }
             if let waiting = store.queued[key], !waiting.isEmpty {
                 QueuedList(items: waiting, running: running,
                            sendNow: { store.sendNow($0, in: key) }, remove: { store.unqueue($0, in: key) })
@@ -115,14 +126,20 @@ struct ChatComposer: View {
                             .alignmentGuide(.top) { $0[.bottom] + 6 } // above the box
                     }
                 }
-            ComposerOptions(store: store, threadID: key)
+            ComposerOptions(store: store, threadID: key, model: model)
         }
         .frame(maxWidth: ChatTheme.column + 20)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 14).padding(.bottom, 7).padding(.top, 2)
-        .onChange(of: store.selectedID, initial: true) { if active { focusToken += 1 }; matches = [] }
+        .onChange(of: store.selectedID, initial: true) { if active { focusToken += 1 }; matches = []; historyIndex = nil; peakDraft = "" }
         .onChange(of: active) { if active { focusToken += 1 } }
         .task(id: mention) { await findFiles() }
+        .onReceive(NotificationCenter.default.publisher(for: .aiislandSendReply)) { note in
+            // A button of the Claude app's next-step box: sent as your answer, like the Claude app does.
+            guard active, let reply = note.object as? String, !reply.isEmpty, store.selected != nil else { return }
+            let chat = key
+            Task { _ = await store.send(reply, images: [], to: chat) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .aiislandAttachPicture)) { note in
             guard active else { return }
             if let url = note.object as? URL { attach([url]) } else if let urls = note.object as? [URL] { attach(urls) }
@@ -173,26 +190,34 @@ struct ChatComposer: View {
                 .softMenu(SoftButtonStyle(radius: 8, horizontal: 0, vertical: 0))
                 .help("Add files and more")
 
-                ComposerField(text: Binding(get: { store.drafts[key] ?? "" }, set: { store.drafts[key] = $0 }),
+                ComposerField(text: Binding(get: { store.drafts[key] ?? "" }, set: { draftChanged($0) }),
                               height: $textHeight,
                               isFocused: $focused,
-                              placeholder: running ? store.info.runningHint : "Ask \(store.info.name)…  @ for files",
+                              placeholder: placeholder,
                               focusToken: focusToken,
-                              onSubmit: { send() },
-                              onQueue: { send(.queue) },
+                              onSubmit: { send(queueMode ? .queue : .send) },
+                              onQueue: { send(queueMode ? .send : .queue) },
                               onAttachImages: attach,
-                              onType: { model.lastKeystroke = Date(); model.composerFocused = true },
-                              onArrowUpWhenEmpty: recallLast,
+                              onType: { model.lastKeystroke = Date(); model.composerFocused = true; historyIndex = nil },
+                              onHistory: history,
                               onEscape: {
                                   guard running else { return false }
                                   Task { await store.stop() }
                                   return true
                               },
-                              onCommand: mentionKey)
+                              onCommand: { mentionKey($0) || takeSuggestion($0) })
                     .frame(height: textHeight)
                     .padding(.bottom, 2)
 
                 if running {
+                    // Queue mode: ↩ waits for the answer to finish and then sends (⌘↩ sends right away).
+                    Button { settings.queueByDefault.toggle() } label: {
+                        Image(systemName: "text.line.last.and.arrowtriangle.forward")
+                            .font(.system(size: ChatTheme.s(12), weight: .medium)).frame(width: 26, height: 26)
+                    }
+                    .buttonStyle(SoftButtonStyle(radius: 8, horizontal: 0, vertical: 0, selected: settings.queueByDefault))
+                    .help(settings.queueByDefault ? "Queue mode on: ↩ sends when the answer is done · ⌘↩ sends now"
+                          : "Queue mode: ↩ waits for the answer, then sends")
                     Button { Task { await store.stop() } } label: {
                         RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Color.ink.opacity(0.95))
                             .frame(width: 12, height: 12).frame(width: 26, height: 26)
@@ -201,8 +226,10 @@ struct ChatComposer: View {
                 }
                 if canSend, store.selected != nil {
                     Menu {
-                        Button(running ? "Send now   ↩" : "Send   ↩", systemImage: "return") { send() }
-                        if running { Button("Queue   ⌘↩", systemImage: "text.line.last.and.arrowtriangle.forward") { send(.queue) } }
+                        Button(running ? (queueMode ? "Send now   ⌘↩" : "Send now   ↩") : "Send   ↩", systemImage: "return") { send() }
+                        if running {
+                            Button(queueMode ? "Queue   ↩" : "Queue   ⌘↩", systemImage: "text.line.last.and.arrowtriangle.forward") { send(.queue) }
+                        }
                         Button("Fork with this prompt", systemImage: "arrow.triangle.branch") { send(.fork) }
                     } label: {
                         Image(systemName: "chevron.down").font(.system(size: ChatTheme.s(9), weight: .semibold)).frame(width: 14, height: 26)
@@ -211,8 +238,8 @@ struct ChatComposer: View {
                     .help(running ? "Send now, queue, or fork into a new chat" : "Send, or fork into a new chat")
                 }
                 if !running || canSend {
-                    Button { send() } label: {
-                        Image(systemName: "return").font(.system(size: ChatTheme.s(13), weight: .medium)).frame(width: 26, height: 26)
+                    Button { send(queueMode ? .queue : .send) } label: {
+                        Image(systemName: queueMode ? "text.line.last.and.arrowtriangle.forward" : "return").font(.system(size: ChatTheme.s(13), weight: .medium)).frame(width: 26, height: 26)
                     }
                     .buttonStyle(SoftButtonStyle(radius: 8, horizontal: 0, vertical: 0, selected: canSend))
                     .disabled(!canSend).help(running ? "Add to the running task (↩) · queue ⌘↩" : "Send (↩) · new line ⇧↩")
@@ -233,6 +260,9 @@ struct ChatComposer: View {
     private func send(_ mode: SendMode = .send) {
         guard canSend else { return }
         let text = store.drafts[key] ?? "", attached = images
+        store.remember(text, in: key)
+        historyIndex = nil
+        peakDraft = ""
         store.drafts[key] = ""
         images = []
         onSent()
@@ -309,10 +339,59 @@ struct ChatComposer: View {
         return true
     }
 
-    /// ↑ in the empty field brings back the last message (to fix a typo and resend).
-    private func recallLast() {
-        guard let last = store.entries[key]?.last(where: { $0.kind == .user && !$0.text.isEmpty }) else { return }
-        store.drafts[key] = last.text
+    /// While an answer is coming and queue mode is on, ↩ queues.
+    private var queueMode: Bool { running && settings.queueByDefault }
+
+    private var placeholder: String {
+        if queueMode { return "↩ sends it when the answer is done · ⌘↩ sends now" }
+        if running { return store.info.runningHint }
+        if let next = store.suggestions[key] { return next + "    ⇥ Tab" }
+        return "Ask \(store.info.name)…  @ for files"
+    }
+
+    /// The draft changed as you typed: a draft you erase is kept in the history (↑ brings it back).
+    private func draftChanged(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            if historyIndex == nil, peakDraft.count >= 2 { store.remember(peakDraft, in: key) }
+            peakDraft = ""
+        } else if text.count >= peakDraft.count || !text.hasPrefix(String(peakDraft.prefix(1))) {
+            peakDraft = text
+        }
+        store.drafts[key] = text
+    }
+
+    /// ↑ ↓ in the empty box: earlier messages (sent or erased), then back to empty.
+    private func history(_ up: Bool) -> Bool {
+        // Only from an empty box (or while already going through it): with your own text the arrows move the cursor.
+        guard historyIndex != nil || (store.drafts[key] ?? "").isEmpty else { return false }
+        let list = store.composerHistory(key)
+        if up {
+            let next = (historyIndex ?? list.count) - 1
+            guard next >= 0 else { return historyIndex != nil } // at the oldest: stay
+            if historyIndex == nil { savedDraft = store.drafts[key] ?? "" }
+            historyIndex = next
+            store.drafts[key] = list[next]
+        } else {
+            guard let i = historyIndex else { return false }
+            if i + 1 < list.count {
+                historyIndex = i + 1
+                store.drafts[key] = list[i + 1]
+            } else {
+                historyIndex = nil
+                store.drafts[key] = savedDraft
+            }
+        }
+        return true
+    }
+
+    /// Tab in the empty box takes the suggested next message.
+    private func takeSuggestion(_ selector: Selector) -> Bool {
+        guard selector == #selector(NSResponder.insertTab(_:)), (store.drafts[key] ?? "").isEmpty, !running,
+              let next = store.suggestions[key] else { return false }
+        store.drafts[key] = next
+        store.suggestions[key] = nil
+        return true
     }
 
     private func format(_ change: (ComposerTextView) -> Void) {
@@ -374,17 +453,27 @@ private struct Thumbnail: View {
 private struct ComposerOptions: View {
     @Bindable var store: ChatStore
     let threadID: String
+    let model: IslandViewModel
 
     var body: some View {
         HStack(spacing: 2) {
             if let thread = store.selected, !thread.cwd.isEmpty {
-                Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: thread.cwd)]) } label: {
+                // The chat's folder: change it, or show it in Finder.
+                Menu {
+                    if store.canMoveFolder {
+                        Button("Change folder…", systemImage: "folder.badge.gearshape") { store.chooseFolder(for: thread.id, model: model) }
+                            .disabled(store.isRunning(thread.id))
+                    }
+                    Button("Reveal in Finder", systemImage: "folder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: thread.cwd)])
+                    }
+                } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "folder").font(.system(size: ChatTheme.s(10.5)))
                         Text((thread.cwd as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle)
                     }
                 }
-                .buttonStyle(SoftButtonStyle()).help((thread.cwd as NSString).abbreviatingWithTildeInPath)
+                .softMenu(SoftButtonStyle()).help((thread.cwd as NSString).abbreviatingWithTildeInPath)
             }
             Spacer(minLength: 8)
             if let current = store.currentModel {
@@ -584,6 +673,38 @@ private struct UsageRing: View {
 }
 
 /// Messages waiting for the running task to finish, above the message box.
+/// The chat's folder is gone: where it was, where it likely is now, and a way to pick it. The chat itself is safe.
+private struct LostFolderBar: View {
+    let lost: LostFolder
+    let use: (String) -> Void
+    let choose: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Image(systemName: "folder.badge.questionmark").font(.system(size: ChatTheme.s(13))).foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Folder “\((lost.old as NSString).lastPathComponent)” is gone")
+                    .font(.system(size: ChatTheme.s(12.5), weight: .medium))
+                Text(lost.likely.map { "It looks like it's now “\(($0 as NSString).lastPathComponent)”." }
+                     ?? "Renamed or moved? Show the chat where it is now.")
+                    .font(.system(size: ChatTheme.s(11.5))).foregroundStyle(.secondary)
+            }
+            .help((lost.old as NSString).abbreviatingWithTildeInPath)
+            Spacer(minLength: 6)
+            if let likely = lost.likely {
+                Button("Use “\((likely as NSString).lastPathComponent)”") { use(likely) }
+                    .buttonStyle(SoftButtonStyle(radius: 7, horizontal: 8, vertical: 4, selected: true))
+                    .help((likely as NSString).abbreviatingWithTildeInPath)
+            }
+            Button("Choose…", action: choose)
+                .buttonStyle(SoftButtonStyle(radius: 7, horizontal: 8, vertical: 4))
+        }
+        .padding(.horizontal, 11).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.orange.opacity(0.1)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.orange.opacity(0.25), lineWidth: 1))
+    }
+}
+
 private struct QueuedList: View {
     let items: [ChatQueued]
     let running: Bool

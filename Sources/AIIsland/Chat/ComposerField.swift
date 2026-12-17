@@ -19,8 +19,8 @@ struct ComposerField: NSViewRepresentable {
     var onQueue: () -> Void = {}
     var onAttachImages: ([URL]) -> Void
     var onType: () -> Void
-    /// ↑ in an empty field (e.g. bring back the last message).
-    var onArrowUpWhenEmpty: () -> Void = {}
+    /// ↑ on the first line / ↓ on the last (true = up): go through earlier messages. Return true if handled.
+    var onHistory: (Bool) -> Bool = { _ in false }
     /// Esc. Return true if handled (e.g. stopped a running task); otherwise the island closes.
     var onEscape: () -> Bool = { false }
     /// Keys taken by a popup above the field (↑ ↓ ↩ Tab Esc). Return true if handled.
@@ -116,9 +116,17 @@ struct ComposerField: NSViewRepresentable {
                 if !parent.onEscape() { textView.window?.cancelOperation(nil) }
                 return true
             }
-            if selector == #selector(NSResponder.moveUp(_:)), textView.string.isEmpty {
-                parent.onArrowUpWhenEmpty()
-                return true
+            if selector == #selector(NSResponder.moveUp(_:)) || selector == #selector(NSResponder.moveDown(_:)),
+               !textView.hasMarkedText(), textView.selectedRange().length == 0 {
+                let text = textView.string as NSString, at = textView.selectedRange().location
+                let up = selector == #selector(NSResponder.moveUp(_:))
+                // Only from the first line going up, or the last going down: elsewhere the arrows move the cursor.
+                let edge = up ? text.range(of: "\n", range: NSRange(location: 0, length: at)).location == NSNotFound
+                    : text.range(of: "\n", range: NSRange(location: at, length: text.length - at)).location == NSNotFound
+                if edge, parent.onHistory(up) {
+                    textView.setSelectedRange(NSRange(location: (textView.string as NSString).length, length: 0))
+                    return true
+                }
             }
             if let tv = textView as? ComposerTextView, !tv.hasMarkedText() {
                 switch selector {

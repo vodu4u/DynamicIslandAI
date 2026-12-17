@@ -13,8 +13,13 @@ struct MiniMarkdown: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ForEach(Array(MarkdownBlock.parse(text).enumerated()), id: \.offset) { _, block in
-                MarkdownBlockView(block: block, serif: serif).equatable() // while streaming, only the last block changes
+            // Runs of text (headings, paragraphs, lists, quotes) are one selectable text each, so a selection
+            // can go across paragraphs; code, tables and pictures stand on their own between them.
+            ForEach(Array(MarkdownPiece.group(MarkdownBlock.parse(text)).enumerated()), id: \.offset) { _, piece in
+                switch piece {
+                case .text(let blocks): SelectableMarkdown(blocks: blocks, fill: fill).equatable()
+                case .block(let block): MarkdownBlockView(block: block, serif: serif).equatable()
+                }
             }
         }
         .frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
@@ -77,6 +82,18 @@ private nonisolated struct ChatFolderKey: EnvironmentKey {
     static let defaultValue = ""
 }
 
+extension EnvironmentValues {
+    /// The latest messages of an open chat: text written into them fades in word by word.
+    var chatLive: Bool {
+        get { self[ChatLiveKey.self] }
+        set { self[ChatLiveKey.self] = newValue }
+    }
+}
+
+private nonisolated struct ChatLiveKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 /// Opens a link from a reply: web pages in the browser, files on this Mac in their app.
 enum LinkOpener {
     static func open(_ url: URL, folder: String) -> OpenURLAction.Result {
@@ -94,8 +111,13 @@ enum LinkOpener {
     /// "/a/b.lua", "file:///a/b.lua", "docs/x.md#part", "b.lua:12" → the existing file.
     static func file(for url: URL, folder: String) -> URL? {
         guard url.isFileURL || url.scheme == nil || !url.absoluteString.contains("://") else { return nil }
-        var path = url.isFileURL ? url.path : url.absoluteString.removingPercentEncoding ?? url.absoluteString
-        path = path.components(separatedBy: "#").first ?? path
+        let path = url.isFileURL ? url.path : url.absoluteString.removingPercentEncoding ?? url.absoluteString
+        return file(path: path, folder: folder)
+    }
+
+    /// A path as written ("src/a.lua", "~/x", "/a/b.lua:12", "docs/x.md#part") → the existing file.
+    static func file(path: String, folder: String) -> URL? {
+        let path = path.components(separatedBy: "#").first ?? path
         let plain = path.replacingOccurrences(of: #":\d+(:\d+)?(-\d+)?$"#, with: "", options: .regularExpression)
         for p in [path, plain] where !p.isEmpty {
             let full = p.hasPrefix("/") ? p : p.hasPrefix("~") ? (p as NSString).expandingTildeInPath
@@ -364,4 +386,374 @@ private struct AnswerPicture: View {
             if let loaded { image = loaded } else { failed = true }
         }
     }
+}
+
+
+// MARK: - Selectable text across paragraphs
+
+/// A message cut into runs of text and the blocks that stand alone (code, tables, pictures, rules).
+nonisolated enum MarkdownPiece: Equatable {
+    case text([MarkdownBlock]), block(MarkdownBlock)
+
+    static func group(_ blocks: [MarkdownBlock]) -> [MarkdownPiece] {
+        var out: [MarkdownPiece] = []
+        for block in blocks {
+            switch block {
+            case .heading, .paragraph, .list, .quote:
+                if case .text(let run)? = out.last { out[out.count - 1] = .text(run + [block]) } else { out.append(.text([block])) }
+            default:
+                out.append(.block(block))
+            }
+        }
+        return out
+    }
+}
+
+/// Text blocks as one native text view: select across paragraphs and lists, ⌘C, Look Up, links that open
+/// (files on this Mac in their app). Sized by SwiftUI's proposal; it never scrolls on its own.
+private struct SelectableMarkdown: NSViewRepresentable, Equatable {
+    let blocks: [MarkdownBlock]
+    /// false: only as wide as the text (message bubbles).
+    var fill = true
+    @Environment(\.chatFolder) private var folder
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.chatLive) private var live
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.blocks == b.blocks && a.fill == b.fill }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> MarkdownTextView {
+        let view = MarkdownTextView(usingTextLayoutManager: false)
+        view.isEditable = false
+        view.isSelectable = true
+        view.drawsBackground = false
+        view.textContainerInset = .zero
+        view.textContainer?.lineFragmentPadding = 0
+        view.textContainer?.widthTracksTextView = false
+        view.isVerticallyResizable = false
+        view.isHorizontallyResizable = false
+        view.delegate = context.coordinator
+        view.linkTextAttributes = [.foregroundColor: NSColor(red: 0.45, green: 0.67, blue: 1, alpha: 1),
+                                   .underlineStyle: NSUnderlineStyle.single.rawValue, .cursor: NSCursor.pointingHand]
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return view
+    }
+
+    func updateNSView(_ view: MarkdownTextView, context: Context) {
+        context.coordinator.folder = folder
+        view.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        let key = MarkdownText.key(blocks) + "|" + folder + "|\(ChatTheme.textSize)"
+        if view.source != key {
+            view.source = key
+            // Switching chats rebuilds every message: built text and measured sizes are kept.
+            let built = Self.built.object(forKey: key as NSString) ?? {
+                let text = MarkdownText.build(blocks, folder: folder)
+                Self.built.setObject(text, forKey: key as NSString)
+                return text
+            }()
+            let old = view.textStorage?.string ?? ""
+            view.textStorage?.setAttributedString(built)
+            // Written while the chat is open: what's new fades in, as the answer streams.
+            if live { view.fadeIn(after: old) }
+            view.invalidateIntrinsicContentSize()
+        }
+    }
+
+    private static let built: NSCache<NSString, NSAttributedString> = {
+        let c = NSCache<NSString, NSAttributedString>()
+        c.countLimit = 3000
+        return c
+    }()
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView view: MarkdownTextView, context: Context) -> CGSize? {
+        let width = max(40, proposal.width ?? 600)
+        guard let container = view.textContainer, let layout = view.layoutManager else { return nil }
+        container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+        // Measuring is most of what showing a chat costs. The same text at the same width measures the same,
+        // so only the measuring is skipped; wrapping and frame are set as always.
+        let key = view.measureKey(width: width, fill: fill)
+        let size: CGSize
+        if let key, let known = Self.sizes.object(forKey: key) {
+            size = known.sizeValue
+        } else {
+            layout.ensureLayout(for: container)
+            let used = layout.usedRect(for: container)
+            size = CGSize(width: fill ? width : min(width, ceil(used.width)), height: ceil(used.height))
+            if let key { Self.sizes.setObject(NSValue(size: size), forKey: key) }
+        }
+        if view.frame.size != size { view.setFrameSize(size) }
+        return size
+    }
+
+    private static let sizes: NSCache<NSString, NSValue> = {
+        let c = NSCache<NSString, NSValue>()
+        c.countLimit = 6000
+        return c
+    }()
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var folder = ""
+        func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+            let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
+            guard let url else { return false }
+            // Web links open in the browser; links to files go through the same checks as elsewhere.
+            if ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") { NSWorkspace.shared.open(url) }
+            else { _ = LinkOpener.open(url, folder: folder) }
+            return true
+        }
+    }
+}
+
+/// The text view: quotes get their bar on the left.
+final class MarkdownTextView: NSTextView {
+    var source = "" { didSet { if source != oldValue { sourceID = source.isEmpty ? nil : String(source.hashValue) + "/\(source.utf16.count)" } } }
+    /// Short stand-in for `source` in cache keys (the source is the whole text).
+    private var sourceID: String?
+
+    func measureKey(width: CGFloat, fill: Bool) -> NSString? {
+        guard let id = sourceID, textStorage?.length ?? 0 > 0, ProcessInfo.processInfo.environment["AIISLAND_NO_SIZE_CACHE"] == nil else { return nil }
+        return "\(id)|\(width)|\(fill)" as NSString
+    }
+    override var acceptsFirstResponder: Bool { true }
+
+    // MARK: Fading in new text
+
+    private struct Fade { var range: NSRange; let start: CFTimeInterval }
+    private var fades: [Fade] = []
+    private var fadeTimer: Timer?
+    private static let fadeDuration: CFTimeInterval = 0.32
+
+    /// The text after what it has in common with `old` fades in. Called right after the text is set, before
+    /// it's drawn, so nothing new shows at full strength first.
+    func fadeIn(after old: String) {
+        guard let storage = textStorage, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let new = storage.string as NSString
+        let oldNS = old as NSString
+        var common = 0
+        let limit = min(oldNS.length, new.length)
+        while common < limit, oldNS.character(at: common) == new.character(at: common) { common += 1 }
+        // Back to the start of the word, so a word that grows fades as one.
+        while common > 0, let u = UnicodeScalar(new.character(at: common - 1)), !CharacterSet.whitespacesAndNewlines.contains(u) { common -= 1 }
+        let added = new.length - common
+        guard added > 0, added < 4000 else { applyFades(); return }
+        fades.removeAll { $0.range.location >= common } // rewritten: starts again from here
+        fades = fades.map { var f = $0; f.range.length = min(f.range.length, common - f.range.location); return f }.filter { $0.range.length > 0 }
+        fades.append(Fade(range: NSRange(location: common, length: added), start: CACurrentMediaTime()))
+        applyFades()
+        if fadeTimer == nil {
+            let timer = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.applyFades() } }
+            RunLoop.main.add(timer, forMode: .common)
+            fadeTimer = timer
+        }
+    }
+
+    private func applyFades() {
+        guard let layout = layoutManager, let storage = textStorage else { return }
+        let all = NSRange(location: 0, length: storage.length)
+        layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: all)
+        let now = CACurrentMediaTime()
+        fades.removeAll { now - $0.start >= Self.fadeDuration || NSMaxRange($0.range) > storage.length }
+        for fade in fades {
+            let t = (now - fade.start) / Self.fadeDuration
+            let alpha = 1 - pow(1 - t, 2) // ease out
+            storage.enumerateAttribute(.foregroundColor, in: fade.range) { value, range, _ in
+                let base = (value as? NSColor) ?? .labelColor
+                layout.addTemporaryAttribute(.foregroundColor, value: base.withAlphaComponent(base.alphaComponent * alpha), forCharacterRange: range)
+            }
+        }
+        if fades.isEmpty { fadeTimer?.invalidate(); fadeTimer = nil }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { fades.removeAll(); fadeTimer?.invalidate(); fadeTimer = nil }
+    }
+
+
+    /// Right-click on a link to a file: what the Claude app offers (attach, copy, open in, show in Finder).
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let file = fileLink(at: convert(event.locationInWindow, from: nil)) else { return super.menu(for: event) }
+        let menu = NSMenu()
+        menu.addItem(action("Attach to message") { NotificationCenter.default.post(name: .aiislandAttachPicture, object: [file]) })
+        let copy = NSMenuItem(title: "Copy", action: nil, keyEquivalent: "")
+        let copies = NSMenu()
+        copies.addItem(action("Path") { Self.copy(file.path) })
+        copies.addItem(action("Name") { Self.copy(file.lastPathComponent) })
+        copy.submenu = copies
+        menu.addItem(copy)
+        menu.addItem(.separator())
+        menu.addItem(action("Open") { _ = LinkOpener.open(file, folder: "") })
+        let apps = NSWorkspace.shared.urlsForApplications(toOpen: file).prefix(12)
+        if !apps.isEmpty {
+            let openIn = NSMenuItem(title: "Open in", action: nil, keyEquivalent: "")
+            let list = NSMenu()
+            for app in apps {
+                let item = action(FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: "")) {
+                    NSWorkspace.shared.open([file], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+                }
+                item.image = NSWorkspace.shared.icon(forFile: app.path)
+                item.image?.size = NSSize(width: 16, height: 16)
+                list.addItem(item)
+            }
+            openIn.submenu = list
+            menu.addItem(openIn)
+        }
+        menu.addItem(action("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) })
+        return menu
+    }
+
+    private func fileLink(at point: NSPoint) -> URL? {
+        guard let layout = layoutManager, let container = textContainer, let storage = textStorage, storage.length > 0 else { return nil }
+        var fraction: CGFloat = 0
+        let index = layout.characterIndex(for: point, in: container, fractionOfDistanceBetweenInsertionPoints: &fraction)
+        guard index < storage.length, let url = storage.attribute(.link, at: index, effectiveRange: nil) as? URL, url.isFileURL else { return nil }
+        return url
+    }
+
+    private static func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func action(_ title: String, _ run: @escaping () -> Void) -> NSMenuItem {
+        let target = MenuAction(run)
+        let item = NSMenuItem(title: title, action: #selector(MenuAction.fire), keyEquivalent: "")
+        item.target = target
+        item.representedObject = target // the item keeps it
+        return item
+    }
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard let storage = textStorage, let layout = layoutManager, let container = textContainer else { return }
+        storage.enumerateAttribute(MarkdownText.quote, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard value != nil else { return }
+            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let box = layout.boundingRect(forGlyphRange: glyphs, in: container)
+            NSColor.labelColor.withAlphaComponent(0.22).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 0, y: box.minY + 1, width: 3, height: box.height - 2), xRadius: 1.5, yRadius: 1.5).fill()
+        }
+    }
+}
+
+/// Builds the attributed text the way the SwiftUI blocks looked.
+enum MarkdownText {
+    static let quote = NSAttributedString.Key("aiislandQuote")
+
+    static func key(_ blocks: [MarkdownBlock]) -> String { "\(ChatTheme.scale)|\(blocks)" }
+
+    /// `folder`: the chat's project folder; file paths written as code that exist there become links.
+    static func build(_ blocks: [MarkdownBlock], folder: String = "") -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        let size = ChatTheme.textSize
+        let body = NSFont.systemFont(ofSize: size, weight: .light)
+        let text = NSColor(name: nil) { $0.isDark ? NSColor(white: 0.875, alpha: 1) : NSColor(white: 0.1, alpha: 1) }
+        let gap: CGFloat = 14
+        for (i, block) in blocks.enumerated() {
+            let last = i == blocks.count - 1
+            func style(_ edit: (NSMutableParagraphStyle) -> Void) -> NSMutableParagraphStyle {
+                let p = NSMutableParagraphStyle()
+                p.lineSpacing = ChatTheme.lineSpacing
+                p.paragraphSpacing = last ? 0 : gap
+                edit(p)
+                return p
+            }
+            func add(_ markdown: String, font: NSFont, color: NSColor, paragraph: NSParagraphStyle, extra: [NSAttributedString.Key: Any] = [:]) {
+                let piece = inline(markdown, font: font, color: color, folder: folder)
+                let range = NSRange(location: 0, length: piece.length)
+                piece.addAttribute(.paragraphStyle, value: paragraph, range: range)
+                piece.addAttribute(.kern, value: ChatTheme.tracking, range: range)
+                for (k, v) in extra { piece.addAttribute(k, value: v, range: range) }
+                out.append(piece)
+            }
+            if out.length > 0 { out.append(NSAttributedString(string: "\n")) }
+            switch block {
+            case .heading(let level, let t):
+                let font = NSFont.systemFont(ofSize: ChatTheme.s(level == 1 ? 19 : level == 2 ? 16.5 : 14.5), weight: .semibold)
+                add(t, font: font, color: .labelColor, paragraph: style {
+                    $0.paragraphSpacingBefore = i == 0 ? 0 : (level <= 2 ? 8 : 5)
+                    $0.paragraphSpacing = last ? 0 : gap - 2
+                })
+            case .paragraph(let t):
+                add(t, font: body, color: text, paragraph: style { _ in })
+            case .quote(let t):
+                add(t, font: body, color: .secondaryLabelColor, paragraph: style { $0.firstLineHeadIndent = 13; $0.headIndent = 13 },
+                    extra: [quote: true])
+            case .list(let items):
+                for (j, item) in items.enumerated() {
+                    if j > 0 { out.append(NSAttributedString(string: "\n")) }
+                    let indent = CGFloat(item.indent) * 20
+                    let textStart = indent + 26
+                    let p = style {
+                        $0.firstLineHeadIndent = indent
+                        $0.headIndent = textStart
+                        $0.tabStops = [NSTextTab(textAlignment: .right, location: indent + 18), NSTextTab(textAlignment: .left, location: textStart)]
+                        $0.paragraphSpacing = j == items.count - 1 ? (last ? 0 : gap) : 8
+                    }
+                    let bullet = item.marker == "•"
+                    let marker = NSMutableAttributedString(string: "\t" + item.marker + "\t", attributes: [
+                        .font: bullet ? NSFont.systemFont(ofSize: ChatTheme.s(16), weight: .light) : body.withMonospacedDigits,
+                        .foregroundColor: bullet ? text : NSColor.secondaryLabelColor, .paragraphStyle: p])
+                    out.append(marker)
+                    add(item.text, font: body, color: text, paragraph: p)
+                }
+            default:
+                break
+            }
+        }
+        return out
+    }
+
+    /// Code that is a path to an existing file or folder ("tools/a.luau", "~/x.md", "/a/b.lua:12").
+    static func fileLink(_ code: String, folder: String) -> URL? {
+        let t = code.trimmingCharacters(in: .whitespaces)
+        guard t.count >= 3, t.count < 400, !t.contains(" ") || t.hasPrefix("/") || t.hasPrefix("~"),
+              t.contains("/") || t.range(of: #"\.[A-Za-z0-9]{1,8}(:\d+)?$"#, options: .regularExpression) != nil,
+              !t.hasPrefix("-"), !t.contains("://"), !t.contains("\n") else { return nil }
+        return LinkOpener.file(path: t, folder: folder)
+    }
+
+    /// Inline Markdown (bold, italic, code, links) on top of a base font and colour.
+    static func inline(_ markdown: String, font: NSFont, color: NSColor, folder: String = "") -> NSMutableAttributedString {
+        let parsed = (try? AttributedString(markdown: markdown, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(markdown)
+        let out = NSMutableAttributedString()
+        for run in parsed.runs {
+            var f = font
+            var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: color]
+            let intent = run.inlinePresentationIntent ?? []
+            var piece = String(parsed[run.range].characters)
+            if intent.contains(.stronglyEmphasized) { f = NSFont.systemFont(ofSize: f.pointSize, weight: .semibold) }
+            if intent.contains(.emphasized) { f = NSFontManager.shared.convert(f, toHaveTrait: .italicFontMask) }
+            if intent.contains(.code), run.link == nil, let file = fileLink(piece, folder: folder) {
+                // `src/main.lua` naming a file that's there: a link to it, as the Claude app shows it.
+                attrs[.link] = file
+            } else if intent.contains(.code) {
+                f = NSFont.monospacedSystemFont(ofSize: ChatTheme.s(12.5), weight: .regular)
+                attrs[.backgroundColor] = NSColor.labelColor.withAlphaComponent(0.11)
+                piece = "\u{2009}" + piece + "\u{2009}"
+            }
+            if intent.contains(.strikethrough) { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            if let link = run.link { attrs[.link] = link }
+            attrs[.font] = f
+            out.append(NSAttributedString(string: piece, attributes: attrs))
+        }
+        return out
+    }
+}
+
+private extension NSFont {
+    var withMonospacedDigits: NSFont {
+        let d = fontDescriptor.addingAttributes([.featureSettings: [[NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType,
+                                                                     NSFontDescriptor.FeatureKey.selectorIdentifier: kMonospacedNumbersSelector]]])
+        return NSFont(descriptor: d, size: pointSize) ?? self
+    }
+}
+
+/// What a menu item runs.
+private final class MenuAction: NSObject {
+    let run: () -> Void
+    init(_ run: @escaping () -> Void) { self.run = run }
+    @objc func fire() { run() }
 }

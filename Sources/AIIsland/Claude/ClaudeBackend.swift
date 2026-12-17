@@ -23,7 +23,7 @@ final class ClaudeBackend: ChatBackend {
     /// A running chat.
     private final class Session {
         let process = ClaudeProcess()
-        let cwd: String
+        var cwd: String
         var model: String?
         var effort: String?
         var mode: String
@@ -97,21 +97,32 @@ final class ClaudeBackend: ChatBackend {
     // MARK: - Account & limits
 
     func refreshAccount() async {
-        if let checked, Date().timeIntervalSince(checked) > 60 {
-            if let live = sessions.values.first(where: { $0.process.isRunning }),
-               let usage = try? await live.process.control(["subtype": "get_usage"]) {
-                applyUsage(usage)
-                self.checked = Date()
-            } else {
-                try? await probe()
+        // Asked again at most every 20 s. Never asked yet (the first check failed) counts as due: before, a failed
+        // first check left the limits as they were for good (Dec 2026, "limits full" after they had been reset).
+        if checked.map({ Date().timeIntervalSince($0) > 20 }) ?? true {
+            // A fresh check, as the Claude app does: a chat that has been running for hours answers with the numbers
+            // it saw on its last turn, which miss a reset in between.
+            do {
+                try await probe()
+            } catch {
+                if let live = sessions.values.first(where: { $0.process.isRunning }),
+                   let usage = try? await live.process.control(["subtype": "get_usage"]) {
+                    applyUsage(usage)
+                    self.checked = Date()
+                }
             }
         }
         guard let a = accountInfo, a["email"] != nil || a["subscriptionType"] != nil else { store?.setAccount(nil); return }
         store?.setAccount(ChatAccount(email: a["email"] as? String, plan: a["subscriptionType"] as? String ?? "Claude"))
     }
 
+    /// The last fresh numbers (plan, and each window's use and reset), to notice the account changing under us.
+    private var lastPlan: String?
+    private var lastWindows: [String: (used: Double, resets: Date?)] = [:]
+
     private func applyUsage(_ usage: [String: Any]) {
         let limits = usage["rate_limits"] as? [String: Any] ?? usage
+        accountChanged(plan: usage["subscription_type"] as? String, limits: limits)
         func window(_ key: String, minutes: Int) -> ChatLimit? {
             guard let w = limits[key] as? [String: Any], let used = Self.number(w["utilization"]) else { return nil }
             return ChatLimit(usedPercent: used <= 1 ? used * 100 : used, windowMinutes: minutes, resetsAt: Self.date(w["resets_at"] ?? w["resetsAt"]))
@@ -125,6 +136,33 @@ final class ClaudeBackend: ChatBackend {
         store?.setLimits(main, group: "claude", reached: false)
     }
 
+    /// A new plan, or limits that dropped before their reset time (an upgrade, a reset given by Anthropic):
+    /// chats started before still act on the old state ("You've hit your weekly limit" after the upgrade, Dec 2026).
+    /// The idle ones are closed; each starts afresh with its next message.
+    private func accountChanged(plan: String?, limits: [String: Any]) {
+        var dropped = false
+        for key in ["five_hour", "seven_day"] {
+            guard let w = limits[key] as? [String: Any], let used = Self.number(w["utilization"]) else { continue }
+            let now = (used: used <= 1 ? used * 100 : used, resets: Self.date(w["resets_at"] ?? w["resetsAt"]))
+            if let before = lastWindows[key], before.used - now.used >= 10, (before.resets ?? .distantFuture) > Date() { dropped = true }
+            lastWindows[key] = now
+        }
+        let newPlan = plan.map { lastPlan != nil && lastPlan != $0 } ?? false
+        if let plan { lastPlan = plan }
+        guard dropped || newPlan else { return }
+        Logger(subsystem: "local.aiisland.app", category: "claude").notice("Account changed (plan or early reset): restarting idle chats")
+        restartIdleChats()
+    }
+
+    private func restartIdleChats() {
+        for (thread, s) in sessions where s.waiting == 0 && store?.approvals.contains(where: { $0.threadID == thread }) != true {
+            s.idleTimer?.cancel()
+            sessions[thread] = nil
+            store?.setRemoteURL(thread, nil)
+            s.process.stop()
+        }
+    }
+
     /// `rate_limit_event`, sent during every turn.
     private func applyLimitEvent(_ e: [String: Any]) {
         let info = e["rate_limit_info"] as? [String: Any] ?? e
@@ -133,7 +171,18 @@ final class ClaudeBackend: ChatBackend {
             guard let w = windows[key] as? [String: Any], let used = Self.number(w["utilization"]) else { return nil }
             return ChatLimit(usedPercent: used <= 1 ? used * 100 : used, windowMinutes: minutes, resetsAt: Self.date(w["resetsAt"] ?? w["resets_at"]))
         }
-        if !list.isEmpty { store?.setLimits(list, group: "claude", reached: (info["status"] as? String).map { $0 != "allowed" } ?? false) }
+        let reached = (info["status"] as? String).map { $0 != "allowed" } ?? false
+        if !list.isEmpty { store?.setLimits(list, group: "claude", reached: reached) }
+        // Told "limit reached": check for real (maybe the plan changed since this chat started).
+        if reached {
+            checked = nil
+            Task { [weak self] in
+                guard let self else { return }
+                await self.refreshAccount()
+                // The account says there's room after all: the chats that said otherwise start afresh.
+                if !self.lastWindows.isEmpty, self.lastWindows.values.allSatisfy({ $0.used < 100 }) { self.restartIdleChats() }
+            }
+        }
     }
 
     private static func number(_ v: Any?) -> Double? { (v as? Double) ?? (v as? Int).map(Double.init) ?? (v as? NSNumber)?.doubleValue }
@@ -156,7 +205,7 @@ final class ClaudeBackend: ChatBackend {
     // MARK: - Chats
 
     func listThreads() async -> [ChatThread]? {
-        let list = await Task.detached { ClaudeHistory.threads() }.value
+        let list = FolderMoves.apply("claude", await Task.detached { ClaudeHistory.threads() }.value)
         for t in list { folders[t.id] = t.cwd }
         return list
     }
@@ -262,6 +311,62 @@ final class ClaudeBackend: ChatBackend {
         if !ids.isEmpty { store.bump(thread) }
         if store.plans[thread] != f.loaded.mapper.plan { store.setPlan(thread, f.loaded.mapper.plan) }
         showContext(thread, f.loaded.mapper)
+        await showRemoteQuestion(thread, f.url)
+    }
+
+    /// A Claude app chat asked a question: shown here too, answered through its Remote Control page
+    /// (before, only the Claude app could answer it, Dec 2026). Gone once it's answered anywhere.
+    private func showRemoteQuestion(_ thread: String, _ url: URL) async {
+        guard let store, sessions[thread]?.process.isRunning != true else { return }
+        let pending = await Task.detached { ClaudeAppChats.pendingQuestion(in: url) }.value
+        let id = pending.map { "rcq-" + $0.id }
+        store.removeApprovals { $0.threadID == thread && $0.requestID.hasPrefix("rcq-") && $0.requestID != id }
+        guard let pending, let id, !store.approvals.contains(where: { $0.requestID == id }), !hiddenQuestions.contains(id) else { return }
+        var approval = ChatApproval(requestID: id, threadID: thread, kind: .question, title: "Claude asks", detail: "")
+        approval.remote = true
+        approval.fields = Self.fields((try? JSONSerialization.jsonObject(with: pending.questions)) as? [[String: Any]] ?? [])
+        store.addApproval(approval)
+    }
+
+    /// Questions hidden here (they stay open in the Claude app).
+    private var hiddenQuestions: Set<String> = []
+
+    private static func fields(_ questions: [[String: Any]]) -> [ChatField] {
+        questions.compactMap { q in
+            guard let text = q["question"] as? String else { return nil }
+            let options = (q["options"] as? [[String: Any]] ?? []).compactMap { o -> ChatField.Option? in
+                guard let label = o["label"] as? String else { return nil }
+                return ChatField.Option(value: label, label: label, detail: o["description"] as? String ?? "")
+            }
+            return ChatField(id: text, title: text, detail: q["header"] as? String ?? "", kind: options.isEmpty ? .text : .choice,
+                             options: options, allowsOther: true, multiple: q["multiSelect"] as? Bool == true)
+        }
+    }
+
+    private func answerRemote(_ approval: ChatApproval, _ answer: ChatAnswer, values: [String: String]) {
+        guard answer != .decline else { hiddenQuestions.insert(approval.requestID); return }
+        let thread = approval.threadID
+        let answers: [[String: Any]] = approval.fields.map { f in
+            let v = (values[f.id] ?? f.initial).trimmingCharacters(in: .whitespacesAndNewlines)
+            let labels = Set(f.options.map(\.value))
+            let picks = f.multiple ? v.split(separator: ",").map(String.init).filter(labels.contains) : (labels.contains(v) ? [v] : [])
+            return ["question": f.title, "picks": picks, "other": picks.isEmpty ? v : ""]
+        }
+        Task { [weak self] in
+            guard let self, let store = self.store else { return }
+            var bridge = store.elsewhere[thread]?.bridge ?? Self.bridges[thread]
+            if bridge == nil { bridge = await Task.detached { ClaudeAppChats.record(for: thread) }.value?.bridge }
+            guard let bridge else {
+                store.appendError(thread, "Not sent: turn on Remote Control for this chat in the Claude app to answer from here.")
+                return
+            }
+            do { try await RemoteControlSender.shared.answer(answers, bridge: bridge) }
+            catch {
+                store.appendError(thread, "Not sent: \(error.localizedDescription) Answer it in the Claude app.")
+                self.hiddenQuestions.remove(approval.requestID)
+                if let url = ClaudeHistory.file(for: thread) { await self.showRemoteQuestion(thread, url) } // back, to try again
+            }
+        }
     }
 
     func newChat(in folder: URL) async -> ChatThread? {
@@ -287,10 +392,16 @@ final class ClaudeBackend: ChatBackend {
             s.process.stop()
         }
         guard let cwd = folders[thread] else { throw ClaudeProcess.ProcessError.failed("Unknown chat folder.") }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: cwd, isDirectory: &isDir), isDir.boolValue else {
+            throw ClaudeProcess.ProcessError.failed("This chat's folder “\((cwd as NSString).lastPathComponent)” is gone (moved, renamed or deleted). "
+                + "Click the folder name under the message box → Change folder… and choose where it is now.")
+        }
         var args: [String] = []
         if let model = message.model { args += ["--model", model] }
         if let effort = message.effort { args += ["--effort", effort] }
         args += ["--permission-mode", message.permission]
+        if AppSettings.shared.claudeSuggestions { args.append("--prompt-suggestions") } // what you'll likely write next
         let saved = await Task.detached { ClaudeHistory.file(for: thread) != nil }.value
         if saved {
             args += ["--resume", thread]
@@ -314,14 +425,41 @@ final class ClaudeBackend: ChatBackend {
         // Remote Control, the way the Claude app turns it on for its own chats: the chat also opens on
         // claude.ai/code and in the Claude app on a phone. Not waited for: the message goes out right away.
         if AppSettings.shared.claudeRemoteControl, reply["remote_control_available"] as? Bool != false {
+            // Named as the chat is named here (claude.ai's own title would differ), kept when the process quits
+            // (it quits when idle, and when AI Island does; otherwise the chat would be archived in the Claude app),
+            // and the same Remote Control chat again when this one is resumed later.
+            let known = store?.threads.first { $0.id == thread }?.title
+            let name = known.flatMap { $0 == "New chat" ? nil : $0 } ?? Self.title(from: message.text)
             Task { [weak self, weak s] in
-                guard let s, let r = try? await s.process.control(["subtype": "remote_control", "enabled": true]),
-                      let url = (r["session_url"] as? String).flatMap(URL.init(string:)) else { return }
+                guard let s else { return }
+                var request: [String: Any] = ["subtype": "remote_control", "enabled": true, "keep_session_on_exit": true]
+                if let name, !name.isEmpty { request["name"] = name }
+                var r: [String: Any]?
+                if let old = Self.bridges[thread] {
+                    var again = request
+                    again["reattach_session_id"] = old
+                    r = try? await s.process.control(again)
+                }
+                if r?["session_url"] == nil { r = try? await s.process.control(request) }
+                guard let r, let url = (r["session_url"] as? String).flatMap(URL.init(string:)) else { return }
+                if let id = r["bridge_session_id"] as? String { Self.bridges[thread] = id }
                 s.remoteURL = url
                 self?.store?.setRemoteURL(thread, url)
             }
         }
         return s
+    }
+
+    /// A new chat's name: the first line of its first message, as the chat list shows it.
+    private static func title(from text: String) -> String? {
+        let line = text.split(separator: "\n").first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? ""
+        return line.isEmpty ? nil : String(line.prefix(80))
+    }
+
+    /// Each chat's Remote Control session, so a resumed chat goes on in the same one.
+    private static var bridges: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: "claudeRemoteSessions") as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "claudeRemoteSessions") }
     }
 
     func send(_ message: ChatMessage, to thread: String) async throws {
@@ -361,6 +499,7 @@ final class ClaudeBackend: ChatBackend {
     }
 
     func answer(_ approval: ChatApproval, _ answer: ChatAnswer, values: [String: String]) {
+        if approval.remote { answerRemote(approval, answer, values: values); return }
         guard let prompt = prompts.removeValue(forKey: approval.requestID), let s = sessions[prompt.thread] else { return }
         var response: [String: Any]
         switch answer {
@@ -380,16 +519,71 @@ final class ClaudeBackend: ChatBackend {
         s.process.respond(approval.requestID, response)
     }
 
+    func transcript(_ thread: String) -> URL? { ClaudeHistory.file(for: thread) }
+
+    /// Renames the chat here, on claude.ai and in the Claude app. A running chat with Remote Control on passes the
+    /// new name on by itself. One that isn't running is opened for a moment and joined to its Remote Control chat
+    /// first: renamed without it, only this Mac would know the new name (tried, Dec 2026).
     func rename(_ thread: String, to name: String) async {
+        let rename: [String: Any] = ["subtype": "rename_session", "title": name, "source": "host"]
         if let s = sessions[thread], s.process.isRunning {
-            _ = try? await s.process.control(["subtype": "rename_session", "title": name])
+            _ = try? await s.process.control(rename)
             return
         }
-        guard let cwd = folders[thread], await Task.detached(operation: { ClaudeHistory.file(for: thread) != nil }).value else { return }
+        guard await Task.detached(operation: { ClaudeHistory.file(for: thread) != nil }).value else { return }
+        var bridge = Self.bridges[thread]
+        if bridge == nil { bridge = await Task.detached(operation: { ClaudeAppChats.record(for: thread) }).value?.bridge }
+        // It finds the chat from any folder; a gone folder can't be started in.
+        let folder = folders[thread].flatMap { FolderTracker.isFolder($0) ? $0 : nil } ?? NSHomeDirectory()
         let p = ClaudeProcess()
         defer { p.stop() }
-        _ = try? await p.start(in: URL(fileURLWithPath: cwd), arguments: ["--resume", thread])
-        _ = try? await p.control(["subtype": "rename_session", "title": name])
+        guard (try? await p.start(in: URL(fileURLWithPath: folder), arguments: ["--resume", thread])) != nil else { return }
+        if let bridge, AppSettings.shared.claudeRemoteControl {
+            _ = try? await p.control(["subtype": "remote_control", "enabled": true, "keep_session_on_exit": true,
+                                      "reattach_session_id": bridge, "name": name])
+        }
+        _ = try? await p.control(rename)
+        if bridge != nil { try? await Task.sleep(for: .seconds(2)) } // let the new name reach claude.ai before quitting
+    }
+
+    var canMoveFolder: Bool { true }
+
+    /// Claude Code's own move (like /cd): the chat, its history file and its next commands go to the new folder.
+    func moveFolder(_ thread: String, to folder: URL, trusted: Bool) async -> FolderMove {
+        let path = folder.path
+        var request: [String: Any] = ["subtype": "set_cwd", "path": path]
+        if trusted { request["trust_accepted"] = true; request["trusted_directory"] = path }
+        let reply: [String: Any]
+        if let s = sessions[thread], s.process.isRunning {
+            guard s.waiting == 0 else { return .failed("Wait until the answer is done, then change the folder.") }
+            guard let r = try? await s.process.control(request) else { return .failed("Claude Code didn't change the folder.") }
+            reply = r
+        } else if let cwd = folders[thread], await Task.detached(operation: { ClaudeHistory.file(for: thread) != nil }).value {
+            // Not running: open it for a moment, the way renaming does. If its folder is gone (moved, renamed),
+            // from the new one: Claude Code finds the chat from any folder.
+            let p = ClaudeProcess()
+            defer { p.stop() }
+            let from = FileManager.default.fileExists(atPath: cwd) ? cwd : path
+            guard (try? await p.start(in: URL(fileURLWithPath: from), arguments: ["--resume", thread])) != nil,
+                  let r = try? await p.control(request) else { return .failed("Claude Code didn't change the folder.") }
+            reply = r
+        } else {
+            // Nothing written yet: it simply starts in the new folder.
+            folders[thread] = path
+            return .moved(path)
+        }
+        switch reply["status"] as? String {
+        case "ok":
+            let cwd = reply["cwd"] as? String ?? path
+            folders[thread] = cwd
+            sessions[thread]?.cwd = cwd
+            FolderMoves.set("claude", thread, cwd)
+            return .moved(cwd)
+        case "needs_trust":
+            return .needsTrust(reply["directory"] as? String ?? path)
+        default:
+            return .failed(reply["message"] as? String ?? reply["error"] as? String ?? "Claude Code didn't change the folder.")
+        }
     }
 
     /// Moves the chat's file to the Trash (it can be put back from there).
@@ -426,7 +620,16 @@ final class ClaudeBackend: ChatBackend {
 
     private func handle(_ m: [String: Any], thread: String, session s: Session) {
         guard let store else { return }
+        // A turn going on after the last one ended (a queued message started its own): working again.
+        if s.waiting == 0, s.process.isRunning, ["stream_event", "assistant"].contains(m["type"] as? String) {
+            s.waiting = 1
+            s.idleTimer?.cancel()
+            store.setActive(thread, m["uuid"] as? String ?? UUID().uuidString)
+        }
         switch m["type"] as? String {
+        case "prompt_suggestion":
+            // Comes after the turn: shown in the empty message box, Tab takes it.
+            if s.waiting == 0, let text = m["suggestion"] as? String, !text.isEmpty { store.suggestions[thread] = text }
         case "stream_event":
             let e = m["event"] as? [String: Any] ?? [:]
             switch e["type"] as? String {
@@ -502,9 +705,10 @@ final class ClaudeBackend: ChatBackend {
             if s.contextTokens > 0 {
                 store.setTokenUsage(thread, ChatTokenUsage(totalTokens: s.contextTokens, contextWindow: window, lastTokens: s.contextTokens))
             }
-            s.waiting = max(0, s.waiting - 1)
+            // The turn is over. Not counted down per message: a message sent mid-turn usually joins the running
+            // turn (one result for both), and counting left the chat "working" for good (Dec 2026). If a queued
+            // message does start a turn of its own, its first event lights the chat up again (below).
             let stopped = s.interrupted
-            if s.waiting > 0, !stopped { return } // the next queued message runs now
             s.waiting = 0
             s.interrupted = false
             for (key, p) in prompts where p.thread == thread { prompts[key] = nil }
@@ -541,7 +745,7 @@ final class ClaudeBackend: ChatBackend {
                     return ChatField.Option(value: label, label: label, detail: o["description"] as? String ?? "")
                 }
                 return ChatField(id: text, title: text, detail: q["header"] as? String ?? "", kind: options.isEmpty ? .text : .choice,
-                                 options: options, allowsOther: true)
+                                 options: options, allowsOther: true, multiple: q["multiSelect"] as? Bool == true)
             }
         case "ExitPlanMode":
             approval = ChatApproval(requestID: id, threadID: thread, kind: .mcp, title: "Start on this plan?",
