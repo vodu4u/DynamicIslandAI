@@ -38,30 +38,42 @@ private struct PictureActions: ViewModifier {
             .onDrag { (url.isFileURL ? NSItemProvider(contentsOf: url) : nil) ?? NSItemProvider(object: url as NSURL) }
             .onPointerHover(clickable: true) { _ in }
             .help(url.lastPathComponent)
-            .contextMenu {
-                Button("Copy image") { copyImage() }
-                Button("Save image…") { save() }
-                Divider()
-                if !attached {
-                    Button("Attach as context") { NotificationCenter.default.post(name: .aiislandAttachPicture, object: url) }
-                        .disabled(!url.isFileURL)
-                }
-                Menu("Copy") {
-                    Button("Absolute path") { copy(url.isFileURL ? url.path : url.absoluteString) }
-                    Button("Filename") { copy(url.lastPathComponent) }
-                }
-                Divider()
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                    .disabled(!url.isFileURL)
-            }
+            .contextMenu { PictureMenu(url: url, attached: attached) }
+    }
+}
+
+/// The right-click menu of a picture: copy, save, attach, paths, open, reveal. Used in the chat and the viewer.
+struct PictureMenu: View {
+    let url: URL
+    /// Already in the message box: no "Attach as context".
+    var attached = false
+    /// Shown in the viewer: "Open in Preview" too.
+    var viewer = false
+
+    var body: some View {
+        Button("Copy Image") { Self.copyImage(url) }
+        Button("Save Image…") { Self.save(url) }
+        Divider()
+        if !attached {
+            Button("Attach as Context") { NotificationCenter.default.post(name: .aiislandAttachPicture, object: url) }
+                .disabled(!url.isFileURL)
+        }
+        Menu("Copy") {
+            Button("Absolute Path") { Self.copy(url.isFileURL ? url.path : url.absoluteString) }
+            Button("Filename") { Self.copy(url.lastPathComponent) }
+        }
+        Divider()
+        if viewer { Button("Open in Preview") { NSWorkspace.shared.open(url) } }
+        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            .disabled(!url.isFileURL)
     }
 
-    private func copy(_ text: String) {
+    static func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    private func copyImage() {
+    static func copyImage(_ url: URL) {
         guard let image = NSImage(contentsOf: url) else { return }
         let board = NSPasteboard.general
         board.clearContents()
@@ -70,7 +82,7 @@ private struct PictureActions: ViewModifier {
         board.writeObjects(items)
     }
 
-    private func save() {
+    static func save(_ url: URL) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = url.lastPathComponent
         if let type = UTType(filenameExtension: url.pathExtension) { panel.allowedContentTypes = [type] }

@@ -9,7 +9,13 @@ final class ChatStore {
     var selectedID: String? {
         didSet {
             if let selectedID, selectedID != oldValue { UserDefaults.standard.set(selectedID, forKey: key("LastChat")) }
+            if selectedID != oldValue, info.id == "claude" { modelID = selectedID.flatMap { chatModels[$0] } ?? pickedModel }
             if let selectedID, doneChats.contains(selectedID) { doneChats.remove(selectedID) } // looked at
+            // A chat in another group: the row shows that group.
+            if let selectedID, selectedID != oldValue, !groups.isEmpty, !isPinned(selectedID),
+               let pin = pins.first(where: { $0.id == selectedID }) {
+                currentGroup = pin.group
+            }
         }
     }
     private(set) var entries: [String: [ChatEntry]] = [:]
@@ -62,6 +68,26 @@ final class ChatStore {
     var modelID: String? {
         didSet { UserDefaults.standard.set(modelID, forKey: key("Model")) }
     }
+    /// The model last picked in the menu: what new chats start with, whatever older chats go on in.
+    @ObservationIgnored private var pickedModel: String?
+    /// The model each Claude chat goes on in.
+    @ObservationIgnored private var chatModels: [String: String] = [:]
+
+    /// Picked in the menu, for the open chat and new ones.
+    func pickModel(_ m: ChatModel) {
+        pickedModel = m.id
+        UserDefaults.standard.set(m.id, forKey: key("PickedModel"))
+        if let selectedID { chatModels[selectedID] = m.id }
+        modelID = m.id
+        if let e = effort, !m.efforts.contains(e) { effort = nil }
+    }
+
+    /// The model a chat's history says it uses.
+    func setChatModel(_ thread: String, _ id: String) {
+        chatModels[thread] = id
+        if thread == selectedID { modelID = id }
+    }
+
     var effort: String? {
         didSet { UserDefaults.standard.set(effort, forKey: key("Effort")) }
     }
@@ -138,6 +164,12 @@ final class ChatStore {
     func isLockedElsewhere(_ thread: String) -> Bool { elsewhere[thread] != nil && elsewhere[thread]?.bridge == nil && !isRunning(thread) }
     /// Working here or elsewhere: for spinners.
     func isWorking(_ thread: String) -> Bool { isRunning(thread) || isWorkingElsewhere(thread) }
+    /// The chat waits for your decision: here, or in the Claude app.
+    func isWaiting(_ thread: String) -> Bool {
+        approvals.contains { $0.threadID == thread } || elsewhere[thread]?.status == "waiting"
+    }
+    /// Some chat of this AI waits for your decision.
+    var hasWaiting: Bool { !approvals.isEmpty || elsewhere.values.contains { $0.status == "waiting" } }
 
     /// Chats that finished work while another one was open: lit in the tabs and the list until opened.
     private(set) var doneChats: Set<String> = []
@@ -156,19 +188,24 @@ final class ChatStore {
 
     // MARK: - Pinned chats
 
-    /// Chats pinned to the bar above the conversation, in order.
+    /// Chats pinned to the bar above the conversation, in order. Each group has its own pins: one chat
+    /// can be pinned in several groups, with its own place and colour in each.
     private(set) var pins: [ChatPin] = []
 
-    /// Pins a chat (or moves a pinned one) to `index` (the end when nil).
-    func pin(_ id: String, at index: Int? = nil) {
-        guard threads.contains(where: { $0.id == id }) || isPinned(id) else { return } // only this engine's chats
+    /// The pin of a chat in the group the row shows.
+    private func pinIndex(_ id: String) -> Int? { pins.firstIndex { $0.id == id && $0.group == currentGroup } }
+
+    /// Pins a chat in the current group (or moves its pin there) before the current group's tab `before`
+    /// (the end when nil).
+    func pin(_ id: String, before: String? = nil) {
+        guard threads.contains(where: { $0.id == id }) || pins.contains(where: { $0.id == id }) else { return } // only this engine's chats
         let title = threads.first { $0.id == id }?.title ?? pins.first { $0.id == id }?.title ?? "Chat"
         var list = pins
-        let old = list.firstIndex { $0.id == id }
-        if let old { list.remove(at: old) }
-        var at = index ?? list.count
-        if let old, let index, old < index { at -= 1 } // the gap it left
-        list.insert(ChatPin(id: id, title: title, color: pins.first { $0.id == id }?.color), at: max(0, min(at, list.count)))
+        var pin = ChatPin(id: id, title: title, group: currentGroup)
+        if let old = pinIndex(id) { pin = list.remove(at: old) }
+        let at = before.flatMap { b in list.firstIndex { $0.id == b && $0.group == currentGroup } }
+            ?? (list.lastIndex { $0.group == currentGroup }.map { $0 + 1 } ?? list.count)
+        list.insert(pin, at: at)
         savePins(list)
     }
 
@@ -176,26 +213,109 @@ final class ChatStore {
     var draggingChat: String?
 
     /// Starts dragging a chat; it stops when the mouse button comes up (dropped anywhere, or not at all).
-    func startDragging(_ id: String) -> NSItemProvider {
+    func startDragging(_ id: String) -> String {
         draggingChat = id
         Task { [weak self] in
             while NSEvent.pressedMouseButtons & 1 != 0 { try? await Task.sleep(for: .milliseconds(150)) }
             self?.draggingChat = nil
         }
-        return NSItemProvider(object: id as NSString)
+        return id
     }
 
-    func unpin(_ id: String) { savePins(pins.filter { $0.id != id }) }
+    /// Unpins a chat from the current group.
+    func unpin(_ id: String) { savePins(pins.filter { !($0.id == id && $0.group == currentGroup) }) }
 
-    /// Gives a chat's tab a colour (nil: none). A chat that isn't pinned gets pinned, so the colour has a tab to stay on.
+    /// Gives a chat's tab in the current group a colour (nil: none). A chat that isn't pinned there gets pinned,
+    /// so the colour has a tab to stay on.
     func setColor(_ color: TabColor?, for id: String) {
         if !isPinned(id) { pin(id) }
-        savePins(pins.map { var p = $0; if p.id == id { p.color = color?.rawValue }; return p })
+        savePins(pins.map { var p = $0; if p.id == id && p.group == currentGroup { p.color = color?.rawValue }; return p })
     }
 
-    func tabColor(_ id: String) -> TabColor? { pins.first { $0.id == id }?.color.flatMap(TabColor.init(rawValue:)) }
+    /// The colour of a chat's tab in the current group.
+    func tabColor(_ id: String) -> TabColor? { pinIndex(id).flatMap { pins[$0].color }.flatMap(TabColor.init(rawValue:)) }
 
-    func isPinned(_ id: String) -> Bool { pins.contains { $0.id == id } }
+    /// Pinned in the current group.
+    func isPinned(_ id: String) -> Bool { pinIndex(id) != nil }
+
+    // MARK: - Groups
+
+    private(set) var groups: [ChatGroup] = []
+    /// The group whose tabs the row shows (nil: the chats in no group).
+    var currentGroup: String? {
+        didSet { if currentGroup != oldValue { UserDefaults.standard.set(currentGroup, forKey: key("Group")) } }
+    }
+    /// The tabs as the row shows them: the open chat first when it isn't pinned here, then the group's pins.
+    var rowTabs: [String] {
+        var ids = visiblePins.map(\.id)
+        if let open = selectedID, !ids.contains(open) { ids.insert(open, at: 0) }
+        return ids
+    }
+
+    /// Opens the next / previous tab in the row, round and round.
+    func stepTab(_ by: Int) {
+        let ids = rowTabs
+        guard ids.count > 1, let i = ids.firstIndex(of: selectedID ?? "") else { return }
+        let next = ids[(i + by + ids.count) % ids.count]
+        Task { await open(next) }
+    }
+
+    /// The pinned chats the row shows: the current group's (all of them while there are no groups).
+    var visiblePins: [ChatPin] { pins.filter { $0.group == currentGroup } }
+
+    /// A new group, at the end; returns its id.
+    @discardableResult
+    func addGroup(_ name: String = "New Group") -> String {
+        let g = ChatGroup(id: UUID().uuidString, name: name)
+        saveGroups(groups + [g])
+        return g.id
+    }
+
+    func renameGroup(_ id: String, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        saveGroups(groups.map { var g = $0; if g.id == id { g.name = name }; return g })
+    }
+
+    func setGroupColor(_ color: TabColor?, for id: String) {
+        saveGroups(groups.map { var g = $0; if g.id == id { g.color = color?.rawValue }; return g })
+    }
+
+    func groupColor(_ id: String?) -> TabColor? { groups.first { $0.id == id }?.color.flatMap(TabColor.init(rawValue:)) }
+
+    /// Removes a group; its chats stay pinned, in no group (once).
+    func deleteGroup(_ id: String) {
+        let loose = Set(pins.filter { $0.group == nil }.map(\.id))
+        savePins(pins.compactMap { pin in
+            guard pin.group == id else { return pin }
+            if loose.contains(pin.id) { return nil }
+            var p = pin; p.group = nil; return p
+        })
+        saveGroups(groups.filter { $0.id != id })
+        if currentGroup == id { currentGroup = nil }
+    }
+
+    /// Moves a chat's tab from the current group to another (nil: none), at its end, keeping its colour.
+    /// The open chat takes the row with it.
+    func move(_ chat: String, to group: String?) {
+        guard group != currentGroup else { return }
+        if !isPinned(chat) { pin(chat) }
+        guard let i = pinIndex(chat) else { return }
+        var list = pins
+        var pin = list.remove(at: i)
+        if !list.contains(where: { $0.id == chat && $0.group == group }) {
+            pin.group = group
+            list.insert(pin, at: list.lastIndex { $0.group == group }.map { $0 + 1 } ?? list.count)
+        }
+        savePins(list)
+        if chat == selectedID { currentGroup = group }
+    }
+
+    private func saveGroups(_ list: [ChatGroup]) {
+        guard list != groups else { return }
+        groups = list
+        UserDefaults.standard.set(try? JSONEncoder().encode(list), forKey: key("Groups"))
+    }
 
     private func savePins(_ list: [ChatPin]) {
         guard list != pins else { return }
@@ -203,8 +323,52 @@ final class ChatStore {
         UserDefaults.standard.set(try? JSONEncoder().encode(list), forKey: key("Pinned"))
     }
 
+    /// Every picture in a chat, top to bottom: attached ones and those in answers (`![](…)`).
+    func pictures(in chat: String) -> [URL] {
+        let folder = threads.first { $0.id == chat }?.cwd ?? ""
+        let md = try! NSRegularExpression(pattern: #"!\[[^\]\n]*\]\(<?([^)>\n]+)>?\)"#)
+        var out: [URL] = []
+        for entry in entries[chat] ?? [] {
+            out += entry.images
+            let ns = entry.text as NSString
+            for m in md.matches(in: entry.text, range: NSRange(location: 0, length: ns.length)) {
+                let path = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces)
+                if let web = URL(string: path), let scheme = web.scheme, ["http", "https", "file"].contains(scheme) { out.append(web); continue }
+                let expanded = (path as NSString).expandingTildeInPath
+                if expanded.hasPrefix("/") { out.append(URL(fileURLWithPath: expanded)) }
+                else if !folder.isEmpty { out.append(URL(fileURLWithPath: folder).appendingPathComponent(expanded)) }
+            }
+        }
+        var seen = Set<URL>()
+        return out.filter { seen.insert($0.standardizedFileURL).inserted }
+    }
+
+    /// The desktop app that opens this engine's chats (Claude → the Claude app, Codex → the ChatGPT/Codex app),
+    /// if it's installed: its name and location.
+    var desktopApp: (name: String, url: URL)? {
+        let bundle = info.id == "claude" ? "com.anthropic.claudefordesktop" : info.id == "codex" ? "com.openai.codex" : nil
+        guard let bundle, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else { return nil }
+        return (FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: ""), url)
+    }
+
+    /// Opens a chat in its desktop app, at that chat.
+    func openInDesktopApp(_ thread: String) {
+        NotificationCenter.default.post(name: .aiislandOpenedInApp, object: nil)
+        if info.id == "codex" {
+            if let url = URL(string: "codex://threads/\(thread)") { NSWorkspace.shared.open(url) }
+            return
+        }
+        if elsewhere[thread] == nil, let url = URL(string: "claude://resume?session=\(thread)"),
+           NSWorkspace.shared.urlForApplication(toOpen: url) != nil {
+            NSWorkspace.shared.open(url) // a chat from here: the app takes it in as a Claude Code session
+            return
+        }
+        openInClaudeApp(thread)
+    }
+
     /// Opens a chat in the Claude app.
     func openInClaudeApp(_ thread: String) {
+        NotificationCenter.default.post(name: .aiislandOpenedInApp, object: nil)
         if let host = elsewhere[thread]?.host, let url = URL(string: "claude://code/continue?session=\(host)"),
            NSWorkspace.shared.urlForApplication(toOpen: url) != nil {
             NSWorkspace.shared.open(url)
@@ -224,8 +388,15 @@ final class ChatStore {
             .filter { !$0.value.isEmpty }
         newChatFolder = d.string(forKey: key("NewChatFolder")).map { URL(fileURLWithPath: $0) }
         modelID = d.string(forKey: key("Model"))
+        let picked = d.string(forKey: key("PickedModel")) ?? d.string(forKey: key("Model"))
+        pickedModel = picked
+        if let picked { d.set(picked, forKey: key("PickedModel")) } // "Model" follows the open chat
         effort = d.string(forKey: key("Effort"))
         pins = d.data(forKey: key("Pinned")).flatMap { try? JSONDecoder().decode([ChatPin].self, from: $0) } ?? []
+        forks = d.data(forKey: key("Forks")).flatMap { try? JSONDecoder().decode([String: ChatFork].self, from: $0) } ?? [:]
+        let groups = d.data(forKey: key("Groups")).flatMap { try? JSONDecoder().decode([ChatGroup].self, from: $0) } ?? []
+        self.groups = groups
+        currentGroup = d.string(forKey: key("Group")).flatMap { id in groups.contains { $0.id == id } ? id : nil }
         permissionID = d.string(forKey: key("Permissions")).flatMap { id in info.permissions.contains { $0.id == id } ? id : nil }
             ?? info.defaultPermission
         backend.attach(self)
@@ -252,14 +423,28 @@ final class ChatStore {
 
     func loadModels() async {
         models = await backend.loadModels()
-        if let modelID, !models.contains(where: { $0.id == modelID }) { self.modelID = nil }
+        guard !models.isEmpty else { return }
+        func gone(_ id: String) -> Bool { !models.contains { $0.id == id } }
+        if let pickedModel, gone(pickedModel) { self.pickedModel = nil }
+        chatModels = chatModels.filter { !gone($0.value) }
+        if let modelID, gone(modelID) { self.modelID = nil }
     }
 
-    func refreshAccount() async { await backend.refreshAccount() }
+    func refreshAccount() async {
+        await backend.refreshAccount()
+        // The check asks Claude Code for its models too: new ones show up without restarting the island.
+        if info.id == "claude", isConnected {
+            let fresh = await backend.loadModels()
+            if !fresh.isEmpty, fresh != models { await loadModels() }
+        }
+    }
 
     func refreshThreads() async {
         guard let list = await backend.listThreads() else { return }
-        threads = list
+        newForks.subtract(list.map(\.id))
+        threads = threads.filter { newForks.contains($0.id) } + list
+        // Forks nothing was ever sent to: Claude Code didn't save them.
+        for (id, fork) in forks where fork.first == nil && !threads.contains(where: { $0.id == id }) { saveFork(id, nil) }
         let folders = list.map(\.cwd)
         Task.detached(priority: .utility) { FolderTracker.remember(folders) } // to follow them if renamed or moved
         // Pinned chats keep their current names.
@@ -314,6 +499,12 @@ final class ChatStore {
         entries[thread.id] = []
         selectedID = thread.id
         return thread.id
+    }
+
+    /// Compacts a chat: the engine's own way if it has one, else Claude Code's /compact as a message.
+    func compact(_ thread: String) async {
+        if await backend.compact(thread) { return }
+        _ = await send("/compact", images: [], to: thread)
     }
 
     /// Sends a message (to the open chat unless `thread` is given); while a turn is running the engine
@@ -371,9 +562,20 @@ final class ChatStore {
             return false
         }
         do {
-            try await backend.send(ChatMessage(text: trimmed, images: images, model: modelID, effort: effort, permission: permissionID),
+            let model = chatModels[threadID] ?? modelID
+            // Haiku 4.5 and the like have no effort to set.
+            let known = models.first { $0.id == model }
+            let effort = known.map { m in self.effort.flatMap { m.efforts.contains($0) ? $0 : nil } } ?? self.effort
+            try await backend.send(ChatMessage(text: trimmed, images: images, model: model, effort: effort, permission: permissionID),
                                    to: threadID)
             bump(threadID)
+            if var fork = forks[threadID], fork.first == nil, !trimmed.isEmpty {
+                fork.first = String((trimmed.split(separator: "\n").first.map(String.init) ?? trimmed).prefix(80))
+                saveFork(threadID, fork)
+            }
+            if unnamedForks.remove(threadID) != nil, let title = threads.first(where: { $0.id == threadID })?.title {
+                Task { await backend.rename(threadID, to: title) }
+            }
             // Until the engine names the chat, show its first message instead of "New chat".
             if let i = threads.firstIndex(where: { $0.id == threadID }), threads[i].title == "New chat", !trimmed.isEmpty {
                 threads[i].title = String((trimmed.split(separator: "\n").first.map(String.init) ?? trimmed).prefix(80))
@@ -406,19 +608,81 @@ final class ChatStore {
     /// A new chat that continues from this one, starting with this message; the original stays as it was.
     func fork(with text: String, images: [URL]) async -> Bool {
         guard let source = selectedID else { return await send(text, images: images) }
+        guard let id = await fork(source) else { return false }
+        return await send(text, images: images, to: id)
+    }
+
+    /// Whether this engine can fork chats (other agents have no such thing).
+    var canFork: Bool { info.id == "claude" || info.id == "codex" }
+
+    /// A copy of a chat (all it holds so far, or up to and including one answer), opened and ready to go its own
+    /// way; the original stays as it was.
+    @discardableResult
+    func fork(_ source: String, through entry: String? = nil) async -> String? {
         await connect()
-        guard var thread = await backend.fork(source) else {
-            lastError = "Couldn't fork this chat."
-            return false
+        guard var thread = await backend.fork(source, through: entry) else {
+            appendError(source, entry == nil ? "Couldn't fork this chat." : "Couldn't fork from this message.")
+            return nil
         }
-        if let original = threads.first(where: { $0.id == source }), thread.title == "New chat" || thread.title.isEmpty {
-            thread.title = original.title
-        }
+        let original = threads.first { $0.id == source }?.title ?? thread.title
+        thread.title = original.hasSuffix(ChatFork.suffix) ? original : original + ChatFork.suffix
+        var link = ChatFork(parent: source, parentTitle: original, entry: entry)
+        link.text = String((entries[source]?.last { $0.id == entry }?.text ?? "").prefix(200))
+        saveFork(thread.id, link)
         threads.removeAll { $0.id == thread.id }
         threads.insert(thread, at: 0)
+        newForks.insert(thread.id)
+        unnamedForks.insert(thread.id)
+        await backend.rename(thread.id, to: thread.title) // Claude's isn't saved yet: named after its first message
         await open(thread.id)
-        return await send(text, images: images, to: thread.id)
+        if entry == nil, let last = entries[thread.id]?.last(where: { $0.kind == .agent }) { // all of the chat: up to its last answer
+            link.entry = last.id
+            link.text = String(last.text.prefix(200))
+            saveFork(thread.id, link)
+        }
+        return thread.id
     }
+
+    /// Which chat each fork came from, and where in it.
+    private(set) var forks: [String: ChatFork] = [:]
+    /// A chat to show at the answer a fork starts from (the transcript scrolls there, then clears it).
+    var jump: ChatJump?
+
+    struct ChatJump: Equatable { var chat: String; var fork: ChatFork }
+
+    private func saveFork(_ id: String, _ fork: ChatFork?) {
+        guard forks[id] != fork else { return }
+        // A fork that's gone: the ones made from it belong to the chat it came from.
+        if fork == nil, let gone = forks[id] {
+            for (child, var link) in forks where link.parent == id {
+                link.parent = gone.parent
+                link.parentTitle = gone.parentTitle
+                forks[child] = link
+            }
+        }
+        forks[id] = fork
+        UserDefaults.standard.set(try? JSONEncoder().encode(forks), forKey: key("Forks"))
+    }
+
+    /// A chat's name here: a fork that wasn't renamed goes by its first message, under the chat it came from.
+    func name(of thread: ChatThread) -> String {
+        guard let fork = forks[thread.id], thread.title.hasSuffix(ChatFork.suffix) else { return thread.title }
+        return fork.first ?? String(thread.title.dropLast(ChatFork.suffix.count))
+    }
+
+    /// The forks made from a chat, oldest last.
+    func branches(of chat: String) -> [ChatThread] { threads.filter { forks[$0.id]?.parent == chat } }
+
+    /// Opens the chat a fork came from, at the answer they share.
+    func openSource(of fork: ChatFork) async {
+        jump = ChatJump(chat: fork.parent, fork: fork)
+        await open(fork.parent)
+    }
+
+    /// Forks the engine doesn't list yet (Claude Code saves one with its first message): kept in the list till it does.
+    @ObservationIgnored private var newForks: Set<String> = []
+    /// Forks to name in the engine too, once their first message is on its way.
+    @ObservationIgnored private var unnamedForks: Set<String> = []
 
     /// Picks an interrupted turn back up.
     func continueTurn() async {
@@ -501,7 +765,9 @@ final class ChatStore {
         }
         switch result {
         case .moved(let path):
-            if let i = threads.firstIndex(where: { $0.id == id }) { threads[i].cwd = path }
+            if let i = threads.firstIndex(where: { $0.id == id }) {
+                threads[i].cwd = path
+            }
             lostFolders[id] = nil
             Task.detached(priority: .utility) { FolderTracker.remember([path]) }
             return nil
@@ -513,7 +779,10 @@ final class ChatStore {
     func delete(_ thread: ChatThread) async {
         await backend.delete(thread.id)
         threads.removeAll { $0.id == thread.id }
-        unpin(thread.id)
+        newForks.remove(thread.id)
+        unnamedForks.remove(thread.id)
+        saveFork(thread.id, nil)
+        savePins(pins.filter { $0.id != thread.id }) // from every group
         entries[thread.id] = nil
         if selectedID == thread.id { selectedID = threads.first?.id }
     }
@@ -769,5 +1038,11 @@ final class ChatStore {
     func simulateChat(_ id: String) {
         threads = [ChatThread(id: id, title: id, cwd: "", updatedAt: Date())]
         selectedID = id
+    }
+
+    /// Self-check: these chats exist (none open).
+    func simulateChats(_ ids: [String]) {
+        threads = ids.map { ChatThread(id: $0, title: $0, cwd: "", updatedAt: Date()) }
+        selectedID = nil
     }
 }

@@ -10,7 +10,7 @@ struct PillButtonStyle: ButtonStyle {
     private struct Pill: View {
         let prominent: Bool
         let configuration: ButtonStyleConfiguration
-        @State private var hovering = false
+        @ViewState private var hovering = false
         @Environment(\.isEnabled) private var enabled
 
         var body: some View {
@@ -32,7 +32,7 @@ struct PillButtonStyle: ButtonStyle {
 private struct CappedScroll<Content: View>: View {
     let limit: CGFloat
     @ViewBuilder let content: Content
-    @State private var height: CGFloat = 0
+    @ViewState private var height: CGFloat = 0
 
     var body: some View {
         ScrollView {
@@ -51,25 +51,31 @@ struct ApprovalCard: View {
     let more: Int
     let model: IslandViewModel
     let decide: (ChatAnswer, [String: String]) -> Void
-    @State private var values: [String: String] = [:]
+    @ViewState private var values: [String: String] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 7) {
-                Image(systemName: symbol).foregroundStyle(.orange)
-                Text(approval.title)
-                Spacer()
-                if more > 0 { Text("+\(more) more").font(.system(size: ChatTheme.s(11))).foregroundStyle(.secondary) }
+            if !isQuestion {
+                HStack(spacing: 7) {
+                    Image(systemName: symbol).foregroundStyle(.orange)
+                    Text(approval.title)
+                    Spacer()
+                    if more > 0 { Text("+\(more) more").font(.system(size: ChatTheme.s(11))).foregroundStyle(.secondary) }
+                }
+                .font(.system(size: ChatTheme.s(13), weight: .medium))
             }
-            .font(.system(size: ChatTheme.s(13), weight: .medium))
             if !approval.detail.isEmpty {
                 CappedScroll(limit: 150) { detail }
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.surface(0.075)))
             }
             if !approval.fields.isEmpty {
-                CappedScroll(limit: 260) {
-                    VStack(alignment: .leading, spacing: 9) {
-                        ForEach(approval.fields) { field in FieldRow(field: field, model: model, value: binding(field)) }
+                CappedScroll(limit: isQuestion ? 420 : 260) {
+                    VStack(alignment: .leading, spacing: isQuestion ? 16 : 9) {
+                        ForEach(approval.fields) { field in
+                            FieldRow(field: field, model: model, value: binding(field), question: isQuestion,
+                                     // One question with one answer: picking it sends it.
+                                     submit: oneTap ? { v in values[field.id] = v; decide(.allow, values) } : nil)
+                        }
                     }
                 }
             }
@@ -77,8 +83,9 @@ struct ApprovalCard: View {
                 Text("AI Island can't show this form. Answer it in the Codex app, or decline.").font(.system(size: ChatTheme.s(11.5))).foregroundStyle(.secondary)
             }
             HStack(spacing: 7) {
+                if isQuestion, more > 0 { Text("+\(more) more").font(.system(size: ChatTheme.s(11))).foregroundStyle(.secondary) }
                 if let url = approval.url {
-                    Button("Open \(url.host ?? "page")") { NSWorkspace.shared.open(url) }.buttonStyle(PillButtonStyle()).help(url.absoluteString)
+                    Button("Open \(url.host ?? "page")") { LinkOpener.leave(for: url) }.buttonStyle(PillButtonStyle()).help(url.absoluteString)
                 }
                 Spacer()
                 Button(approval.remote ? "Hide" : approval.kind == .question ? "Skip" : "Decline") { decide(.decline, values) }
@@ -87,15 +94,16 @@ struct ApprovalCard: View {
                 if approval.canRemember, !approval.unsupported, approval.fields.isEmpty {
                     Button("Allow for this chat") { decide(.allowForChat, values) }.buttonStyle(PillButtonStyle())
                 }
-                if !approval.unsupported {
+                if !approval.unsupported, !oneTap || typedOther {
                     Button(acceptTitle) { decide(.allow, values) }.buttonStyle(PillButtonStyle(prominent: true))
                         .disabled(!approval.isComplete(values))
                 }
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.surface(0.15)))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.orange.opacity(0.4)))
+        .padding(isQuestion ? 14 : 12)
+        .background(RoundedRectangle(cornerRadius: isQuestion ? 16 : 14, style: .continuous).fill(Color.surface(0.15)))
+        .overlay(RoundedRectangle(cornerRadius: isQuestion ? 16 : 14, style: .continuous)
+            .stroke(isQuestion ? Color.ink.opacity(0.1) : Color.orange.opacity(0.4)))
         .frame(maxWidth: ChatTheme.column + 20)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 14).padding(.top, 4)
@@ -104,6 +112,16 @@ struct ApprovalCard: View {
     private var detail: some View {
         Text(approval.detail).font(.system(size: ChatTheme.s(12), design: approval.kind == .mcp ? .default : .monospaced))
             .textSelection(.enabled).padding(9).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var isQuestion: Bool { approval.kind == .question }
+    /// A single single-answer question: the options send themselves (no Send button unless you type your own).
+    private var oneTap: Bool {
+        isQuestion && approval.fields.count == 1 && approval.fields[0].kind == .choice && !approval.fields[0].multiple
+    }
+    private var typedOther: Bool {
+        guard let f = approval.fields.first, let v = values[f.id] else { return false }
+        return !v.isEmpty && !f.options.contains { $0.value == v }
     }
 
     private var acceptTitle: String {
@@ -130,10 +148,41 @@ private struct FieldRow: View {
     let field: ChatField
     let model: IslandViewModel
     @Binding var value: String
+    /// Claude's question: lettered options, as in the Claude app.
+    var question = false
+    /// Picking an option sends the answer at once.
+    var submit: ((String) -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            if field.kind != .toggle { Text(field.title).font(.system(size: ChatTheme.s(12.5))).fixedSize(horizontal: false, vertical: true) }
+        VStack(alignment: .leading, spacing: question ? 8 : 5) {
+            if field.kind != .toggle {
+                Text(field.title).font(.system(size: ChatTheme.s(question ? 14 : 12.5))).fixedSize(horizontal: false, vertical: true)
+                    .lineSpacing(question ? 2 : 0)
+                    .padding(.horizontal, question ? 4 : 0).padding(.bottom, question ? 2 : 0)
+            }
+            if question, field.kind == .choice {
+                VStack(spacing: 2) {
+                    ForEach(Array(field.options.enumerated()), id: \.element.value) { i, option in
+                        let on = field.multiple ? picked.contains(option.value) : value == option.value
+                        QuestionOption(letter: Self.letter(i), option: option, on: on, multiple: field.multiple, arrow: submit != nil) {
+                            if let submit { submit(option.value) } else { pick(option.value) }
+                        }
+                    }
+                    if field.allowsOther && !field.multiple {
+                        OtherOption(text: Binding(get: { field.options.contains { $0.value == value } ? "" : value }, set: { value = $0 }),
+                                    model: model) { if let submit, !value.isEmpty { submit(value) } }
+                    }
+                }
+            } else {
+                plain
+            }
+        }
+    }
+
+    private static func letter(_ i: Int) -> String { i < 26 ? String(UnicodeScalar(65 + i)!) : "\(i + 1)" }
+
+    @ViewBuilder private var plain: some View {
+        Group {
             switch field.kind {
             case .toggle:
                 Toggle(field.title, isOn: Binding(get: { value == "true" }, set: { value = $0 ? "true" : "false" })).font(.system(size: ChatTheme.s(12.5)))
@@ -273,8 +322,8 @@ struct FileThumbnail: View {
     let size: CGFloat
     /// Keep the picture's shape (`size` is then its height; wide ones up to 2.6× as wide), not a square crop.
     var shaped = false
-    @State private var image: NSImage?
-    @State private var missing = false
+    @ViewState private var image: NSImage?
+    @ViewState private var missing = false
 
     private var width: CGFloat {
         guard shaped, let image, image.size.height > 0 else { return size }
@@ -315,5 +364,96 @@ struct FileThumbnail: View {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: pixels,
             kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary)
+    }
+}
+
+/// One answer of Claude's question: a letter tile, the label (with a "Recommended" tag when Claude marked it so),
+/// its explanation, and an arrow when picking it sends.
+private struct QuestionOption: View {
+    let letter: String
+    let option: ChatField.Option
+    let on: Bool
+    let multiple: Bool
+    let arrow: Bool
+    let action: () -> Void
+    @ViewState private var hovering = false
+
+    /// "Plan A (Recommended)" → ("Plan A", true).
+    private var label: (String, Bool) {
+        guard let r = option.label.range(of: #"\s*\(recommended\)\s*$"#, options: [.regularExpression, .caseInsensitive]) else { return (option.label, false) }
+        return (String(option.label[..<r.lowerBound]), true)
+    }
+
+    var body: some View {
+        let (title, recommended) = label
+        Button(action: action) {
+            HStack(alignment: .top, spacing: 12) {
+                Group {
+                    if multiple && on { Image(systemName: "checkmark").font(.system(size: ChatTheme.s(11), weight: .bold)) }
+                    else { Text(letter).font(.system(size: ChatTheme.s(12.5), weight: .medium)) }
+                }
+                .foregroundStyle(on ? Color.inkInverse : Color.ink.opacity(0.7))
+                .frame(width: ChatTheme.s(26), height: ChatTheme.s(26))
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? Color.ink.opacity(0.85) : Color.ink.opacity(0.08)))
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text(title).font(.system(size: ChatTheme.s(13.5), weight: .medium)).foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if recommended {
+                            Text("Recommended").font(.system(size: ChatTheme.s(10.5), weight: .medium))
+                                .foregroundStyle(Color.blue.opacity(0.95))
+                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                .background(Capsule().fill(Color.blue.opacity(0.16)))
+                        }
+                    }
+                    if !option.detail.isEmpty {
+                        Text(option.detail).font(.system(size: ChatTheme.s(12))).foregroundStyle(.secondary)
+                            .lineSpacing(1.5).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.top, ChatTheme.s(3))
+                Spacer(minLength: 8)
+                if arrow {
+                    Image(systemName: "arrow.right").font(.system(size: ChatTheme.s(12), weight: .medium))
+                        .foregroundStyle(Color.ink.opacity(hovering ? 0.8 : 0.4))
+                        .frame(height: ChatTheme.s(26))
+                        .offset(x: hovering ? 2 : 0)
+                }
+            }
+            .padding(.horizontal, 8).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(Color.ink.opacity(on ? 0.1 : hovering ? 0.07 : 0)))
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .animation(.easeOut(duration: 0.12), value: hovering)
+        }
+        .buttonStyle(.plain)
+        .onPointerHover(clickable: true) { hovering = $0 }
+    }
+}
+
+/// "Something else": your own answer, in the same row shape (Return sends it when picking sends).
+private struct OtherOption: View {
+    @Binding var text: String
+    let model: IslandViewModel
+    let send: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: "pencil").font(.system(size: ChatTheme.s(12), weight: .medium))
+                .foregroundStyle(Color.ink.opacity(0.7))
+                .frame(width: ChatTheme.s(26), height: ChatTheme.s(26))
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.ink.opacity(0.08)))
+            TextField("", text: $text, prompt: Text("Something else").foregroundStyle(Color.ink.opacity(0.45)), axis: .vertical)
+                .textFieldStyle(.plain).font(.system(size: ChatTheme.s(13.5)))
+                .lineLimit(1...4)
+                .focused($focused)
+                .onSubmit(send)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.ink.opacity(focused || !text.isEmpty ? 0.07 : 0)))
+        .contentShape(Rectangle())
+        .onTapGesture { model.makeKey(); focused = true }
+        .simultaneousGesture(TapGesture().onEnded { model.makeKey() })
     }
 }

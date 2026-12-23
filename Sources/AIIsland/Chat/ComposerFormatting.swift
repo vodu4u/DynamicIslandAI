@@ -113,17 +113,19 @@ enum ListEditing {
     }
 
     /// Turns the selected lines into a list, or back into plain lines if they already are one.
-    static func toggleList(_ text: String, _ selection: NSRange, numbered: Bool) -> Edit {
+    static func toggleList(_ text: String, _ selection: NSRange, numbered: Bool, headings: Bool = false) -> Edit {
         let s = text as NSString
         let end = selection.length > 0 ? NSMaxRange(selection) - 1 : selection.location
         let start = lineRange(s, at: selection.location).location
         let range = NSRange(location: start, length: NSMaxRange(lineRange(s, at: end)) - start)
         let lines = s.substring(with: range).components(separatedBy: "\n")
         let items = lines.map { item($0 as NSString, at: 0) }
-        let isList = zip(lines, items).allSatisfy { line, i in i.map { ($0.number != nil) == numbered } ?? line.isEmpty } && items.contains { $0 != nil }
+        let isList = zip(lines, items).allSatisfy { line, i in i.map { ($0.number != nil) == numbered && $0.box.isEmpty } ?? line.isEmpty } && items.contains { $0 != nil }
         var n = 0
         let out = zip(lines, items).map { line, i -> String in
-            let content = i.map { (line as NSString).substring(from: $0.contentStart) } ?? line
+            var content = i.map { (line as NSString).substring(from: $0.contentStart) } ?? line
+            // In the notebook a heading loses its #s: they'd show inside a list.
+            if headings, i == nil, let marks = line.range(of: "^#{1,3} +", options: .regularExpression) { content = String(line[marks.upperBound...]) }
             if isList { return content }
             if line.isEmpty, lines.count > 1 { return line }
             n += 1
@@ -147,16 +149,17 @@ enum ListEditing {
 
     /// ~~Strikethrough~~ on or off. A selection inside one line is struck as it is; with nothing selected
     /// (or across lines) each line's text is, after its bullet or checkbox — handy for marking tasks done.
-    static func strike(_ text: String, _ selection: NSRange) -> Edit {
-        let s = text as NSString
+    static func strike(_ text: String, _ selection: NSRange, with mark: String = "~~") -> Edit {
+        let s = text as NSString, n = (mark as NSString).length
+        func marked(_ t: String) -> Bool { t.utf16.count >= 2 * n && t.hasPrefix(mark) && t.hasSuffix(mark) && !t.dropFirst(n).dropLast(n).contains(mark) }
         let first = lineRange(s, at: selection.location), last = lineRange(s, at: max(selection.location, NSMaxRange(selection) - 1))
         if selection.length > 0, first == last {
             let picked = s.substring(with: selection)
-            if picked.count >= 4, picked.hasPrefix("~~"), picked.hasSuffix("~~") { // the marks were selected too
-                let inner = String(picked.dropFirst(2).dropLast(2))
+            if marked(picked) { // the marks were selected too
+                let inner = String(picked.dropFirst(n).dropLast(n))
                 return Edit(range: selection, text: inner, selection: NSRange(location: selection.location, length: (inner as NSString).length))
             }
-            return wrap(text, selection, with: "~~")
+            return wrap(text, selection, with: mark)
         }
         // Whole lines: the text after any indent, bullet or checkbox.
         var pieces: [NSRange] = []
@@ -165,24 +168,24 @@ enum ListEditing {
             let line = lineRange(s, at: position)
             var start = item(s, at: line.location)?.contentStart ?? line.location
             while start < NSMaxRange(line), s.character(at: start) == 32 || s.character(at: start) == 9 { start += 1 }
-            if start < NSMaxRange(line) { pieces.append(NSRange(location: start, length: NSMaxRange(line) - start)) }
+            if start < NSMaxRange(line), s.character(at: start) != 0xFFFC { pieces.append(NSRange(location: start, length: NSMaxRange(line) - start)) }
             let next = s.lineRange(for: NSRange(location: line.location, length: 0))
             guard NSMaxRange(next) > position else { break }
             position = NSMaxRange(next)
         }
         guard !pieces.isEmpty else { return Edit(range: selection, text: s.substring(with: selection), selection: selection) }
-        func struck(_ r: NSRange) -> Bool { let t = s.substring(with: r); return t.count >= 4 && t.hasPrefix("~~") && t.hasSuffix("~~") }
+        func struck(_ r: NSRange) -> Bool { marked(s.substring(with: r)) }
         let unstrike = pieces.allSatisfy(struck)
         let block = NSRange(location: first.location, length: NSMaxRange(last) - first.location)
         let out = NSMutableString(string: s.substring(with: block))
         for r in pieces.reversed() {
             let local = NSRange(location: r.location - block.location, length: r.length)
             if unstrike {
-                out.replaceCharacters(in: NSRange(location: local.location + local.length - 2, length: 2), with: "")
-                out.replaceCharacters(in: NSRange(location: local.location, length: 2), with: "")
+                out.replaceCharacters(in: NSRange(location: local.location + local.length - n, length: n), with: "")
+                out.replaceCharacters(in: NSRange(location: local.location, length: n), with: "")
             } else if !struck(r) {
-                out.insert("~~", at: local.location + local.length)
-                out.insert("~~", at: local.location)
+                out.insert(mark, at: local.location + local.length)
+                out.insert(mark, at: local.location)
             }
         }
         let caret = block.location + out.length
@@ -199,12 +202,13 @@ enum DraftStyle {
         p.lineSpacing = 2 * ChatTheme.scale
         return [.font: font, .foregroundColor: NSColor.ink, .paragraphStyle: p, .kern: ChatTheme.tracking]
     }
-    private static let fence = try! NSRegularExpression(pattern: #"```[\s\S]*?(?:```|\z)"#)
-    private static let inline = try! NSRegularExpression(pattern: #"(`)([^`\n]+)`|(\*\*)(?=\S)([^\n]+?)(?<=\S)\*\*|(?<![\*\w])(\*)(?=[^\s*])([^*\n]+?)(?<=\S)\*(?![\*\w])"#)
+    static let fence = try! NSRegularExpression(pattern: #"```[\s\S]*?(?:```|\z)"#)
+    static let inline = try! NSRegularExpression(pattern: #"(`)([^`\n]+)`|(\*\*)(?=\S)([^\n]+?)(?<=\S)\*\*|(?<![\*\w])(\*)(?=[^\s*])([^*\n]+?)(?<=\S)\*(?![\*\w])"#)
 
-    static func apply(to view: NSTextView) {
-        guard !view.hasMarkedText(), let storage = view.textStorage, storage.length < 20_000 else { return }
-        let s = storage.string as NSString, all = NSRange(location: 0, length: s.length)
+    /// `region` (whole lines): restyle only those; nil: all of it (up to `cap` characters).
+    static func apply(to view: NSTextView, region: NSRange? = nil, cap: Int = 20_000) {
+        guard !view.hasMarkedText(), let storage = view.textStorage, region != nil || storage.length < cap else { return }
+        let s = storage.string as NSString, all = region ?? NSRange(location: 0, length: s.length)
         let dim = NSColor.ink.withAlphaComponent(0.35), code = NSFont.monospacedSystemFont(ofSize: ChatTheme.s(12.5), weight: .regular)
         // Pictures (in the notebook) keep their attachment through restyling.
         var attachments: [(NSRange, Any)] = []
@@ -226,8 +230,8 @@ enum DraftStyle {
             storage.addAttribute(.foregroundColor, value: dim, range: NSRange(location: m.range.location, length: mark))
             storage.addAttribute(.foregroundColor, value: dim, range: NSRange(location: NSMaxRange(m.range) - mark, length: mark))
         }
-        var position = 0
-        while position < s.length {
+        var position = all.location
+        while position < NSMaxRange(all) {
             let line = s.lineRange(for: NSRange(location: position, length: 0))
             if let i = ListEditing.item(s, at: position), !fenced(line) {
                 let prefix = NSRange(location: i.line.location, length: i.contentStart - i.line.location)
@@ -254,14 +258,37 @@ extension ComposerTextView {
 extension NSTextView {
     func perform(_ edit: ListEditing.Edit?) -> Bool {
         guard let edit, shouldChangeText(in: edit.range, replacementString: edit.text) else { return false }
-        textStorage?.replaceCharacters(in: edit.range, with: edit.text)
+        replace(edit.range, with: edit.text)
         didChangeText()
         setSelectedRange(edit.selection)
         scrollRangeToVisible(edit.selection)
         return true
     }
 
-    func toggleList(numbered: Bool) { _ = perform(ListEditing.toggleList(string, selectedRange(), numbered: numbered)) }
-    func wrap(_ mark: String) { _ = perform(ListEditing.wrap(string, selectedRange(), with: mark)) }
+    /// Pictures among the changed lines stay pictures (as plain text they were lost, and the text next to one with them).
+    private func replace(_ range: NSRange, with text: String) {
+        guard let storage = textStorage else { return }
+        var pictures: [Any] = []
+        storage.enumerateAttribute(.attachment, in: range) { value, r, _ in if let value { pictures += Array(repeating: value, count: r.length) } }
+        guard !pictures.isEmpty else { return storage.replaceCharacters(in: range, with: text) }
+        let new = NSMutableAttributedString(string: text, attributes: DraftStyle.base), s = text as NSString
+        for i in 0..<s.length where s.character(at: i) == 0xFFFC && !pictures.isEmpty {
+            new.addAttribute(.attachment, value: pictures.removeFirst(), range: NSRange(location: i, length: 1))
+        }
+        storage.replaceCharacters(in: range, with: new)
+    }
+
+    func toggleList(numbered: Bool) { _ = perform(ListEditing.toggleList(string, selectedRange(), numbered: numbered, headings: self is NotesTextView)) }
+    func wrap(_ mark: String) {
+        let s = string as NSString, sel = selectedRange()
+        guard self is NotesTextView, sel.length > 0 else { _ = perform(ListEditing.wrap(string, sel, with: mark)); return }
+        // The notebook shows marks within a line: several lines get their own, code becomes a block.
+        if mark == "`", s.substring(with: sel).trimmingCharacters(in: .newlines).contains("\n") {
+            var lines = s.lineRange(for: sel)
+            if s.character(at: NSMaxRange(lines) - 1) == 10 { lines.length -= 1 }
+            let text = "```\n" + s.substring(with: lines) + "\n```"
+            _ = perform(ListEditing.Edit(range: lines, text: text, selection: NSRange(location: lines.location + (text as NSString).length, length: 0)))
+        } else { _ = perform(ListEditing.strike(string, sel, with: mark)) }
+    }
     @objc func toggleStrikethroughMarkdown(_ sender: Any?) { _ = perform(ListEditing.strike(string, selectedRange())) }
 }

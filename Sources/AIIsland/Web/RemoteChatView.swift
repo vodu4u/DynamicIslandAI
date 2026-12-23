@@ -33,6 +33,11 @@ struct RemoteChatView: NSViewRepresentable {
         }
     }
 
+    /// As big as it's given, without measuring the page's views.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: CGSize(width: 600, height: 400))
+    }
+
     private static func enclosingPage(of view: NSView) -> RemoteWebView? {
         sequence(first: view, next: \.superview).lazy.compactMap { $0 as? RemoteWebView }.first
     }
@@ -51,14 +56,6 @@ struct RemoteChatView: NSViewRepresentable {
 final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
     static let shared = RemoteWebViewPool()
 
-    /// The services themselves (built-in and the user's own tabs) and their sign-in providers stay
-    /// inside the island; other links open in the user's browser.
-    static var inAppHosts: [String] {
-        ["claude.ai", "anthropic.com", "claude.com", "chatgpt.com", "openai.com",
-         "oaistatic.com", "oaiusercontent.com", "accounts.google.com", "google.com", "gstatic.com",
-         "appleid.apple.com", "apple.com", "login.live.com", "login.microsoftonline.com"]
-            + AppSettings.shared.customTabs.filter { !$0.isAgent }.map { $0.host.replacingOccurrences(of: "www.", with: "") }
-    }
     private var views: [URL: RemoteWebView] = [:]
     private var addressWatches: [URL: NSKeyValueObservation] = [:]
     private var tabsByURL: [URL: WebTab] = [:]
@@ -79,6 +76,8 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
         // An element going full screen inside an accessory app can leave the Dock hidden
         // (WebKit issue on macOS 27, FB24577577); the island never needs it.
         config.preferences.isElementFullscreenEnabled = false
+        // A site reached by a link opens windows only on a click.
+        if tab.source != nil { config.preferences.javaScriptCanOpenWindowsAutomatically = false }
         config.preferences.inactiveSchedulingPolicy = .throttle // never freeze a page that's off screen
         let web = RemoteWebView(frame: .zero, configuration: config)
         web.model = model
@@ -102,7 +101,6 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
         return web
     }
 
-    /// Keep claude.ai (and its sign-in providers) inside the island; open other links in the user's browser.
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if webView.alphaValue < 1 { webView.animator().alphaValue = 1 }
     }
@@ -110,6 +108,7 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if let url = views.first(where: { $0.value === webView })?.key, let tab = tabsByURL[url] {
             TabIcons.fetchIfNeeded(for: tab, from: webView)
+            AppSettings.shared.nameLink(tab.id, webView.title)
         }
     }
 
@@ -125,14 +124,45 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
         if let url = action.request.url, Self.handOff(url, from: webView) { return decisionHandler(.cancel) }
-        guard let url = action.request.url, let host = url.host?.lowercased() else { return decisionHandler(.allow) }
-        let inApp = Self.inAppHosts.contains { host == $0 || host.hasSuffix("." + $0) }
-        if action.navigationType == .linkActivated, !inApp {
-            NSWorkspace.shared.open(url)
+        if WebDownloads.isFile(action) { return decisionHandler(.download) }
+        let tab = tab(of: webView)
+        if let link = LinkTabs.opens(action, in: webView, home: tab?.url) {
+            open(link.url, from: tab, background: link.background, model: (webView as? RemoteWebView)?.model)
+            return decisionHandler(.cancel)
+        }
+        if let url = action.request.url, url.scheme?.lowercased() == "mailto" {
+            LinkOpener.leave(for: url)
             return decisionHandler(.cancel)
         }
         decisionHandler(.allow)
     }
+
+    private func tab(of web: WKWebView) -> WebTab? { views.first { $0.value === web }.flatMap { tabsByURL[$0.key] } }
+
+    private func open(_ url: URL, from tab: WebTab?, background: Bool, model: IslandViewModel?) {
+        guard let tab else { return }
+        AppSettings.shared.openLink(url, from: tab, background: background, model: model)
+    }
+
+    /// The page a tab shows now.
+    func page(of tab: WebTab) -> URL { views[tab.url]?.url ?? tab.url }
+
+    /// Back to the address the tab was opened with, if its page went on from there.
+    func goHome(_ tab: WebTab) {
+        if let web = views[tab.url], let now = web.url, now != tab.url { web.load(URLRequest(url: tab.url)) }
+    }
+
+    /// A file is saved; it never takes the page's place in the tab.
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void) {
+        decisionHandler(WebDownloads.isFile(response, in: webView) ? .download : .allow)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { WebDownloads.shared.take(download) }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { WebDownloads.shared.take(download) }
+    /// "Download Image" in the page's right-click menu (WebKit asks for it under this name only).
+    @objc(_webView:contextMenuDidCreateDownload:)
+    func contextMenuDownload(_ webView: WKWebView, _ download: WKDownload) { WebDownloads.shared.take(download) }
 
     /// claude.ai's "Local" hands the chat to the Claude desktop app with a claude:// link, which a web view
     /// can't open by itself. Only that one scheme, only from claude.ai itself: no other page can launch apps.
@@ -140,21 +170,21 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard url.scheme?.lowercased() == "claude", webView.url?.host?.lowercased() == "claude.ai",
               NSWorkspace.shared.urlForApplication(toOpen: url) != nil else { return false }
         NSLog("AI Island: handing off to Claude desktop: %@%@", url.host ?? "", url.path)
+        NotificationCenter.default.post(name: .aiislandOpenedInApp, object: nil)
         NSWorkspace.shared.open(url)
         return true
     }
 
-    /// target=_blank: sign-in popups stay in the same view; other links go to the default browser.
+    /// target=_blank and window.open: a tab of its own. Sign-in windows stay in the same view.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = action.request.url, Self.handOff(url, from: webView) { return nil }
-        if let url = action.request.url {
-            let host = url.host?.lowercased() ?? ""
-            if Self.inAppHosts.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
-                webView.load(action.request)
-            } else {
-                NSWorkspace.shared.open(url)
-            }
+        guard let url = action.request.url, !Self.handOff(url, from: webView) else { return nil }
+        if LinkTabs.isWeb(url) {
+            // A form's answer can't be asked for again in another tab.
+            if SessionImport.isSignInPage(url) || (action.request.httpMethod ?? "GET") != "GET" { webView.load(action.request) }
+            else { open(url, from: tab(of: webView), background: false, model: (webView as? RemoteWebView)?.model) }
+        } else if url.scheme?.lowercased() == "mailto" {
+            LinkOpener.leave(for: url)
         }
         return nil
     }
@@ -162,7 +192,8 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Reloads the page a tab shows now (or its start page if it has none yet).
     func reload(_ url: URL) {
         guard let web = views[url] else { return }
-        if web.url != nil { web.reload() } else { web.load(URLRequest(url: url)) }
+        // Not on a site any more (a picture's "blob:" address can't be loaded again): back to the tab's own page.
+        if ["http", "https"].contains(web.url?.scheme?.lowercased()) { web.reload() } else { web.load(URLRequest(url: url)) }
     }
 
     /// Shows a specific page (e.g. one chat) in a tab's web view: nothing to do if it's already there,
@@ -225,6 +256,18 @@ final class RemoteWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
             views[url] = nil
             lastUsed[url] = nil
         }
+    }
+
+    /// A tab was closed: its page goes too (ChatGPT's keeps about 1 GB).
+    func release(_ tab: WebTab) {
+        let url = tab.url
+        guard let web = views[url], !AppSettings.shared.customTabs.contains(where: { $0.url == url }) else { return }
+        activity?.update(tab: tab.id, busy: false)
+        web.removeFromSuperview()
+        views[url] = nil
+        addressWatches[url] = nil
+        tabsByURL[url] = nil
+        lastUsed[url] = nil
     }
 
     func clearAll() {

@@ -49,7 +49,11 @@ final class IslandController {
     /// Where the island is in its open/close cycle. The window frame depends only on this, so nothing
     /// that happens mid-animation (a setting, a status change, a screen event) can resize it early.
     private enum Phase { case collapsed, opening, expanded, closing }
-    private var phase = Phase.collapsed { didSet { if phase != oldValue { updateHoverKeys() } } }
+    private var phase = Phase.collapsed { didSet { if phase != oldValue { updateHoverKeys(); announceZone() } } }
+    /// While open, the island asks a gesture app (MacSwiper) for three-finger swipes over it (see `SwipeZones`).
+    private lazy var swipeZone = SwipeZones(zoneID: "island") { [weak self] direction in
+        self?.swipeFromGestureApp(direction == .next ? 1 : -1)
+    }
     /// Bumped on every open/close; delayed steps of an older transition see a stale value and stop.
     private var generation = 0
     /// The request the island already opened on (don't jump to it every time).
@@ -76,6 +80,7 @@ final class IslandController {
         for handle in resizeHandles {
             handle.currentSize = { [weak self] in self?.model.expandedSize ?? .zero }
             handle.onResize = { [weak self] w, h in self?.resize(width: w, height: h) }
+            handle.onDoubleClick = { [weak self] in self?.toggleFullSize() }
             handle.onResizeStateChanged = { [weak self] active in
                 guard let self else { return }
                 self.model.isResizing = active
@@ -84,7 +89,13 @@ final class IslandController {
             container.addSubview(handle) // above the SwiftUI content
         }
         hosting.frame = container.bounds
-        panel.contentView = container
+        // The island in a plain view, so the notch's ghost can lie over it and move on its own.
+        let stage = NSView(frame: container.frame)
+        stage.wantsLayer = true
+        panel.contentView = stage
+        container.frame = stage.bounds
+        container.autoresizingMask = [.width, .height]
+        stage.addSubview(container)
         placeHosting()
         Pointer.shared.panel = panel
         Pointer.shared.onInsideChanged = { [weak self] _ in self?.updateHoverKeys() }
@@ -167,6 +178,7 @@ final class IslandController {
     // MARK: - Public actions
 
     func toggle() {
+        if hiddenForSearch { return showAfterSearch() }
         phase == .opening || phase == .expanded ? collapse() : expand(focusComposer: true)
     }
 
@@ -174,6 +186,7 @@ final class IslandController {
 
     /// Opens and pins the island, or unpins it (mouse wheel button, shortcut).
     func togglePinnedOpen() {
+        if hiddenForSearch { return showAfterSearch() }
         if phase == .expanded, model.isPinned {
             model.isPinned = false
             if !isMouseOverPanel { scheduleAutoCollapse() }
@@ -211,7 +224,7 @@ final class IslandController {
         case .notes:
             guard open else { return false }
             let d = UserDefaults.standard
-            withAnimation(.notesSlide) { d.set(!d.bool(forKey: "notesOpen"), forKey: "notesOpen") }
+            d.set(!d.bool(forKey: "notesOpen"), forKey: "notesOpen")
         }
         return true
     }
@@ -231,8 +244,9 @@ final class IslandController {
         }
         // The coasting after a swipe the island took belongs to it too (not to the tab it switched to).
         if event.momentumPhase != [] {
-            if event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) { defer { swallowMomentum = false } }
-            return swallowMomentum
+            let ours = swallowMomentum
+            if event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) { swallowMomentum = false }
+            return ours
         }
         if event.phase.contains(.began) {
             let mouse = NSEvent.mouseLocation
@@ -291,7 +305,8 @@ final class IslandController {
             let now = NSEvent.mouseLocation
             let dx = now.x - drag.start.x, dy = now.y - drag.start.y
             if abs(dx) > (drag.moved ? 120 : 40), abs(dx) > abs(dy) * 1.5 {
-                switchTab(by: dx < 0 ? 1 : -1) // moved left: the next tab, as with a trackpad swipe
+                // Moved left: the next one, as with a trackpad swipe.
+                if settings.mouseSwipeSwitches == "chats" { switchChatOrTab(dx < 0 ? 1 : -1) } else { switchTab(by: dx < 0 ? 1 : -1) }
                 drag = (now, true)
             }
             mouseSwipe = drag
@@ -336,6 +351,7 @@ final class IslandController {
         openTask?.cancel()
         closeTask?.cancel()
         guard phase == .collapsed || phase == .closing else {
+            showAfterSearch()
             if focusComposer { focus() }
             return
         }
@@ -349,15 +365,20 @@ final class IslandController {
         model.webVisible = true // wake the page before it appears
         if phase == .closing {
             phase = .expanded // the window is still full size: just play the panel back in
+            ghost?.vanish(duration: 0.12 * speedFactor)
+            ghost = nil
             reopenAnimation(settings.openAnimation)
             setFrame(panel.frame)
         } else {
             phase = .opening
             model.geometry = NotchGeometry.current()
             updateExpandedSize()
+            ghost?.removeFromSuperview()
+            ghost = settings.openAnimation.presentsWhole ? makeGhost() : nil
             // Grow the window first and lay the still-collapsed shape out under the notch with no
             // animation; otherwise SwiftUI animates it from the small window's old origin (the left).
             setFrame(expandedFrame())
+            placeGhost()
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == token else { return }
                 self.phase = .expanded
@@ -366,6 +387,7 @@ final class IslandController {
             }
         }
         Pointer.shared.start()
+        spotlight.start()
         model.isHovering = isMouseOverPanel
         if focusComposer { focus() }
         let shown = indicator
@@ -406,9 +428,34 @@ final class IslandController {
         }
     }
 
+    private func announceZone() {
+        let m = IslandViewModel.shadowMargin
+        swipeZone.update(frame: panel.frame.insetBy(dx: m, dy: 0).divided(atDistance: m, from: .minYEdge).remainder,
+                         active: phase == .expanded && settings.gestureAppSwipes)
+    }
+
+    /// A three-finger swipe over the open island (from MacSwiper).
+    private func swipeFromGestureApp(_ step: Int) {
+        guard phase == .expanded else { return }
+        // Its own choice (Settings → Trackpad · three fingers): the top tabs or the agent's chat tabs.
+        if settings.gestureSwipeSwitches == "chats" { switchChatOrTab(step) } else { switchTab(by: step) }
+    }
+
+    /// The chat tabs when a chat is showing (and has more than one), else the top tabs.
+    private func switchChatOrTab(_ step: Int) {
+        let tab = settings.selectedTab
+        if tab.isNative {
+            let store = tab.isAgent ? AgentStores.shared.store(for: tab) : tab.id == WebTab.claude.id ? claude : codex
+            if store.rowTabs.count > 1 { store.stepTab(step); return }
+        }
+        switchTab(by: step)
+    }
+
     /// Next / previous tab, wrapping around.
+    /// Only among tabs of the same kind: AIs among AIs, web pages among web pages.
     private func switchTab(by step: Int) {
-        let tabs = settings.visibleTabs
+        let kind = settings.selectedTab.isAI
+        let tabs = settings.visibleTabs.filter { $0.isAI == kind }
         guard tabs.count > 1, let i = tabs.firstIndex(where: { $0.id == settings.selectedTab.id }) else { return }
         select(tabs[(i + step + tabs.count) % tabs.count])
         if !settings.selectedTab.isNative { focus() }
@@ -424,7 +471,11 @@ final class IslandController {
         guard phase == .opening || phase == .expanded else { return }
         generation += 1
         let token = generation
+        endZoom()
+        ghost?.removeFromSuperview()
+        ghost = nil
         model.isPinned = false
+        awaitingPointer = false
         removeOutsideClickMonitor()
         updateCollapsedWidth() // hidden behind the panel, so it can snap to the current status
         if phase == .opening { // opened and closed within the same frame
@@ -454,17 +505,39 @@ final class IslandController {
                 model.presented = true
             }
             present(true, style: model.transitionStyle, animation: nil) // the notch shows again
-            withAnimation(.easeOut(duration: 0.2 * speedFactor)) { model.wingsVisible = true }
+            if ghost != nil { withoutAnimation { model.wingsVisible = true } } // already drawn, by its ghost
+            else { withAnimation(.easeOut(duration: 0.2 * speedFactor)) { model.wingsVisible = true } }
         }
         DispatchQueue.main.async { [weak self] in
             guard let self, self.generation == token, self.phase == .closing else { return }
             self.finishClose()
+            if let ghost = self.ghost {
+                self.ghost = nil
+                // A couple of frames later: the real notch is surely drawn under it by then.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { ghost.removeFromSuperview() }
+            }
         }
+    }
+
+    /// A copy of the closed notch, if it shows anything: an idle one is just the notch, nothing to animate.
+    private func makeGhost() -> NotchGhost? {
+        guard model.collapsedWidth > model.geometry.notchWidth + 0.5 else { return nil }
+        return NotchGhost(model: model, compact: settings.compactIndicator)
+    }
+
+    /// Puts it over the island, right where the notch is.
+    private func placeGhost() {
+        guard let ghost, let stage = panel.contentView else { return }
+        ghost.setFrameOrigin(CGPoint(x: (stage.bounds.width - ghost.frame.width) / 2, y: stage.bounds.height - ghost.frame.height))
+        stage.addSubview(ghost)
+        ghost.layoutSubtreeIfNeeded()
     }
 
     private func finishClose() {
         phase = .collapsed
         Pointer.shared.stop()
+        spotlight.stop()
+        showAfterSearch() // closed while out of sight: the notch is back
         setFrame(collapsedFrame())
         returnFocus()
         model.isHovering = isMouseOverPanel
@@ -492,7 +565,13 @@ final class IslandController {
     private func runOpenAnimation(_ style: IslandAnimation, token: Int) {
         let k = speedFactor
         model.transitionStyle = style
-        withAnimation(.easeOut(duration: 0.2 * k)) { model.wingsVisible = false }
+        if let ghost { // its own copy goes up into the notch
+            withoutAnimation { model.wingsVisible = false }
+            ghost.suckUp(duration: 0.42 * k)
+            self.ghost = nil
+        } else {
+            withAnimation(.easeOut(duration: 0.2 * k)) { model.wingsVisible = false }
+        }
         switch style {
         case .island, .elastic:
             withoutAnimation { model.presented = true }
@@ -541,7 +620,14 @@ final class IslandController {
             ended()
         case .fade, .slide, .zoom:
             model.presented = false
-            present(false, style: style, animation: style.layerAnimation(opening: false, k), completion: ended)
+            ghost = makeGhost()
+            placeGhost()
+            if let ghost {
+                present(false, style: style, animation: style.layerAnimation(opening: false, k))
+                ghost.flowOut(duration: 0.4 * k, completion: ended) // the close ends when the notch is back
+            } else {
+                present(false, style: style, animation: style.layerAnimation(opening: false, k), completion: ended)
+            }
         }
     }
 
@@ -550,18 +636,9 @@ final class IslandController {
     private func present(_ shown: Bool, style: IslandAnimation, animation: CAAnimation?, completion: (() -> Void)? = nil) {
         container.wantsLayer = true
         guard let layer = container.layer else { completion?(); return }
-        let b = layer.bounds, a = layer.anchorPoint
-        let anchor = CGPoint(x: a.x * b.width, y: a.y * b.height)
-        let pivot = CGPoint(x: b.midX, y: layer.isGeometryFlipped ? b.minY : b.maxY)
-        var transform = CATransform3DIdentity
-        if !shown {
-            let s = style.hiddenScale
-            transform = CATransform3DMakeTranslation(pivot.x - anchor.x, pivot.y - anchor.y, 0)
-            transform = CATransform3DScale(transform, s, s, 1)
-            transform = CATransform3DTranslate(transform, anchor.x - pivot.x, anchor.y - pivot.y, 0)
-            let up = -style.hiddenOffset // SwiftUI's offset goes down; the layer's y goes up
-            transform = CATransform3DConcat(transform, CATransform3DMakeTranslation(0, layer.isGeometryFlipped ? -up : up, 0))
-        }
+        // SwiftUI's offset goes down; the layer's y goes up.
+        let transform = shown ? CATransform3DIdentity
+            : layer.scaledFromTop(x: style.hiddenScale, y: style.hiddenScale, up: -style.hiddenOffset)
         let opacity: Float = shown ? 1 : 0
         // Mid-animation: from what's on screen. Otherwise from the layer's own values (a state set just now
         // isn't on screen yet, so the screen's copy would be stale).
@@ -626,6 +703,7 @@ final class IslandController {
         // While the "done" light plays the window is wider than the notch: only the notch itself opens it.
         if phase == .collapsed && finishPlaying { inside = notchFrame.insetBy(dx: -1, dy: -4).contains(NSEvent.mouseLocation) }
         model.isHovering = inside
+        if isMouseOverPanel { awaitingPointer = false }
         if inside {
             closeTask?.cancel()
             guard phase == .collapsed || phase == .closing, settings.openOnHover else { return }
@@ -656,9 +734,14 @@ final class IslandController {
         }
     }
 
+    /// Shrunk away from under the pointer: no closing by itself until the pointer comes back once.
+    private var awaitingPointer = false
+
     private func autoCollapseIfAllowed() {
         guard phase == .opening || phase == .expanded else { return }
         let over = isMouseOverPanel
+        if over { awaitingPointer = false }
+        guard !awaitingPointer else { return }
         model.isHovering = over // trust the real position over the last tracking event
         if over {
             // A stale exit event must not close it. AppKit may not send another exit when the cursor
@@ -666,7 +749,7 @@ final class IslandController {
             scheduleAutoCollapse(after: 400)
             return
         }
-        guard !model.isHovering, !model.isPinned, !model.isDragging,
+        guard !model.isHovering, !model.isPinned, !model.isDragging, !hiddenForSearch,
               !model.isMenuOpen, !model.isDialogOpen, !model.isResizing else { return }
         if model.isTypingRecently {
             scheduleAutoCollapse(after: 700) // re-check once the user pauses typing
@@ -707,7 +790,7 @@ final class IslandController {
         // Global monitors only see clicks in *other* apps; mouse monitoring needs no Accessibility.
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.model.isPinned, !self.model.isDialogOpen else { return }
+                guard let self, !self.model.isPinned, !self.model.isDialogOpen, !self.hiddenForSearch else { return }
                 self.collapse()
             }
         }
@@ -760,10 +843,17 @@ final class IslandController {
 
     // MARK: - Layout
 
+    /// The biggest the island gets. The window reaches `shadowMargin` past it on each side and counts as "over the
+    /// island", so this leaves strips of the screen free left, right and below: moving there closes it.
+    private var largestSize: CGSize {
+        let screen = model.geometry.screenFrame
+        return CGSize(width: max(520, screen.width - 160), height: max(360, screen.height - 40))
+    }
+
     private func updateExpandedSize() {
-        let g = model.geometry
-        let w = min(max(settings.panelWidth, 520), g.screenFrame.width - 40)
-        let h = min(max(settings.panelHeight, 360), g.screenFrame.height - 40)
+        let full = settings.panelFullSize
+        let w = full ? largestSize.width : min(max(settings.panelWidth, 520), largestSize.width)
+        let h = full ? largestSize.height : min(max(settings.panelHeight, 360), largestSize.height)
         model.expandedSize = CGSize(width: w, height: h)
     }
 
@@ -779,7 +869,7 @@ final class IslandController {
         let desktop = claudeOn ? activity.indicator : IslandIndicator()
         if desktop.kind == .attention { return desktop }
         // An AI just finished: it shows with its check mark for a moment, even while another one works.
-        if let finishFlash { return finishFlash }
+        if var finishFlash { finishFlash.flash = true; return finishFlash }
         var busy = web.busyTabs
         // The Claude tab shows the same Desktop chats (Remote Control): don't count a running chat twice.
         // (When the tab runs Claude Code itself, its chats are its own and count separately.)
@@ -802,16 +892,31 @@ final class IslandController {
     }
 
     private func targetCollapsedWidth() -> CGFloat {
-        let wing: CGFloat = settings.compactIndicator ? 24 : 36
-        let hasIndicator = indicator.kind != .none
+        let bars = self.bars
+        var wing: CGFloat = settings.compactIndicator ? 24 : 36
+        if !bars.isEmpty {
+            // Room for the bars on the right and the icons on the left (the wings stay the same width).
+            let ais = Set(bars.map(\.tab)).count
+            wing = max(wing, NotchBars.width(bars) + 24, NotchAIStack.width(ais, size: settings.compactIndicator ? 13 : 16) + 24)
+        }
+        let hasIndicator = indicator.kind != .none || !bars.isEmpty
         return model.geometry.notchWidth + (hasIndicator ? wing * 2 : 0)
+    }
+
+    /// The chats beside the notch (see `NotchBars`).
+    private var bars: [NotchBar] {
+        let claudeOn = settings.claudeStatus && settings.isEnabled(.claude)
+        _ = settings.notchProgressBars // turning the bars on or off resizes the wing
+        return NotchBars.collect(settings: settings, web: web, claude: claude, codex: codex,
+                                 desktopRunning: claudeOn && !settings.claudeTabNative && activity.indicator.kind == .running)
     }
 
     private func updateCollapsedWidth() {
         model.collapsedWidth = targetCollapsedWidth()
         let indicator = self.indicator
         if indicator.kind != .none { model.shownIndicator = indicator }
-        model.wingContentVisible = indicator.kind != .none
+        model.notchBars = bars
+        model.wingContentVisible = indicator.kind != .none || !model.notchBars.isEmpty
     }
 
     private var wingTask: Task<Void, Never>?
@@ -824,8 +929,14 @@ final class IslandController {
         let indicator = self.indicator
         let k = 1 / max(settings.animationSpeed, 0.1)
         // Status change while the wings are out (e.g. working → done): the view cross-fades it.
-        if indicator.kind != .none, model.shownIndicator != indicator {
+        let bars = self.bars
+        // With bars, the indicator only matters while it flashes ("done"): keep it current so the flash ends.
+        if indicator.kind != .none || !bars.isEmpty, model.shownIndicator != indicator {
             withAnimation(.spring(response: 0.36 * k, dampingFraction: 0.8)) { model.shownIndicator = indicator }
+        }
+        if bars != model.notchBars {
+            // Bars that go keep showing while the wings fold away.
+            if !bars.isEmpty || indicator.kind != .none { withAnimation(.spring(response: 0.36 * k, dampingFraction: 0.85)) { model.notchBars = bars } }
         }
         let target = targetCollapsedWidth()
         let current = model.collapsedWidth
@@ -839,6 +950,15 @@ final class IslandController {
                 // Smooth curve, no overshoot: the black island grows evenly instead of popping.
                 withAnimation(.smooth(duration: 0.45 * k)) { self.model.collapsedWidth = target }
                 withAnimation(.easeOut(duration: 0.24 * k).delay(0.18 * k)) { self.model.wingContentVisible = true }
+            }
+        } else if target > model.geometry.notchWidth {
+            // Narrower but still out (the bars went, a check mark stays): just the width, content shown.
+            withAnimation(.smooth(duration: 0.4 * k)) { model.collapsedWidth = target }
+            model.wingContentVisible = true
+            wingTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(0.45 * k))
+                guard let self, !Task.isCancelled, self.phase == .collapsed, self.model.collapsedWidth == target else { return }
+                self.setFrame(self.collapsedFrame(width: target))
             }
         } else {
             // Disappear: fade the content out first (it stays rendered), then retract the wings,
@@ -892,7 +1012,7 @@ final class IslandController {
             animateWings()
             finishFlashTask?.cancel()
             finishFlashTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(2.6))
+                try? await Task.sleep(for: .seconds(3))
                 guard let self, !Task.isCancelled else { return }
                 self.finishFlash = nil
                 self.animateWings()
@@ -1031,7 +1151,7 @@ final class IslandController {
             updateCollapsedWidth()
             setFrame(collapsedFrame())
         } else {
-            setFrame(expandedFrame())
+            setFrame(zoomFrame ?? expandedFrame())
         }
     }
 
@@ -1058,6 +1178,7 @@ final class IslandController {
             panel.displayIfNeeded()
             CATransaction.commit()
         }
+        announceZone() // moved or resized: the gesture app's copy follows (sent only on a change)
         // Resize zones hug the visible shape; only while expanded.
         let m = IslandViewModel.shadowMargin
         let shape = CGRect(x: m, y: m, width: model.expandedSize.width, height: model.expandedSize.height)
@@ -1067,9 +1188,62 @@ final class IslandController {
 
     /// Live resize from the edge/corner zones (limits keep it usable and on screen).
     private func resize(width: CGFloat, height: CGFloat) {
-        let g = model.geometry
-        settings.panelWidth = min(max(width, 520), g.screenFrame.width - 40).rounded()
-        settings.panelHeight = min(max(height, 360), g.screenFrame.height - 40).rounded()
+        guard zoomFrame == nil else { return }
+        settings.panelWidth = min(max(width, 520), largestSize.width).rounded()
+        settings.panelHeight = min(max(height, 360), largestSize.height).rounded()
+        if settings.panelFullSize { settings.panelFullSize = false } // pulled out of full size: this is its size now
+    }
+
+    /// Double-click on a resize edge: as big as the screen allows. Again: the size before.
+    func toggleFullSize() {
+        guard phase == .expanded, zoomFrame == nil else { return }
+        let full = !settings.panelFullSize
+        let before = model.expandedSize, large = panel.frame
+        let moves = settings.openAnimation != .instant && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        // Laid out once at its new size; then the window's layer grows or shrinks to it as one picture, so
+        // nothing inside is laid out per frame. Shrinking, the window keeps its size until the picture is small.
+        CATransaction.begin()
+        if moves, !full { zoomFrame = large }
+        settings.panelFullSize = full // lays out (see `applySettings`)
+        hostingView?.layoutSubtreeIfNeeded()
+        let after = model.expandedSize
+        if moves, before != after, let layer = container.layer {
+            if full { zoomFrame = panel.frame }
+            // Starts softly (the one layout before it would otherwise swallow a jump) and lands softly.
+            let zoom = CABasicAnimation(keyPath: "transform")
+            zoom.duration = 0.5 * speedFactor
+            zoom.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0, 0.12, 1)
+            zoom.fillMode = .both
+            zoom.isRemovedOnCompletion = false // `endZoom` takes it off
+            zoom.fromValue = NSValue(caTransform3D: layer.scaledFromTop(x: before.width / after.width, y: before.height / after.height))
+            zoom.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+            layer.add(zoom, forKey: "zoom")
+            zoomEnd = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(zoom.duration + 0.05))
+                guard let self, !Task.isCancelled else { return }
+                self.endZoom()
+            }
+        } else {
+            zoomFrame = nil
+            setFrame(expandedFrame())
+        }
+        CATransaction.commit()
+        if !full, zoomFrame == nil { awaitingPointer = true }
+    }
+
+    /// The window's frame while the island zooms between its sizes (the larger of the two).
+    private var zoomFrame: CGRect?
+    private var zoomEnd: Task<Void, Never>?
+    private var ghost: NotchGhost?
+
+    private func endZoom() {
+        guard zoomFrame != nil else { return }
+        zoomEnd?.cancel()
+        zoomFrame = nil
+        container.layer?.removeAnimation(forKey: "zoom")
+        setFrame(expandedFrame())
+        // Smaller again, its edge is no longer under the pointer: stay open until the pointer has been back on it.
+        if !settings.panelFullSize { awaitingPointer = !isMouseOverPanel }
     }
 
     // MARK: - Settings & system events
@@ -1112,6 +1286,7 @@ final class IslandController {
     private func trackIndicator() {
         withObservationTracking {
             _ = indicator
+            _ = bars
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
@@ -1121,20 +1296,82 @@ final class IslandController {
         }
     }
 
+    // MARK: - Spotlight
+
+    /// The island covers the notch, so it's above the menu bar, and Spotlight is below that. While a search is
+    /// open, the open island is out of sight; then it's back as it was (pinned, same size, same chat).
+    private let spotlight = SpotlightWatch.shared
+    private var hiddenForSearch = false
+    private var lostKeyAt = Date.distantPast
+    private var typingIn: pid_t?
+
+    private func searchChanged(_ open: Bool) {
+        if open { hideForSearch() } else { showAfterSearch() }
+    }
+
+    /// For the self-check.
+    var lookSummary: String { "\(panel.isVisible && panel.alphaValue > 0.99 ? "shown" : !panel.isVisible ? "hidden" : "fading"), \(phase), pinned \(model.isPinned)" }
+
+    private func hideForSearch() {
+        guard phase == .expanded, !model.isDialogOpen, !hiddenForSearch else { return }
+        hiddenForSearch = true
+        closeTask?.cancel()
+        // It had the keyboard until Spotlight took it: gets it back afterwards.
+        let typing = panel.isKeyWindow || Date().timeIntervalSince(lostKeyAt) < 0.5
+        typingIn = typing ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
+        Pointer.shared.stop()
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.1
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.hiddenForSearch else { return }
+                self.panel.orderOut(nil)
+            }
+        })
+    }
+
+    private func showAfterSearch() {
+        guard hiddenForSearch else { return }
+        hiddenForSearch = false
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            panel.animator().alphaValue = 1
+        }
+        guard phase == .expanded else { return }
+        Pointer.shared.start()
+        if let typingIn, typingIn == NSWorkspace.shared.frontmostApplication?.processIdentifier { panel.makeKey() }
+        typingIn = nil
+        model.isHovering = isMouseOverPanel
+        if !model.isHovering { scheduleAutoCollapse() }
+    }
+
     private func observeSystem() {
+        spotlight.onChange = { [weak self] in self?.searchChanged($0) }
         let nc = NotificationCenter.default
+        observers.append(nc.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lostKeyAt = Date() }
+        })
+        // Another app came to the front: if the search's end went unheard, the island mustn't stay hidden.
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if self?.hiddenForSearch == true { self?.spotlight.look() } }
+        })
+        observers.append(nc.addObserver(forName: .aiislandOpenedInApp, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.collapse() } // pinned or not
+        })
         let relayout: @Sendable (Notification) -> Void = { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.model.geometry = NotchGeometry.current()
                 self.layoutPanel()
-                self.panel.orderFrontRegardless()
+                if !self.hiddenForSearch { self.panel.orderFrontRegardless() }
             }
         }
         observers.append(nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main, using: relayout))
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: relayout))
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.panel.orderFrontRegardless() }
+            MainActor.assumeIsolated { if self?.hiddenForSearch == false { self?.panel.orderFrontRegardless() } }
         })
         observers.append(nc.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.model.isMenuOpen = true }

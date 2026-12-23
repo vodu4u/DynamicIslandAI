@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Notch silhouette: small concave "ears" at the top that blend into the menu bar,
 /// rounded corners at the bottom. Both radii animate between collapsed and expanded.
-struct IslandShape: Shape {
+nonisolated struct IslandShape: Shape {
     var topRadius: CGFloat
     var bottomRadius: CGFloat
     /// Leaves out the top edge (it's the screen edge): for strokes, like the "done" light.

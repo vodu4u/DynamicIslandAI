@@ -10,11 +10,15 @@ final class ResizeHandleView: NSView {
     /// (new width, new height) while dragging; the controller applies limits and the frame.
     var onResize: ((CGFloat, CGFloat) -> Void)?
     var onResizeStateChanged: ((Bool) -> Void)?
+    var onDoubleClick: (() -> Void)?
     var currentSize: () -> CGSize = { .zero }
 
     private var startMouse: CGPoint = .zero
     private var startSize: CGSize = .zero
     private var trackingArea: NSTrackingArea?
+    /// Past a few points of movement: a click's jitter must not resize anything.
+    private var dragging = false
+    private var doubleClick = false
 
     init(edge: Edge) {
         self.edge = edge
@@ -47,12 +51,20 @@ final class ResizeHandleView: NSView {
     override func mouseDown(with event: NSEvent) {
         startMouse = NSEvent.mouseLocation
         startSize = currentSize()
+        dragging = false
+        doubleClick = event.clickCount == 2
         onResizeStateChanged?(true)
         cursor.set()
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard !doubleClick else { return }
         let p = NSEvent.mouseLocation
+        if !dragging {
+            guard hypot(p.x - startMouse.x, p.y - startMouse.y) >= 3 else { return }
+            dragging = true
+            startMouse = p // from here, so it doesn't jump
+        }
         let dx = p.x - startMouse.x
         let dy = p.y - startMouse.y
         var w = startSize.width
@@ -71,6 +83,8 @@ final class ResizeHandleView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if doubleClick { onDoubleClick?() }
+        doubleClick = false
         onResizeStateChanged?(false)
         if !(window?.frame.contains(NSEvent.mouseLocation) ?? false) { NSCursor.arrow.set() }
     }

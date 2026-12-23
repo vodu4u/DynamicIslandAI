@@ -34,7 +34,7 @@ struct IslandRootView: View {
                     }
                     .allowsHitTesting(expanded)
 
-                CollapsedIndicatorView(indicator: model.shownIndicator, notchWidth: model.geometry.notchWidth,
+                CollapsedIndicatorView(indicator: model.shownIndicator, bars: model.notchBars, notchWidth: model.geometry.notchWidth,
                                        height: model.geometry.notchHeight, compact: settings.compactIndicator)
                     .environment(\.colorScheme, .dark) // on the black notch whatever the theme
                     .padding(.horizontal, topEar)
@@ -88,13 +88,27 @@ struct IslandBackground: View {
 /// Collapsed state: invisible against the notch when idle; small "wings" only when there is news.
 struct CollapsedIndicatorView: View {
     let indicator: IslandIndicator
+    var bars: [NotchBar] = []
     let notchWidth: CGFloat
     let height: CGFloat
     let compact: Bool
+    /// Drawn as it already stands: the check mark doesn't pop in again.
+    var still = false
 
     var body: some View {
         HStack(spacing: 0) {
-            if indicator.kind != .none {
+            if !bars.isEmpty && !indicator.flash {
+                // Left: who's at work; right: each chat's bar, in the order of the tabs.
+                NotchAIStack(tabs: bars.map(\.tab).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }, size: compact ? 13 : 16)
+                    // Held against the notch: when the bars widen the wings, the icons stay put beside it.
+                    .padding(.trailing, 11)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+                Spacer().frame(width: notchWidth)
+                NotchBarsView(bars: bars, height: (height * 0.5).rounded())
+                    .frame(maxWidth: .infinity)
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+            } else if indicator.kind != .none {
                 SourceMark(source: indicator.source, size: compact ? 13 : 16)
                     .frame(maxWidth: .infinity)
                     .transition(.scale(scale: 0.4).combined(with: .opacity))
@@ -107,22 +121,18 @@ struct CollapsedIndicatorView: View {
         }
         .frame(height: height)
         .animation(.spring(response: 0.36, dampingFraction: 0.8), value: indicator.kind)
+        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: indicator.flash)
     }
 
     @ViewBuilder private var status: some View {
         switch indicator.kind {
         case .none: EmptyView()
         case .running:
-            HStack(spacing: 3) {
-                Spinner(size: compact ? 11 : 13)
-                if indicator.activeCount > 1, !compact {
-                    Text("\(indicator.activeCount)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
-                }
-            }
+            EmptyView() // shown as bars
         case .attention:
             Image(systemName: "hand.raised.fill").font(.system(size: compact ? 10 : 12)).foregroundStyle(.orange)
         case .completed:
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(.green)
+            CheckPop(size: compact ? 12 : 14, still: still)
         }
     }
 }
@@ -131,13 +141,77 @@ struct CollapsedIndicatorView: View {
 struct SourceMark: View {
     let source: String?
     let size: CGFloat
+    /// Icons come with different empty margins; trimmed, every icon's visible part is the same size
+    /// (84% of `size`, about what a macOS app icon shows).
+    var even = false
 
     var body: some View {
         let tab = AppSettings.shared.visibleTabs.first { $0.id == (source ?? WebTab.claude.id) } ?? .claude
         if let icon = TabIcons.icon(for: tab) {
-            Image(nsImage: icon).resizable().interpolation(.high).frame(width: size, height: size)
+            if even {
+                let inner = (size * 0.84).rounded()
+                Image(nsImage: IconTrim.trimmed(icon, key: tab.id)).resizable().interpolation(.high)
+                    .aspectRatio(contentMode: .fit).frame(width: inner, height: inner).frame(width: size, height: size)
+            } else {
+                Image(nsImage: icon).resizable().interpolation(.high).frame(width: size, height: size)
+            }
         } else {
             Image(systemName: "sparkle").font(.system(size: size * 0.8, weight: .semibold)).foregroundStyle(.white)
         }
+    }
+}
+
+/// The "done" check mark: pops in with a little turn, then sits.
+private struct CheckPop: View {
+    let size: CGFloat
+    let still: Bool
+    @ViewState private var shown: Bool
+
+    init(size: CGFloat, still: Bool) {
+        self.size = size
+        self.still = still
+        _shown = State(initialValue: still)
+    }
+
+    var body: some View {
+        Image(systemName: "checkmark.circle.fill").font(.system(size: size, weight: .semibold))
+            .foregroundStyle(.white, .green)
+            .scaleEffect(shown ? 1 : 0.2)
+            .rotationEffect(.degrees(shown ? 0 : -50))
+            .opacity(shown ? 1 : 0)
+            .onAppear { if !still { withAnimation(.spring(response: 0.42, dampingFraction: 0.55).delay(0.08)) { shown = true } } }
+    }
+}
+
+/// An icon without its transparent margin (cached per tab).
+enum IconTrim {
+    private static var cache: [String: (source: ObjectIdentifier, image: NSImage)] = [:]
+
+    static func trimmed(_ icon: NSImage, key: String) -> NSImage {
+        if let hit = cache[key], hit.source == ObjectIdentifier(icon) { return hit.image }
+        let image = trim(icon) ?? icon
+        cache[key] = (ObjectIdentifier(icon), image)
+        return image
+    }
+
+    private static func trim(_ icon: NSImage) -> NSImage? {
+        let side = 256
+        guard let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let cg = icon.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+        guard let data = ctx.data?.assumingMemoryBound(to: UInt8.self), let full = ctx.makeImage() else { return nil }
+        var minX = side, minY = side, maxX = -1, maxY = -1
+        for y in 0..<side {
+            for x in 0..<side where data[(y * side + x) * 4 + 3] > 24 {
+                minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+            }
+        }
+        guard maxX > minX, maxY > minY else { return nil }
+        // Square, centred on what's drawn (the bitmap's rows run top-down in memory).
+        let w = maxX - minX + 1, h = maxY - minY + 1, d = max(w, h)
+        let rect = CGRect(x: minX - (d - w) / 2, y: minY - (d - h) / 2, width: d, height: d)
+        guard let crop = full.cropping(to: rect) else { return nil }
+        return NSImage(cgImage: crop, size: NSSize(width: d, height: d))
     }
 }

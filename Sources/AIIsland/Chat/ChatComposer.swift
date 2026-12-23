@@ -71,6 +71,75 @@ extension Color {
     }
 }
 
+/// The message box's top edge once it's full: drag it to choose how tall the box may grow, double-click for the
+/// standard height. The edge is lit, with a dash near each corner, to show it can be pulled.
+struct ComposerGrip: View {
+    nonisolated static let standard: CGFloat = 160
+    static let smallest: CGFloat = 66
+
+    let height: CGFloat
+    let limits: ClosedRange<CGFloat>
+    @Binding var live: CGFloat?
+    let save: (CGFloat) -> Void
+    @ViewState private var start: CGFloat?
+    @ViewState private var hovering = false
+
+    var body: some View {
+        HStack {
+            dash
+            Spacer()
+            dash
+        }
+        .padding(.horizontal, 20)
+        .frame(height: 10)
+        .background(alignment: .top) {
+            TopEdge(radius: 14).stroke(Color.line(lit ? 0.8 : 0.5), lineWidth: lit ? 2 : 1.5)
+                .frame(height: 14)
+                .mask(LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).padding(.top, -2))
+                .offset(y: 5) // the strip's middle is the border
+                .allowsHitTesting(false)
+        }
+        .animation(.easeOut(duration: 0.12), value: lit)
+        .contentShape(Rectangle())
+        .onPointerHover(cursor: .resizeUpDown) { hovering = $0 }
+        .onTapGesture(count: 2) { save(Self.standard) }
+        .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+            .onChanged { value in
+                guard NSEvent.pressedMouseButtons & 1 != 0 else { return }
+                if start == nil { start = height }
+                live = min(max((start ?? height) - value.translation.height, limits.lowerBound), limits.upperBound).rounded()
+                NSCursor.resizeUpDown.set()
+            }
+            .onEnded { _ in
+                if let live { save(live) }
+                start = nil
+                live = nil
+            })
+        .offset(y: -5) // on the border
+        .onDisappear { start = nil; live = nil }
+        .help("Drag to change the height of the message box · double-click: standard height")
+    }
+
+    private var dash: some View {
+        Capsule().fill(Color.line(lit ? 0.9 : 0.55)).frame(width: 22, height: 3)
+    }
+
+    private var lit: Bool { hovering || start != nil }
+
+    /// The box's top line with its two rounded corners.
+    private nonisolated struct TopEdge: Shape {
+        let radius: CGFloat
+        func path(in r: CGRect) -> Path {
+            var p = Path()
+            p.move(to: CGPoint(x: r.minX, y: r.minY + radius))
+            p.addArc(tangent1End: CGPoint(x: r.minX, y: r.minY), tangent2End: CGPoint(x: r.minX + radius, y: r.minY), radius: radius)
+            p.addLine(to: CGPoint(x: r.maxX - radius, y: r.minY))
+            p.addArc(tangent1End: CGPoint(x: r.maxX, y: r.minY), tangent2End: CGPoint(x: r.maxX, y: r.minY + radius), radius: radius)
+            return p
+        }
+    }
+}
+
 /// The message box and, under it, model / permissions / usage — laid out like Claude's.
 /// Its own view: typing redraws only this, not the conversation above.
 struct ChatComposer: View {
@@ -78,6 +147,8 @@ struct ChatComposer: View {
     @Bindable var store: ChatStore
     let model: IslandViewModel
     var active = true
+    /// The tallest the text may get in this island (the conversation keeps the rest).
+    var room: CGFloat = .infinity
     let onSent: () -> Void
 
     /// This chat's pictures in the box (kept by the store, so switching chats doesn't lose them).
@@ -85,19 +156,27 @@ struct ChatComposer: View {
         get { store.attachments[key] ?? [] }
         nonmutating set { store.attachments[key] = newValue.isEmpty ? nil : newValue }
     }
-    @State private var textHeight: CGFloat = 22
-    @State private var focused = false
-    @State private var hovering = false
-    @State private var focusToken = 0
-    @State private var matches: [ChatFileMatch] = []
-    @State private var matchIndex = 0
-    @State private var dropTargeted = false
+    @ViewState private var textHeight: CGFloat = 22
+    /// How tall the box may grow: dragged by its top edge, one size for every chat.
+    @AppStorage("composerMaxHeight") private var savedLimit = Double(ComposerGrip.standard)
+    @ViewState private var draggedLimit: CGFloat?
+    /// The text's own height, up to the standard limit.
+    @ViewState private var measured: CGFloat = 0
+    private var limit: CGFloat { min(max(draggedLimit ?? CGFloat(savedLimit), ComposerGrip.smallest), max(room, ComposerGrip.standard)) }
+    /// Once the text fills the box (and still after it's been dragged taller than the text, to bring it back).
+    private var resizable: Bool { draggedLimit != nil || measured >= min(limit, ComposerGrip.standard) - 0.5 }
+    @ViewState private var focused = false
+    @ViewState private var hovering = false
+    @ViewState private var focusToken = 0
+    @ViewState private var matches: [ChatFileMatch] = []
+    @ViewState private var matchIndex = 0
+    @ViewState private var dropTargeted = false
     /// Going through earlier messages with ↑ ↓: where we are, and the draft to come back to.
-    @State private var historyIndex: Int?
-    @State private var savedDraft = ""
+    @ViewState private var historyIndex: Int?
+    @ViewState private var savedDraft = ""
     /// The longest the draft got since the box was last empty: kept in the history if it gets erased.
-    @State private var peakDraft = ""
-    @State private var settings = AppSettings.shared
+    @ViewState private var peakDraft = ""
+    @ViewState private var settings = AppSettings.shared
 
     private var key: String { store.selectedID ?? "" }
     private var running: Bool { store.isRunning(key) }
@@ -119,6 +198,12 @@ struct ChatComposer: View {
                            sendNow: { store.sendNow($0, in: key) }, remove: { store.unqueue($0, in: key) })
             }
             field
+                .overlay(alignment: .top) {
+                    if resizable {
+                        ComposerGrip(height: textHeight, limits: ComposerGrip.smallest...max(room, ComposerGrip.standard),
+                                     live: $draggedLimit, save: { savedLimit = Double($0) })
+                    }
+                }
                 .overlay(alignment: .topLeading) {
                     if !matches.isEmpty {
                         MentionList(files: matches, selection: matchIndex, pick: insertMention)
@@ -177,6 +262,9 @@ struct ChatComposer: View {
                     }
                     if let thread = store.selected, !thread.cwd.isEmpty {
                         Divider()
+                        if store.canFork {
+                            Button("Fork this chat", systemImage: "arrow.triangle.branch") { Task { await store.fork(thread.id) } }
+                        }
                         Button("New chat in \((thread.cwd as NSString).lastPathComponent)", systemImage: "square.and.pencil") {
                             Task { await store.newChat(in: URL(fileURLWithPath: thread.cwd)) }
                         }
@@ -194,6 +282,8 @@ struct ChatComposer: View {
                               height: $textHeight,
                               isFocused: $focused,
                               placeholder: placeholder,
+                              maxHeight: limit,
+                              onMeasure: { if abs(measured - $0) > 0.5 { measured = $0 } },
                               focusToken: focusToken,
                               onSubmit: { send(queueMode ? .queue : .send) },
                               onQueue: { send(queueMode ? .send : .queue) },
@@ -230,7 +320,7 @@ struct ChatComposer: View {
                         if running {
                             Button(queueMode ? "Queue   ↩" : "Queue   ⌘↩", systemImage: "text.line.last.and.arrowtriangle.forward") { send(.queue) }
                         }
-                        Button("Fork with this prompt", systemImage: "arrow.triangle.branch") { send(.fork) }
+                        if store.canFork { Button("Fork with this prompt", systemImage: "arrow.triangle.branch") { send(.fork) } }
                     } label: {
                         Image(systemName: "chevron.down").font(.system(size: ChatTheme.s(9), weight: .semibold)).frame(width: 14, height: 26)
                     }
@@ -430,7 +520,7 @@ struct ChatComposer: View {
 private struct Thumbnail: View {
     let url: URL
     let remove: () -> Void
-    @State private var hovering = false
+    @ViewState private var hovering = false
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -457,6 +547,16 @@ private struct ComposerOptions: View {
 
     var body: some View {
         HStack(spacing: 2) {
+            if let thread = store.selected, let app = store.desktopApp {
+                // The same chat in Claude / ChatGPT: just the app's icon, in grey.
+                Button { store.openInDesktopApp(thread.id) } label: {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
+                        .resizable().frame(width: ChatTheme.s(15), height: ChatTheme.s(15))
+                        .saturation(0).opacity(0.75)
+                }
+                .buttonStyle(SoftButtonStyle(horizontal: 4, vertical: 3))
+                .help("Open this chat in \(app.name)")
+            }
             if let thread = store.selected, !thread.cwd.isEmpty {
                 // The chat's folder: change it, or show it in Finder.
                 Menu {
@@ -478,20 +578,20 @@ private struct ComposerOptions: View {
             Spacer(minLength: 8)
             if let current = store.currentModel {
                 Menu {
-                    Section("Model") {
-                        ForEach(store.models) { m in
-                            Toggle(m.name, isOn: Binding(get: { m.id == current.id }, set: { _ in
-                                store.modelID = m.id
-                                if let e = store.effort, !m.efforts.contains(e) { store.effort = nil }
-                            }))
-                        }
-                    }
+                    // As in the Claude app: the latest models, effort, and the earlier models under "More models".
+                    let older = store.models.filter(\.older)
+                    ForEach(store.models.filter { !$0.older }) { modelItem($0, current) }
                     if !current.efforts.isEmpty {
-                        Section("Reasoning") {
+                        Divider()
+                        Menu {
                             ForEach(current.efforts, id: \.self) { e in
                                 Toggle(e.capitalized, isOn: Binding(get: { e == effort }, set: { _ in store.effort = e }))
                             }
-                        }
+                        } label: { Text(effort.map { "Effort: \($0.capitalized)" } ?? "Effort") }
+                    }
+                    if !older.isEmpty {
+                        Divider()
+                        Menu("More models") { ForEach(older) { modelItem($0, current) } }
                     }
                 } label: {
                     HStack(spacing: 6) {
@@ -514,7 +614,7 @@ private struct ComposerOptions: View {
             }
             .softMenu().help(store.permission.detail)
             if let url = store.remoteURLs[threadID] {
-                Button { NSWorkspace.shared.open(url) } label: {
+                Button { LinkOpener.leave(for: url) } label: {
                     Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: ChatTheme.s(11), weight: .semibold))
                 }
                 .buttonStyle(SoftButtonStyle(radius: 6, horizontal: 5, vertical: 3))
@@ -525,7 +625,14 @@ private struct ComposerOptions: View {
         .font(.system(size: ChatTheme.s(12.5)))
     }
 
-    private var effort: String? { store.effort ?? store.currentModel?.defaultEffort }
+    private func modelItem(_ m: ChatModel, _ current: ChatModel) -> some View {
+        Toggle(m.name, isOn: Binding(get: { m.id == current.id }, set: { _ in store.pickModel(m) }))
+    }
+
+    private var effort: String? {
+        guard let m = store.currentModel, !m.efforts.isEmpty else { return nil }
+        return store.effort.flatMap { m.efforts.contains($0) ? $0 : nil } ?? m.defaultEffort
+    }
 }
 
 /// How full the chat's context is; hover for tokens and plan limits.
@@ -534,7 +641,7 @@ private struct UsageRing: View {
     let usage: ChatTokenUsage?
     let limits: [ChatLimit]
     let showAll: () -> Void
-    @State private var hovering = false
+    @ViewState private var hovering = false
 
     private var fraction: Double {
         guard let usage, let window = usage.contextWindow, window > 0 else { return 0 }

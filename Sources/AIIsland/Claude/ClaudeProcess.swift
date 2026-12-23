@@ -30,7 +30,7 @@ final class ClaudeProcess {
     /// AIISLAND_CLAUDE_DEBUG=1: print the traffic (self-check runs).
     private static let debug = ProcessInfo.processInfo.environment["AIISLAND_CLAUDE_DEBUG"] != nil
 
-    /// The Claude Code inside the Claude app (newest first), or one installed on its own.
+    /// The newest Claude Code inside the Claude app, or one installed on its own.
     static func executable() -> String? {
         let home = NSHomeDirectory()
         let fm = FileManager.default
@@ -44,7 +44,17 @@ final class ClaudeProcess {
                 }
             }
         }
-        candidates += ["\(home)/.local/bin/claude", "\(home)/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
+        // The Claude app keeps two copies side by side and updates them in turn: the newer one, whichever folder it's in
+        // (an older one doesn't know the latest models). Same version: the order above.
+        let versions = candidates.filter(fm.isExecutableFile(atPath:)).map { path -> (path: String, version: String) in
+            let contents = URL(fileURLWithPath: path).deletingLastPathComponent().deletingLastPathComponent()
+            let info = NSDictionary(contentsOf: contents.appendingPathComponent("Info.plist"))
+            return (path, info?["CFBundleShortVersionString"] as? String ?? "0")
+        }
+        if let newest = versions.map(\.version).max(by: { $0.compare($1, options: .numeric) == .orderedAscending }) {
+            return versions.first { $0.version == newest }?.path
+        }
+        candidates = ["\(home)/.local/bin/claude", "\(home)/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
         return candidates.first { fm.isExecutableFile(atPath: $0) }
     }
 

@@ -168,7 +168,8 @@ final class CodexBackend: ChatBackend {
     /// the latest turns, parsed off the main thread.
     func loadHistory(_ id: String) async -> Bool {
         guard let store else { return false }
-        _ = try? await client.request("thread/resume", ["threadId": id, "excludeTurns": true])
+        let cwd = store.threads.first { $0.id == id }?.cwd ?? ""
+        _ = try? await client.request("thread/resume", ["threadId": id, "excludeTurns": true].merging(await notes(cwd)) { a, _ in a })
         guard let summary = try? await client.request("thread/turns/list", ["threadId": id, "itemsView": "summary",
                                                                                "sortDirection": "desc", "limit": 100])
         else { return false }
@@ -186,6 +187,16 @@ final class CodexBackend: ChatBackend {
         return true
     }
 
+    private func turn(of entry: String, in thread: String) async -> String? {
+        for view in ["summary", "full"] {
+            guard let data = try? await client.request("thread/turns/list", ["threadId": thread, "itemsView": view, "sortDirection": "desc",
+                                                                             "limit": view == "full" ? Self.detailedTurns : 100]) else { continue }
+            let turns = await Task.detached { Self.turns(from: data) }.value
+            if let hit = turns.first(where: { $0.entries.contains { $0.id == entry } }) { return hit.id }
+        }
+        return nil
+    }
+
     /// How many of the latest turns are loaded with their steps (commands, edits, tools); earlier
     /// ones show their messages.
     private static let detailedTurns = 30
@@ -200,8 +211,18 @@ final class CodexBackend: ChatBackend {
         }
     }
 
+    /// Tells a chat about the project's notes, after whatever instructions the user's own Codex settings have
+    /// (these would replace them).
+    private func notes(_ folder: String) async -> [String: Any] {
+        guard let notes = ProjectNotes.instructions(folder) else { return [:] }
+        let config = (try? await client.request("config/read", ["includeLayers": false, "cwd": folder]))?.jsonObject["config"] as? [String: Any]
+        let own = config?["developer_instructions"] as? String ?? ""
+        return ["developerInstructions": own.isEmpty ? notes : own + "\n\n" + notes]
+    }
+
     func newChat(in folder: URL) async -> ChatThread? {
-        guard let data = try? await client.request("thread/start", ["cwd": folder.path]),
+        let params = await notes(folder.path).merging(["cwd": folder.path]) { a, _ in a }
+        guard let data = try? await client.request("thread/start", params),
               let raw = data.jsonObject["thread"] as? [String: Any] else { return nil }
         return Self.thread(from: raw)
     }
@@ -228,13 +249,25 @@ final class CodexBackend: ChatBackend {
         }
     }
 
+    /// Codex's own compaction (as /compact in the Codex app).
+    func compact(_ thread: String) async -> Bool {
+        (try? await client.request("thread/compact/start", ["threadId": thread])) != nil
+    }
+
     func interrupt(_ thread: String) async {
         guard let turn = store?.activeTurns[thread] else { return }
         _ = try? await client.request("turn/interrupt", ["threadId": thread, "turnId": turn])
     }
 
-    func fork(_ thread: String) async -> ChatThread? {
-        guard let data = try? await client.request("thread/fork", ["threadId": thread, "excludeTurns": true]),
+    func fork(_ thread: String, through entry: String?) async -> ChatThread? {
+        var params: [String: Any] = ["threadId": thread, "excludeTurns": true]
+        if let entry {
+            // Codex forks at whole turns: the one this answer belongs to.
+            guard let turn = await turn(of: entry, in: thread) else { return nil }
+            params["lastTurnId"] = turn
+        }
+        params.merge(await notes(store?.threads.first { $0.id == thread }?.cwd ?? "")) { a, _ in a }
+        guard let data = try? await client.request("thread/fork", params),
               let raw = data.jsonObject["thread"] as? [String: Any] else { return nil }
         return Self.thread(from: raw)
     }

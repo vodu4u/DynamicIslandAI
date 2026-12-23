@@ -37,7 +37,7 @@ enum SessionImport {
         /// Ours plus the user's own web tabs.
         static var choices: [Service] {
             var out = known
-            for tab in AppSettings.shared.customTabs { if let s = of(tab), !out.contains(where: { $0.host == s.host }) { out.append(s) } }
+            for tab in AppSettings.shared.customTabs where tab.source == nil { if let s = of(tab), !out.contains(where: { $0.host == s.host }) { out.append(s) } }
             return out
         }
     }

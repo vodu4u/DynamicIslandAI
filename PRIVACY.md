@@ -25,7 +25,7 @@ AI Island itself connects only to:
 |---|---|---|---|
 | `api.github.com` (this repo's latest release) | Update check: reads the latest version number. Nothing is downloaded or uploaded. | Once a day; off in *Settings → General* | [`App/Updater.swift`](Sources/AIIsland/App/Updater.swift) |
 | `127.0.0.1:34872` (your own Mac) | Asks a running `rojo serve` for the project name (Roblox developers). | While the island shows engine status | [`Engines/EngineStatus.swift`](Sources/AIIsland/Engines/EngineStatus.swift) |
-| A site you added as a tab | Downloads that site's icon for the tab. | Once per added tab | [`Web/WebApps.swift`](Sources/AIIsland/Web/WebApps.swift) (`TabIcons`) |
+| A site you added as a tab | Downloads that site's icon for the tab. | Once per added tab (also a link's tab) | [`Web/WebApps.swift`](Sources/AIIsland/Web/WebApps.swift) (`TabIcons`) |
 
 Everything else is traffic of the services you choose to use:
 
@@ -61,6 +61,10 @@ Everything else is traffic of the services you choose to use:
 
 **Written:**
 - `~/Documents/AI Island Notes`: your notes, as plain Markdown.
+- `ISLAND.md` (and `.island/` for its pictures) in a project's folder: that project's notes, once you or its AI start
+  them. New chats are told the file exists and what it's for (off in *Settings → Tabs & AI*). So that they aren't
+  published by accident, both names are added to the repository's `.git/info/exclude`, a list that stays on your Mac.
+- Files a web page offers to save, where you choose in the save window.
 - `~/Library/Application Support/AI Island`: transcripts of AI agent tabs and tab icons.
 - `~/Library/Caches/AI Island`: copies of pictures you attach to Claude chats.
 - AI Island's own preferences (`UserDefaults`, domain `local.aiisland.app`).
@@ -74,14 +78,14 @@ Claude Code, after its own question, remembers that you trust the folder). Turni
 one hook to `~/.claude/settings.json` for `UserPromptSubmit`, `PostToolUse`, `Notification`, `Stop` and
 `SessionEnd`, and keeps the old file as `settings.json.aiisland-backup`. The hook is a single shell line that
 appends Claude Code's event (chat id, event name, message) to `~/Library/Application Support/AI Island/claude-hooks.log`;
-it skips chats AI Island runs itself and never blocks Claude Code. Turning it off removes only that hook. Files in your
-projects are changed only by Claude Code, Codex or an agent, under the permission mode you picked in the
+it skips chats AI Island runs itself and never blocks Claude Code. Turning it off removes only that hook. Apart from
+the project notes above, files in your projects are changed only by Claude Code, Codex or an agent, under the permission mode you picked in the
 message box. Claude starts in **Ask**: it asks before every edit and command. Codex starts in **Auto**: it
 works inside the project folder and asks for anything outside it.
 
 ## Processes it starts
 
-- Claude Code, from the Claude app (`~/Library/Application Support/Claude/claude-code/...`) or your own install.
+- Claude Code, from the Claude app (in `~/Library/Application Support/Claude`) or your own install.
 - `codex app-server`, from the ChatGPT/Codex app or your own install.
 - The AI agents you add as tabs, with the command shown in *Settings → Tabs & AI*. They run through your login
   shell, like in Terminal.

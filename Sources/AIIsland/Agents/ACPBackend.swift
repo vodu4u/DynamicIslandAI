@@ -130,7 +130,7 @@ final class ACPBackend: ChatBackend {
         return ChatThread(id: chat.id, title: chat.title, cwd: chat.cwd, updatedAt: chat.updated)
     }
 
-    func fork(_ thread: String) async -> ChatThread? { nil }
+    func fork(_ thread: String, through entry: String?) async -> ChatThread? { nil }
 
     func rename(_ thread: String, to name: String) async {
         chats[thread]?.title = name
@@ -147,6 +147,9 @@ final class ACPBackend: ChatBackend {
     func findFiles(_ query: String, in folder: String) async -> [ChatFileMatch] {
         await Task.detached { ClaudeBackend.search(query.lowercased(), in: folder) }.value
     }
+
+    /// Sessions just started, not told about the project's notes yet.
+    private var untold: Set<String> = []
 
     /// The chat's ACP session in the running agent: reopened (`session/load`) or started.
     private func session(for chat: String) async throws -> String {
@@ -174,6 +177,7 @@ final class ACPBackend: ChatBackend {
         c.session = id
         chats[chat] = c
         chatOfSession[id] = chat
+        untold.insert(id)
         saveIndex()
         return id
     }
@@ -197,6 +201,10 @@ final class ACPBackend: ChatBackend {
             }
         }
         if !text.isEmpty { prompt.insert(["type": "text", "text": text], at: 0) }
+        // The protocol has no place for instructions: a new session gets them with its first message.
+        if untold.remove(session) != nil, let notes = ProjectNotes.instructions(chats[thread]?.cwd ?? "") {
+            prompt.insert(["type": "text", "text": "<context from=\"AI Island, the app this chat runs in\">\n\(notes)\n</context>"], at: 0)
+        }
         store?.setPlan(thread, nil)
         textItem[thread] = nil
         store?.upsert(thread, ChatEntry(id: UUID().uuidString, kind: .user, text: message.text, images: message.images, date: Date()))
@@ -462,6 +470,8 @@ final class AgentStores {
     }
 
     var isBusy: Bool { stores.values.contains { $0.isBusy } }
+    /// The tab's store if it was ever opened (nothing is started for it).
+    func existing(for tab: WebTab) -> ChatStore? { stores[tab.id] }
 
     func remove(_ tab: String) {
         guard let s = stores.removeValue(forKey: tab) else { return }

@@ -12,18 +12,26 @@ VERSION="${VERSION:-$(cat VERSION 2>/dev/null || echo 0.0.0)}"
 BUILD_NUMBER="${BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 APP="build/AI Island.app"
 
+# Swift 6.4's build system doesn't tell the linker which SDK it is, and the app then says it was made for macOS 15:
+# macOS would run it with the old looks and behaviour.
+SDK="$(xcrun --show-sdk-path)"
+LINK=(-Xlinker -syslibroot -Xlinker "$SDK" -Xswiftc -Xclang-linker -Xswiftc -isysroot -Xswiftc -Xclang-linker -Xswiftc "$SDK")
+
 if [[ "${UNIVERSAL:-0}" == "1" ]]; then
     # SwiftPM's multi-arch build needs Xcode's build system, so build each slice and merge them.
-    for arch in arm64 x86_64; do swift build -c release --arch "$arch"; done
+    for arch in arm64 x86_64; do swift build -c release --arch "$arch" "${LINK[@]}"; done
     BIN="$(mktemp -d)/AIIsland"
     lipo -create \
         "$(swift build -c release --arch arm64 --show-bin-path)/AIIsland" \
         "$(swift build -c release --arch x86_64 --show-bin-path)/AIIsland" \
         -output "$BIN"
 else
-    swift build -c release
+    swift build -c release "${LINK[@]}"
     BIN="$(swift build -c release --show-bin-path)/AIIsland"
 fi
+
+MADE_FOR="$(vtool -show-build "$BIN" | awk '$1 == "sdk" {print $2; exit}')"
+[[ "$MADE_FOR" == "$(xcrun --show-sdk-version)" ]] || { echo "error: the binary says SDK $MADE_FOR, not $(xcrun --show-sdk-version)" >&2; exit 1; }
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

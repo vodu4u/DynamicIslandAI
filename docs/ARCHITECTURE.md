@@ -21,7 +21,7 @@ Desktop turns it on for every new chat; existing chats use the switch in the cha
 | `Chat` | The shared chat screen for native AI tabs: `ChatStore` (state, queue, streaming, approvals, limits) and the `ChatBackend` protocol each engine implements; transcript, composer, markdown, approval cards. |
 | `Claude` | Claude Code engine: one `claude -p` (stream-json) process per open chat, from the Claude app; chat list and history read from `~/.claude/projects`. See [CLAUDE-CODE-PROTOCOL.md](CLAUDE-CODE-PROTOCOL.md). |
 | `Codex` | Codex engine (`CodexBackend`): runs the official `codex app-server` (JSON-RPC over stdio) from the ChatGPT app or the Codex CLI — threads grouped by project, streaming replies, diffs, approvals, models, limits. |
-| `Pointer` | While the island is open, follows the mouse with event monitors: hover highlights, pointing hand, keeping the cursor visible (tracking areas are unreliable in the non-activating panel). |
+| `Island/Pointer` | While the island is open, follows the mouse with event monitors: hover highlights, pointing hand, keeping the cursor visible (tracking areas are unreliable in the non-activating panel). |
 | `Roblox` | Read-only check of the process list for Roblox Studio's MCP bridge (`StudioMCP`). |
 | `Desktop` | Reads Claude Code's session registry (`~/.claude/sessions/*.json`, read-only) for the notch indicator: working / done. Event-driven (DispatchSource on folder, files and pids). |
 | `Settings` | UserDefaults-backed preferences applied live. |

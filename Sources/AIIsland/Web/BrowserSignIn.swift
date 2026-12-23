@@ -406,8 +406,8 @@ nonisolated enum BrowserSignIn {
 /// The card itself, over the island's content.
 struct SignInPromptView: View {
     let card: SignInPrompt.Card
-    @State private var profile = 0
-    @State private var text = ""
+    @ViewState private var profile = 0
+    @ViewState private var text = ""
 
     var body: some View {
         ZStack {
@@ -462,7 +462,7 @@ struct SignInPromptView: View {
 /// Over a service's sign-in page: the one-click way in, for when passkeys or Google won't work here.
 struct BrowserSignInBanner: View {
     let service: SessionImport.Service
-    @State private var hidden = false
+    @ViewState private var hidden = false
 
     var body: some View {
         if !hidden {

@@ -8,15 +8,21 @@ struct ExpandedIslandView: View {
     let codex: ChatStore
     let claude: ChatStore
     @Bindable var settings: AppSettings
-    @State private var addingTab = false
+    @ViewState private var addingTab = false
     @AppStorage("notesOpen") private var notesOpen = false
+    /// A web page narrows for the notes only once they're in (and widens before they go): reflowing it on every
+    /// frame of the slide stuttered. A chat glides instead (`GlideHost`).
+    @ViewState private var notesRoom: Bool?
+    /// Still there while they slide out.
+    @ViewState private var notesShown = false
+    @ViewState private var notesEnter = false
     /// Shown width; the saved one only changes when a resize drag ends.
-    @State private var notesWidth = UserDefaults.standard.object(forKey: "notesWidthSaved") as? Double ?? 360
-    @State private var notesExpanded = false
+    @ViewState private var notesWidth = UserDefaults.standard.object(forKey: "notesWidthSaved") as? Double ?? 360
+    @ViewState private var notesExpanded = false
     // Switching tabs: the tab being left stays on screen while the new one comes in.
-    @State private var leavingTab: String?
-    @State private var progress: CGFloat = 1
-    @State private var direction: CGFloat = 1
+    @ViewState private var leavingTab: String?
+    @ViewState private var progress: CGFloat = 1
+    @ViewState private var direction: CGFloat = 1
 
     var body: some View {
         VStack(spacing: 0) {
@@ -27,16 +33,17 @@ struct ExpandedIslandView: View {
                 let width = min(max(notesWidth, limits.lowerBound), limits.upperBound)
                 // Side by side when both fit; otherwise the notes lie over the chat.
                 let beside = notesOpen && !notesExpanded && total - width >= 420
+                let pageRoom = (notesRoom ?? beside) && beside ? width : 0
                 ZStack(alignment: .trailing) {
                 ZStack {
-                    if settings.visibleTabs.isEmpty { NewTabPage(settings: settings, model: model) }
+                    if settings.visibleTabs.isEmpty { NewTabPage(settings: settings, model: model).padding(.trailing, pageRoom) }
                     let selected = settings.selectedTab
                     ForEach(settings.visibleTabs.filter { $0 == selected || model.liveTabs.contains($0.id) }) { tab in
                         let active = tab == selected
                         let leaving = tab.id == leavingTab && !active
                         Group {
                             if tab.isNative {
-                                ChatView(store: chatStore(tab), model: model, active: active)
+                                ChatView(store: chatStore(tab), model: model, active: active, notesRoom: beside ? width : 0)
                             } else {
                                 RemoteChatView(tab: tab, model: model, active: active, visible: model.webVisible)
                                     .overlay(alignment: .top) {
@@ -46,12 +53,14 @@ struct ExpandedIslandView: View {
                                         }
                                     }
                                     .animation(.easeOut(duration: 0.2), value: web.signInTabs.contains(tab.id))
+                                    .padding(.trailing, pageRoom)
+                                    .animation(nil, value: beside) // widens at once under the closing notes
                             }
                         }
                         // Inactive tabs wait off to the side rather than hidden: a page that's told it was hidden
                         // and shown again refetches and redraws itself.
                         .modifier(TabSwitchEffect(style: settings.tabAnimation, role: active ? .entering : leaving ? .leaving : .hidden,
-                                                  progress: progress, direction: direction, width: total - (beside ? width : 0)))
+                                                  progress: progress, direction: direction, width: total))
                         .allowsHitTesting(active)
                         .accessibilityHidden(!active)
                     }
@@ -61,25 +70,41 @@ struct ExpandedIslandView: View {
                         // "+": the new-tab page over the open tab (which keeps running behind it).
                         if addingTab, !settings.visibleTabs.isEmpty {
                             NewTabPage(settings: settings, model: model) { withAnimation(.easeOut(duration: 0.15)) { addingTab = false } }
+                                .padding(.trailing, pageRoom)
                                 .transition(.opacity)
                         }
                     }
                     .clipped()
-                    .padding(.trailing, beside ? width : 0)
-                    if notesOpen {
-                        HStack(spacing: 0) {
+                    if notesOpen || notesShown {
+                        let span = notesExpanded ? total : width + 7
+                        GlideHost(place: notesOpen ? 0 : span, entersFrom: notesEnter ? span : 0) { HStack(spacing: 0) {
                             if !notesExpanded { NotesDivider(width: $notesWidth, limits: limits) }
-                            NotesPanel(model: model, expanded: notesExpanded,
+                            NotesPanel(model: model, folder: projectFolder, expanded: notesExpanded,
                                        toggleExpanded: { withAnimation(.notesSlide) { notesExpanded.toggle() } },
-                                       close: { withAnimation(.notesSlide) { notesOpen = false; notesExpanded = false } })
-                        }
-                        .frame(width: notesExpanded ? total : width + 7)
+                                       close: { notesOpen = false })
+                        } }
+                        .frame(width: span)
                         .shadow(color: .black.opacity(beside || notesExpanded ? 0 : 0.4), radius: 12)
-                        .transition(.move(edge: .trailing))
+                        .offset(x: notesOpen ? 0 : span)
+                        .animation(nil, value: notesOpen)
+                        .transition(.identity)
                     }
                 }
-                // Also when the shortcut flips the setting from outside this view.
-                .animation(.notesSlide, value: notesOpen)
+                .task(id: beside) {
+                    if beside, notesRoom != nil { try? await Task.sleep(for: .seconds(0.4)) }
+                    guard !Task.isCancelled else { return }
+                    var t = Transaction(); t.disablesAnimations = true
+                    withTransaction(t) { notesRoom = beside }
+                }
+                // However it was switched (the button, the shortcut, a link in a chat).
+                .onChange(of: notesOpen, initial: true) { old, open in
+                    notesEnter = old != open // the island opening with Notes already open: no slide
+                    if open { notesShown = true; return }
+                    Task {
+                        try? await Task.sleep(for: .seconds(NotesSlide.duration))
+                        if !notesOpen { notesShown = false; notesExpanded = false }
+                    }
+                }
             }
                 .clipShape(RoundedRectangle(cornerRadius: settings.liquidGlass ? max(settings.cornerRadius - 8, 8) : 0))
                 .padding(.horizontal, settings.liquidGlass ? 6 : 0)
@@ -107,7 +132,9 @@ struct ExpandedIslandView: View {
         }
         .overlay {
             if let url = model.viewedImage {
-                ImageViewer(url: url) { withAnimation(.easeOut(duration: 0.15)) { model.viewedImage = nil } }
+                ImageViewer(url: url, gallery: model.viewedGallery, show: { model.viewedImage = $0 }) {
+                    withAnimation(.easeOut(duration: 0.15)) { model.viewedImage = nil }
+                }
             }
         }
         .overlay {
@@ -120,8 +147,21 @@ struct ExpandedIslandView: View {
             model.isDialogOpen = id != nil || addingTab // stays open while it asks
             if id != nil { model.makeKey() } // typing into the cookie field
         }
+        // Known before Notes opens, so its tabs don't push in while it slides.
+        .onChange(of: projectFolder, initial: true) { _, folder in ProjectNotebook.shared.follow(folder) }
+        // A link to the project's notes in a chat: Notes, at that heading.
+        .onReceive(NotificationCenter.default.publisher(for: .aiislandOpenProjectNotes)) { note in
+            ProjectNotebook.shared.open(note.object as? String ?? "")
+            notesOpen = true
+        }
         .contentShape(Rectangle())
         .simultaneousGesture(TapGesture().onEnded { model.makeKey() })
+    }
+
+    /// The open chat's folder, for its project's notes.
+    private var projectFolder: String {
+        let tab = settings.selectedTab
+        return tab.isNative ? chatStore(tab).selected?.cwd ?? "" : ""
     }
 
     /// The chats behind a native tab: Claude, Codex, or an added agent.
@@ -156,6 +196,8 @@ struct ExpandedIslandView: View {
                 if tab.isNative { Task { await chatStore(tab).refreshThreads() } } else { RemoteWebViewPool.shared.reload(tab.url) }
             } onPick: {
                 if addingTab { withAnimation(.easeOut(duration: 0.15)) { addingTab = false } }
+            } waiting: { tab in
+                tab.isNative && chatStore(tab).hasWaiting
             }
             Spacer(minLength: model.geometry.notchWidth + 16)
             // Built into the island | found on this Mac (engines, MCP).
@@ -167,7 +209,7 @@ struct ExpandedIslandView: View {
                     .opacity(model.isPinned ? 1 : 0.55)
                     .contentTransition(.symbolEffect(.replace))
                 IconButton(symbol: notesOpen ? "note.text.badge.plus" : "note.text", help: notesOpen ? "Hide notes" : "Notes") {
-                    withAnimation(.notesSlide) { notesOpen.toggle(); if !notesOpen { notesExpanded = false } }
+                    notesOpen.toggle()
                 }
                 IconButton(symbol: "gearshape", help: Updater.shared.available.map { "Settings · AI Island \($0) is available" } ?? "Settings") {
                     model.openSettings()
@@ -189,7 +231,7 @@ struct IconButton: View {
     let symbol: String
     let help: String
     let action: () -> Void
-    @State private var hovering = false
+    @ViewState private var hovering = false
 
     var body: some View {
         Button(action: action) {
@@ -226,6 +268,6 @@ private struct TabSwitchEffect: ViewModifier {
 }
 
 extension Animation {
-    /// Notes slide in and out fast and settle slowly (ease-out expo).
-    static let notesSlide = Animation.timingCurve(0.16, 1, 0.3, 1, duration: 0.45)
+    /// Notes growing over the whole island and back.
+    static let notesSlide = Animation.smooth(duration: 0.45)
 }

@@ -9,7 +9,7 @@ struct EngineBadges: View {
     var leadingDivider = false
     /// Self-check: show the cards without hovering.
     var showCards = false
-    @State private var snapshot = EngineSnapshot()
+    @ViewState private var snapshot = EngineSnapshot()
 
     var body: some View {
         HStack(spacing: 4) {
@@ -112,7 +112,7 @@ private struct BadgeShell<Card: View>: View {
     let dot: Color?
     var forced = false
     @ViewBuilder let card: Card
-    @State private var hovering = false
+    @ViewState private var hovering = false
 
     var body: some View {
         Group {

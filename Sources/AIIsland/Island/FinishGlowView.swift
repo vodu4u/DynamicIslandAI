@@ -62,7 +62,7 @@ struct FinishGlowView: View {
 }
 
 /// A piece of the notch's outline ending at `progress`, so the dot and its tail can be animated along it.
-private struct CometTrail: Shape {
+private nonisolated struct CometTrail: Shape {
     var progress: Double
     let length: Double
     let topRadius: CGFloat

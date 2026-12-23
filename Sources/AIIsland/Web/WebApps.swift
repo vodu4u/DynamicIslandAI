@@ -12,6 +12,8 @@ struct WebTab: Codable, Hashable, Identifiable {
     var isBuiltIn = false
     /// An AI agent tab: the command that starts it in ACP mode ("gemini --acp"). Nil for web pages.
     var agentCommand: String?
+    /// A link opened from another tab's page: that tab's id. It sits beside it and closes with it.
+    var source: String?
 
     var url: URL { URL(string: urlString) ?? URL(string: "about:blank")! }
     var host: String { url.host?.lowercased() ?? "" }
@@ -24,6 +26,8 @@ struct WebTab: Codable, Hashable, Identifiable {
     /// Codex always; Claude unless the claude.ai page is chosen in Settings.
     var isNative: Bool { isAgent || id == WebTab.codex.id || (id == WebTab.claude.id && AppSettings.shared.claudeTabNative) }
     var isAgent: Bool { agentCommand != nil }
+    /// An AI (Claude, Codex, an added agent), as opposed to a web page the user added.
+    var isAI: Bool { isBuiltIn || isAgent }
 
     static func agent(title: String, command: String) -> WebTab {
         WebTab(id: UUID().uuidString, title: title, urlString: "aiisland://agent", agentCommand: command)
@@ -109,15 +113,29 @@ struct WebAppSwitcher: View {
     var onReload: (WebTab) -> Void = { _ in }
     /// A tab was clicked (also the open one: it leaves the "+" page).
     var onPick: () -> Void = {}
+    /// Some chat in the tab waits for your decision.
+    var waiting: (WebTab) -> Bool = { _ in false }
     /// The tab being dragged to a new place.
-    @State private var dragging: String?
+    @ViewState private var dragging: String?
 
     var body: some View {
         HStack(spacing: 4) {
             let _ = settings.iconsVersion
-            let tabs = settings.visibleTabs
-            // Built in (Claude, Codex) | added by the user, and "+".
-            ForEach(tabs) { button(for: $0) }
+            let tabs = settings.tabGroups
+            // Built in (Claude, Codex) | added by the user, and "+". A faint line where AIs give way to web pages.
+            ForEach(Array(tabs.enumerated()), id: \.element.tab.id) { i, group in
+                if i > 0, tabs[i - 1].tab.isAI != group.tab.isAI {
+                    Capsule().fill(Color.ink.opacity(0.18)).frame(width: 1, height: 16).padding(.horizontal, 3)
+                }
+                // A page and the links opened from it, on one tray.
+                HStack(spacing: 1) {
+                    button(for: group.tab)
+                    ForEach(group.links) { button(for: $0).transition(.scale(scale: 0.4, anchor: .leading).combined(with: .opacity)) }
+                }
+                .padding(.trailing, group.links.isEmpty ? 0 : 3)
+                .background(RoundedRectangle(cornerRadius: 9).fill(Color.ink.opacity(group.links.isEmpty ? 0 : 0.07)))
+                .animation(.spring(response: 0.3, dampingFraction: 0.8), value: group.links.map(\.id))
+            }
             // With no tabs the island itself is the new-tab page: "+" shows as that page's tab.
             AddTabButton(selected: tabs.isEmpty || adding, action: { if !tabs.isEmpty { onAdd() } })
         }
@@ -125,7 +143,7 @@ struct WebAppSwitcher: View {
 
     private func button(for tab: WebTab) -> some View {
         WebTabButton(tab: tab, selected: !adding && settings.selectedTab.id == tab.id, busy: web.busyTabs.contains(tab.id),
-                     done: web.checkedTabs.contains(tab.id)) {
+                     done: web.checkedTabs.contains(tab.id), waiting: waiting(tab)) {
             settings.selectedTab = tab
             onPick()
         } reload: {
@@ -133,14 +151,13 @@ struct WebAppSwitcher: View {
         } remove: {
             // Claude and Codex are only hidden (+ brings them back); added tabs go.
             if tab.isBuiltIn { settings.setEnabled(tab, false) } else { settings.removeCustomTab(tab) }
+        } drag: {
+            // To another place: the others move over as it passes them.
+            dragging = tab.id
+            return tab.title
         } settings: {
             // AIs with settings of their own (Claude's; an agent's command) open them.
             tab.id == WebTab.claude.id || tab.isAgent ? { NotificationCenter.default.post(name: .aiislandOpenSettings, object: 1) } : nil
-        }
-        // Drag a tab to another place: the others move over as it passes them.
-        .onDrag {
-            dragging = tab.id
-            return NSItemProvider(object: tab.title as NSString)
         }
         // Holding a dragged file over a tab opens it, so the file can be dropped there.
         .onDrop(of: [.fileURL, .image, .plainText, .utf8PlainText],
@@ -183,7 +200,7 @@ struct HeaderDivider: View {
 private struct AddTabButton: View {
     var selected = false
     let action: () -> Void
-    @State private var hovering = false
+    @ViewState private var hovering = false
 
     var body: some View {
         Button(action: action) {
@@ -206,11 +223,15 @@ struct WebTabButton: View {
     let busy: Bool
     /// Finished and not looked at yet: a checkmark on the icon.
     var done = false
+    /// A chat in it waits for your decision: a hand on the icon.
+    var waiting = false
     let action: () -> Void
     let reload: () -> Void
     let remove: () -> Void
+    var drag: () -> String = { "" }
     var settings: () -> (() -> Void)? = { nil }
-    @State private var hovering = false
+    @ViewState private var hovering = false
+    private var isLink: Bool { tab.source != nil }
 
     var body: some View {
         Button(action: action) {
@@ -221,24 +242,37 @@ struct WebTabButton: View {
                         Image(nsImage: icon).resizable().interpolation(.high).frame(width: 21, height: 21)
                     } else {
                         // Site icons fill their square: draw them a bit smaller and rounded to match.
-                        Image(nsImage: icon).resizable().interpolation(.high).frame(width: 16.5, height: 16.5)
+                        Image(nsImage: icon).resizable().interpolation(.high).frame(width: isLink ? 14 : 16.5, height: isLink ? 14 : 16.5)
                             .clipShape(RoundedRectangle(cornerRadius: 4))
                     }
                 } else {
-                    Image(systemName: tab.isAgent ? AgentPreset.symbol(for: tab) : "globe").font(.system(size: 15, weight: .medium)).foregroundStyle(Color.ink)
+                    Image(systemName: tab.isAgent ? AgentPreset.symbol(for: tab) : "globe").font(.system(size: isLink ? 12.5 : 15, weight: .medium)).foregroundStyle(Color.ink)
                 }
             }
-            .frame(width: 29, height: 29)
+            .frame(width: isLink ? 24 : 29, height: isLink ? 24 : 29)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.ink.opacity(selected ? 0.16 : (hovering ? 0.08 : 0))))
             .opacity(selected || hovering ? 1 : 0.55)
             .contentShape(RoundedRectangle(cornerRadius: 8))
             .overlay(alignment: .bottomTrailing) {
-                TabStatus(busy: busy, done: done).offset(x: 2, y: 2)
+                TabStatus(busy: busy, done: done, waiting: waiting).offset(x: 2, y: 2)
                     .animation(.spring(response: 0.3, dampingFraction: 0.7), value: busy)
                     .animation(.spring(response: 0.3, dampingFraction: 0.7), value: done)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.7), value: waiting)
             }
         }
         .buttonStyle(.plain)
+        .overlay(ClickOrDrag(click: action, drag: drag))
+        // Links pile up: one click closes them.
+        .overlay(alignment: .topTrailing) {
+            if isLink, hovering {
+                Button(action: remove) {
+                    Image(systemName: "xmark").font(.system(size: 6, weight: .heavy)).foregroundStyle(ChatTheme.background)
+                        .frame(width: 11, height: 11).background(Circle().fill(Color.ink.opacity(0.85)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain).offset(x: 1, y: -1)
+            }
+        }
         .onPointerHover(clickable: true) { hovering = $0 }
         .help(tab.title)
         .contextMenu {
@@ -248,6 +282,7 @@ struct WebTabButton: View {
                 Divider()
             }
             Button("Reload", action: reload)
+            if isLink { Button("Open in Browser") { LinkOpener.leave(for: RemoteWebViewPool.shared.page(of: tab)) } }
             Button("Close", role: .destructive, action: remove)
         }
     }
@@ -258,10 +293,17 @@ struct WebTabButton: View {
 private struct TabStatus: View {
     let busy: Bool
     let done: Bool
+    var waiting = false
 
     var body: some View {
         ZStack {
-            if busy {
+            if waiting {
+                // Before "working": it can't go on without you.
+                PulsingHand(size: 6.5)
+                    .frame(width: 11, height: 11).background(Circle().fill(Color.orange))
+                    .padding(1.2).background(Circle().fill(ChatTheme.background))
+                    .transition(.scale(scale: 0.3).combined(with: .opacity))
+            } else if busy {
                 Circle().fill(Color.blue).frame(width: 6, height: 6)
                     .padding(1.5).background(Circle().fill(ChatTheme.background))
                     .transition(.scale(scale: 0.3).combined(with: .opacity))
@@ -335,12 +377,12 @@ struct NewTabPage: View {
     /// Remembered between visits. The page itself follows `agent`, plain view state: a change to @AppStorage
     /// reaches the view later, outside the switch's animation, and the page jumped instead of sliding.
     @AppStorage("newTabAgent") private var savedAgent = true
-    @State private var agent = UserDefaults.standard.object(forKey: "newTabAgent") as? Bool ?? true
-    @State private var address = ""
-    @State private var name = ""
-    @State private var command = ""
-    @State private var other = false
-    @State private var invalid = false
+    @ViewState private var agent = UserDefaults.standard.object(forKey: "newTabAgent") as? Bool ?? true
+    @ViewState private var address = ""
+    @ViewState private var name = ""
+    @ViewState private var command = ""
+    @ViewState private var other = false
+    @ViewState private var invalid = false
     @Namespace private var segmentSpace
 
     var body: some View {
@@ -535,5 +577,70 @@ extension View {
         } else {
             self.background(shape.fill(.ultraThinMaterial)).overlay(shape.stroke(Color.ink.opacity(0.12)))
         }
+    }
+}
+
+/// A hand that breathes softly: a chat waits for your decision. Core Animation runs the breathing (like
+/// `Spinner`): a SwiftUI repeating animation re-laid out the whole island on every frame, which a busy web page
+/// beside it felt as lag.
+struct PulsingHand: NSViewRepresentable {
+    let size: CGFloat
+    var color: Color = .white
+
+    func makeNSView(context: Context) -> PulseView { PulseView() }
+    func updateNSView(_ view: PulseView, context: Context) { view.set(symbol: "hand.raised.fill", size: size, color: NSColor(color)) }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: PulseView, context: Context) -> CGSize? {
+        CGSize(width: size * 1.15, height: size * 1.15)
+    }
+}
+
+final class PulseView: NSView {
+    private let symbol = CALayer()
+    private var key = ""
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.addSublayer(symbol)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func set(symbol name: String, size: CGFloat, color: NSColor) {
+        let key = "\(name)|\(size)|\(color)"
+        guard key != self.key else { return }
+        self.key = key
+        let config = NSImage.SymbolConfiguration(pointSize: size, weight: .semibold).applying(.init(paletteColors: [color]))
+        symbol.contents = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+        symbol.contentsGravity = .resizeAspect
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        symbol.frame = bounds
+        CATransaction.commit()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        symbol.removeAllAnimations()
+        guard let window else { return }
+        symbol.contentsScale = window.backingScaleFactor
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = 0.92; scale.toValue = 1.08
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.55; fade.toValue = 1
+        let group = CAAnimationGroup()
+        group.animations = [scale, fade]
+        group.duration = 0.9
+        group.autoreverses = true
+        group.repeatCount = .infinity
+        group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        group.isRemovedOnCompletion = false
+        group.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 30)
+        symbol.add(group, forKey: "pulse")
     }
 }

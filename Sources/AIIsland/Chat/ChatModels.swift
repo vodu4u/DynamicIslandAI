@@ -15,10 +15,37 @@ struct ChatElsewhere: Equatable, Sendable {
 }
 
 /// A chat pinned to the bar above the conversation (its name kept, for chats past the list's end).
+/// Where a fork came from. Kept by AI Island: the engines don't show it.
+struct ChatFork: Codable, Equatable, Sendable {
+    /// The chat it was made from, and its name then (shown if that chat is deleted).
+    var parent: String
+    var parentTitle: String
+    /// The last answer both chats share: its id, and how it starts (an engine may number a copy's messages anew).
+    var entry: String?
+    var text = ""
+    /// The first message sent in the fork: tells forks of one chat apart.
+    var first: String?
+
+    static let suffix = " (fork)"
+
+    func isPoint(_ e: ChatEntry) -> Bool { e.id == entry }
+    func looksLikePoint(_ e: ChatEntry) -> Bool { !text.isEmpty && e.kind == .agent && e.text.hasPrefix(text) }
+}
+
 struct ChatPin: Codable, Equatable, Identifiable, Sendable {
     var id: String
     var title: String
     /// A `TabColor` the user gave this tab.
+    var color: String? = nil
+    /// The `ChatGroup` it's in (nil: none).
+    var group: String? = nil
+}
+
+/// A named set of chat tabs (a project, say); the tab row shows one group at a time.
+struct ChatGroup: Codable, Equatable, Identifiable, Sendable {
+    var id: String
+    var name: String
+    /// A `TabColor` for its name (nil: the usual text colour).
     var color: String? = nil
 }
 
@@ -91,6 +118,10 @@ struct ChatModel: Identifiable, Hashable {
     var efforts: [String]
     var defaultEffort: String?
     var isDefault: Bool
+    /// The exact model behind the id ("opus" is always the newest Opus).
+    var resolved: String?
+    /// An earlier version: under "More models".
+    var older = false
 }
 
 /// A message waiting for the running turn to finish; it's sent as the next turn.

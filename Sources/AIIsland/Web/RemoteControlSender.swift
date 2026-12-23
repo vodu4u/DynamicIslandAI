@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import OSLog
 
 /// Writes into a Claude Desktop chat through its official Remote Control page (claude.ai/code/<session>),
 /// the way the user would: the text goes into the page's own prompt box and is sent from there.
@@ -91,7 +92,10 @@ final class RemoteControlSender: NSObject, WKNavigationDelegate {
             throw Failure.disconnected
         }
         let result = try await web.callAsyncJavaScript(Self.answerScript, arguments: ["answers": answers], contentWorld: .defaultClient)
-        guard (result as? String) == "answered" else { throw Failure.notAnswered }
+        guard (result as? String) == "answered" else {
+            Logger(subsystem: "local.aiisland.app", category: "claude").error("Answer page said: \(String(describing: result), privacy: .public)")
+            throw Failure.notAnswered
+        }
     }
 
     /// Tried on a test chat (Dec 2026): options are buttons (single) or role=checkbox (several) holding a <bdi>

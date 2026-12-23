@@ -187,7 +187,13 @@ final class AppSettings {
     var tabOrder: [String] { didSet { d.set(tabOrder, forKey: "tabOrder"); changed() } }
 
     var visibleTabs: [WebTab] {
-        let tabs = WebTab.builtIns.filter { !hiddenWebAppsRaw.contains($0.id) } + customTabs
+        let all = WebTab.builtIns.filter { !hiddenWebAppsRaw.contains($0.id) } + customTabs
+        // Links opened from a page follow its tab, wherever that is.
+        let ids = Set(all.map(\.id)), links = Dictionary(grouping: all.filter { $0.source.map(ids.contains) == true }, by: { $0.source! })
+        return ordered(all.filter { $0.source.map(ids.contains) != true }).flatMap { [$0] + ordered(links[$0.id] ?? []) }
+    }
+
+    private func ordered(_ tabs: [WebTab]) -> [WebTab] {
         guard !tabOrder.isEmpty else { return tabs }
         let rank = Dictionary(tabOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         return tabs.enumerated().sorted { a, b in
@@ -220,14 +226,17 @@ final class AppSettings {
 
     func removeCustomTab(_ tab: WebTab) {
         customTabs.removeAll { $0.id == tab.id }
-        if tab.isAgent { AgentStores.shared.remove(tab.id) }
+        if tab.isAgent { AgentStores.shared.remove(tab.id) } else { RemoteWebViewPool.shared.release(tab) }
         TabIcons.remove(tab)
-        if selectedWebAppRaw == tab.id { selectedTab = .claude }
+        customTabs.filter { $0.source == tab.id }.forEach(removeCustomTab) // the links opened from it
+        if selectedWebAppRaw == tab.id { selectedTab = visibleTabs.first { $0.id == tab.source } ?? .claude }
     }
 
     // Appearance
     var panelWidth: Double { didSet { d.set(panelWidth, forKey: "panelWidth"); changed() } }
     var panelHeight: Double { didSet { d.set(panelHeight, forKey: "panelHeight"); changed() } }
+    /// As big as the screen allows (double-click on a resize edge); the size above is kept to go back to.
+    var panelFullSize: Bool { didSet { d.set(panelFullSize, forKey: "panelFullSize"); changed() } }
     var animationSpeed: Double { didSet { d.set(animationSpeed, forKey: "animationSpeed"); changed() } }
     var cornerRadius: Double { didSet { d.set(cornerRadius, forKey: "cornerRadius"); changed() } }
     var liquidGlass: Bool { didSet { d.set(liquidGlass, forKey: "liquidGlass"); changed() } }
@@ -255,8 +264,15 @@ final class AppSettings {
     // When a chat finishes: a sound and/or an animation of the notch ("Nothing" = off).
     var finishSound: Bool { didSet { d.set(finishSound, forKey: "finishSound"); changed() } }
     /// Claude chats: show what you'll likely write next in the empty message box (Tab takes it).
+    /// Agents are told they can keep the project's short notes file (`ProjectNotes`).
+    var agentNotes: Bool { didSet { d.set(agentNotes, forKey: "agentNotes"); changed() } }
     var claudeSuggestions: Bool { didSet { d.set(claudeSuggestions, forKey: "claudeSuggestions"); changed() } }
     /// While an answer is coming, ↩ queues the message (⌘↩ sends it right away) instead of the other way round.
+    /// Above this share of the context window (%), a chat shows a warning with a Compact button.
+    var contextWarning: Bool { didSet { d.set(contextWarning, forKey: "contextWarning"); changed() } }
+    /// The closed notch shows a bar per chat at work, filling as its answer goes.
+    var notchProgressBars: Bool { didSet { d.set(notchProgressBars, forKey: "notchProgressBars"); changed() } }
+    var contextWarningLevel: Double { didSet { d.set(contextWarningLevel, forKey: "contextWarningLevel"); changed() } }
     var queueByDefault: Bool { didSet { d.set(queueByDefault, forKey: "queueByDefault"); changed() } }
     /// A queued message went out by itself: a quiet light in the notch (no sound, no notification).
     var queueAnimation: Bool { didSet { d.set(queueAnimation, forKey: "queueAnimation"); changed() } }
@@ -279,6 +295,12 @@ final class AppSettings {
     func setAction(_ action: IslandAction, for button: MouseButton) { mouseActions[button.rawValue] = action.rawValue }
     /// Hold this mouse button and move sideways over the island to switch tabs ("" = off).
     var mouseSwipeButton: String { didSet { d.set(mouseSwipeButton, forKey: "mouseSwipeButton"); changed() } }
+    /// What that hold-and-move switches: "chats" (the chat tabs while a chat shows, else the top tabs) or "tabs".
+    var mouseSwipeSwitches: String { didSet { d.set(mouseSwipeSwitches, forKey: "mouseSwipeSwitches"); changed() } }
+    /// Three-finger swipes over the open island, from a gesture app (MacSwiper), switch chat tabs instead of desktops.
+    var gestureAppSwipes: Bool { didSet { d.set(gestureAppSwipes, forKey: "gestureAppSwipes"); changed() } }
+    /// What those swipes switch: "tabs" (the top tabs) or "chats" (the open agent's chat tabs; on a web page, the top tabs).
+    var gestureSwipeSwitches: String { didSet { d.set(gestureSwipeSwitches, forKey: "gestureSwipeSwitches"); changed() } }
     /// Two-finger swipes: left/right on the top bar switch tabs; down on the notch opens; up on the top bar closes.
     var swipeTabs: Bool { didSet { d.set(swipeTabs, forKey: "swipeTabs"); changed() } }
     var swipeClose: Bool { didSet { d.set(swipeClose, forKey: "swipeClose"); changed() } }
@@ -294,7 +316,10 @@ final class AppSettings {
 
     func setEnabled(_ tab: WebTab, _ on: Bool) {
         if on { hiddenWebAppsRaw.removeAll { $0 == tab.id } }
-        else if !hiddenWebAppsRaw.contains(tab.id) { hiddenWebAppsRaw.append(tab.id) }
+        else if !hiddenWebAppsRaw.contains(tab.id) {
+            hiddenWebAppsRaw.append(tab.id)
+            customTabs.filter { $0.source == tab.id }.forEach(removeCustomTab)
+        }
     }
 
     /// Keys of features that no longer exist; deleted once so nothing stale lingers.
@@ -315,7 +340,7 @@ final class AppSettings {
             "selectedWebApp": WebTab.claude.id,
             "panelWidth": 800.0, "panelHeight": 600.0, "animationSpeed": 1.0, "cornerRadius": 22.0,
             "liquidGlass": false, "theme": "dark", "textScale": 1.0, "compactIndicator": false, "openAnimation": "island", "closeAnimation": "island",
-            "notifyWhenDone": false, "checkForUpdates": true, "claudeStatus": true, "finishSound": false, "claudeSuggestions": true, "queueByDefault": false, "queueAnimation": true, "finishSoundName": "Glass", "finishAnimation": true, "finishAnimationStyle": "glow", "reopenLastChat": true, "claudeTabNative": true, "claudeRemoteControl": true, "swipeTabs": true, "mouseSwipeButton": "wheel", "swipeClose": false, "tabAnimation": "slide",
+            "notifyWhenDone": false, "checkForUpdates": true, "claudeStatus": true, "finishSound": false, "claudeSuggestions": true, "agentNotes": true, "queueByDefault": false, "contextWarning": true, "notchProgressBars": true, "contextWarningLevel": 80.0, "queueAnimation": true, "finishSoundName": "Glass", "finishAnimation": true, "finishAnimationStyle": "glow", "reopenLastChat": true, "claudeTabNative": true, "claudeRemoteControl": true, "swipeTabs": true, "mouseSwipeButton": "wheel", "mouseSwipeSwitches": "tabs", "gestureAppSwipes": true, "gestureSwipeSwitches": "tabs", "swipeClose": false, "tabAnimation": "slide",
         ])
         launchAtLogin = d.bool(forKey: "launchAtLogin")
         showMenuBarIcon = d.bool(forKey: "showMenuBarIcon")
@@ -334,6 +359,7 @@ final class AppSettings {
         hiddenWebAppsRaw = d.stringArray(forKey: "hiddenWebApps") ?? (firstLaunch ? WebTab.builtIns.map(\.id) : [])
         panelWidth = d.double(forKey: "panelWidth")
         panelHeight = d.double(forKey: "panelHeight")
+        panelFullSize = d.bool(forKey: "panelFullSize")
         animationSpeed = d.double(forKey: "animationSpeed")
         cornerRadius = d.double(forKey: "cornerRadius")
         liquidGlass = d.bool(forKey: "liquidGlass")
@@ -344,8 +370,12 @@ final class AppSettings {
         checkForUpdates = d.bool(forKey: "checkForUpdates")
         claudeStatus = d.bool(forKey: "claudeStatus")
         finishSound = d.bool(forKey: "finishSound")
+        agentNotes = d.bool(forKey: "agentNotes")
         claudeSuggestions = d.bool(forKey: "claudeSuggestions")
         queueByDefault = d.bool(forKey: "queueByDefault")
+        contextWarning = d.bool(forKey: "contextWarning")
+        notchProgressBars = d.bool(forKey: "notchProgressBars")
+        contextWarningLevel = d.double(forKey: "contextWarningLevel")
         queueAnimation = d.bool(forKey: "queueAnimation")
         finishSoundName = d.string(forKey: "finishSoundName") ?? "Glass"
         finishAnimation = d.bool(forKey: "finishAnimation")
@@ -358,6 +388,9 @@ final class AppSettings {
         mouseActions = d.dictionary(forKey: "mouseActions") as? [String: String] ?? [:]
         swipeTabs = d.bool(forKey: "swipeTabs")
         mouseSwipeButton = d.string(forKey: "mouseSwipeButton") ?? "wheel"
+        mouseSwipeSwitches = d.string(forKey: "mouseSwipeSwitches") ?? "tabs"
+        gestureAppSwipes = d.bool(forKey: "gestureAppSwipes")
+        gestureSwipeSwitches = d.string(forKey: "gestureSwipeSwitches") ?? "tabs"
         swipeClose = d.bool(forKey: "swipeClose")
         let saved = d.data(forKey: "shortcuts").flatMap { try? JSONDecoder().decode([String: HotKeySpec].self, from: $0) }
         shortcuts = saved.map { Dictionary(uniqueKeysWithValues: $0.compactMap { k, v in IslandShortcut(rawValue: k).map { ($0, v) } }) }

@@ -79,7 +79,23 @@ nonisolated enum ClaudeHistory {
         var mode: String?
     }
 
-    static func load(_ url: URL, maxBytes: Int = 12_000_000) -> Loaded {
+    /// The record (its uuid) an answer on screen came from: entry ids are "<message id>-t<n>", its nth text.
+    static func record(of entry: String, in url: URL) -> String? {
+        guard let cut = entry.range(of: "-t", options: .backwards), let n = Int(entry[cut.upperBound...]) else { return nil }
+        let message = String(entry[..<cut.lowerBound])
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        var count = 0
+        for r in records(handle.readDataToEndOfFile(), dropFirst: false) where r["type"] as? String == "assistant" && r["isSidechain"] as? Bool != true {
+            guard let m = r["message"] as? [String: Any], m["id"] as? String == message else { continue }
+            count += (m["content"] as? [[String: Any]] ?? []).filter { $0["type"] as? String == "text" }.count
+            if count >= n { return r["uuid"] as? String }
+        }
+        return nil
+    }
+
+    /// `through`: only up to this record (its uuid), for a fork from the middle of a chat.
+    static func load(_ url: URL, maxBytes: Int = 12_000_000, through: String? = nil) -> Loaded {
         var loaded = Loaded()
         guard let handle = try? FileHandle(forReadingFrom: url) else { return loaded }
         defer { try? handle.close() }
@@ -95,6 +111,7 @@ nonisolated enum ClaudeHistory {
             let type = r["type"] as? String
             if (type == "user" || type == "assistant"), r["isSidechain"] as? Bool != true { leaf = id }
         }
+        if let through, byID[through] != nil { leaf = through }
         var chain: [[String: Any]] = []
         var seen: Set<String> = []
         var next = leaf
@@ -185,6 +202,7 @@ nonisolated enum ClaudeHistory {
                     let text = block["text"] as? String ?? ""
                     if !text.isEmpty { out.append(ChatEntry(id: "\(msgID)-t\(n)", kind: .agent, text: text)) }
                 case "tool_use" where (block["name"] as? String ?? "").hasSuffix("ccd_turn__wrap_up"):
+                    updatePlan(block) // the turn's done, so is its task list
                     // The Claude app's "next step" box: what's done, the question, and buttons that answer it.
                     let input = block["input"] as? [String: Any] ?? [:]
                     let replies = (input["actions"] as? [[String: Any]] ?? [])

@@ -14,6 +14,8 @@ struct IslandIndicator: Equatable {
     var title: String?
     /// Where opening the island takes you.
     var target: IslandTarget?
+    /// Just finished: shown for a moment over the bars.
+    var flash = false
 }
 
 /// A specific chat to jump to.

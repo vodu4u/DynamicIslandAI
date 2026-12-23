@@ -37,7 +37,7 @@ struct SettingsView: View {
     @Bindable var settings: AppSettings
     let codex: ChatStore
     let claude: ChatStore
-    @State var tab = 0
+    @ViewState var tab = 0
 
     private static let sections: [(title: String, symbol: String)] = [
         ("General", "gearshape"), ("Tabs & AI", "sparkles"), ("Notifications", "bell.badge"),
@@ -112,9 +112,25 @@ private struct TabsSettings: View {
                     .help("Working, done, or waiting for you — read from Claude Code's own session list, never changed.")
                 if settings.claudeStatus { ClaudeHooksRow() }
             }
+            Section("Chats") {
+                Toggle(isOn: $settings.agentNotes) {
+                    Text("Agents keep short project notes")
+                    Text("Chats here know they can write your tasks, stages and deadlines into ISLAND.md in the project's folder. You see it in Notes, under This project. Applies when a chat starts.")
+                }
+                Toggle(isOn: $settings.contextWarning) {
+                    Text("Warn when the context fills up")
+                    Text("Under the chat: how full it is, with a button to compact it (summarise the chat so far, so it can go on).")
+                }
+                if settings.contextWarning {
+                    LabeledContent("From") {
+                        Slider(value: $settings.contextWarningLevel, in: 50...95, step: 5)
+                        Text("\(Int(settings.contextWarningLevel)) %").monospacedDigit().frame(width: 64, alignment: .trailing)
+                    }
+                }
+            }
             Section("Your tabs") {
-                if settings.customTabs.isEmpty { Text("None yet").foregroundStyle(.secondary) }
-                ForEach(settings.customTabs) { tab in
+                if !settings.customTabs.contains(where: { $0.source == nil }) { Text("None yet").foregroundStyle(.secondary) }
+                ForEach(settings.customTabs.filter { $0.source == nil }) { tab in
                     LabeledContent(tab.title) {
                         Text(tab.agentCommand ?? tab.host).foregroundStyle(.secondary).lineLimit(1)
                         Button("Remove", role: .destructive) { settings.removeCustomTab(tab) }
@@ -150,7 +166,7 @@ private enum Access: String, CaseIterable, Identifiable {
 /// What happens when a chat finishes or needs you: sound and notch animation (island closed), macOS notifications.
 private struct NotificationSettings: View {
     @Bindable var settings: AppSettings
-    @State private var notifyBlocked = false
+    @ViewState private var notifyBlocked = false
 
     var body: some View {
         Form {
@@ -229,8 +245,15 @@ private struct ShortcutSettings: View {
                     Text("Off").tag("")
                     ForEach(MouseButton.allCases) { Text($0.title.replacingOccurrences(of: " (click)", with: "")).tag($0.rawValue) }
                 } label: {
-                    Text("Hold and move left or right to switch tabs")
-                    Text("A click without moving still does the button's action above. Another app that already uses this button (e.g. LinearMouse) may catch it first.")
+                    Text("Hold and move left or right to switch")
+                    Text("A click without moving still does the button's action above. Another app that already uses this button (e.g. LinearMouse) may catch it first; MacSwiper hands it on to the island.")
+                }
+                if !settings.mouseSwipeButton.isEmpty {
+                    Picker("Swipes switch", selection: $settings.mouseSwipeSwitches) {
+                        Text("Top tabs").tag("tabs")
+                        Text("Chat tabs in the agent").tag("chats")
+                    }
+                    .help("Top tabs: AIs among AIs, web pages among web pages. Chat tabs: the open agent's chat tabs (on a web page, the top tabs).")
                 }
             } header: { Text("Mouse · over the island") } footer: {
                 Text("Right-click a tab to reload or close it.").font(.caption).foregroundStyle(.secondary)
@@ -242,11 +265,29 @@ private struct ShortcutSettings: View {
                 }
                 Toggle("Swipe up on the top bar to close the island", isOn: $settings.swipeClose)
             } header: { Text("Trackpad · two fingers") }
+            Section {
+                Toggle(isOn: $settings.gestureAppSwipes) {
+                    Text("Over the open island, switch tabs instead of desktops")
+                    Text("Needs MacSwiper, which catches the swipe. Anywhere else it still switches desktops.")
+                }
+                if settings.gestureAppSwipes {
+                    Picker(selection: $settings.gestureSwipeSwitches) {
+                        Text("Top tabs").tag("tabs")
+                        Text("Chat tabs in the agent").tag("chats")
+                    } label: {
+                        Text("Swipes switch")
+                        Text("Top tabs: AIs among AIs, web pages among web pages. Chat tabs: the open agent's chat tabs (on a web page, the top tabs).")
+                    }
+                }
+            } header: { Text("Trackpad · three fingers") }
             Button("Restore defaults") {
                 settings.shortcuts = IslandShortcut.defaults
                 settings.hotKey = .default
                 settings.mouseActions = [:]
                 settings.mouseSwipeButton = "wheel"
+                settings.mouseSwipeSwitches = "tabs"
+                settings.gestureAppSwipes = true
+                settings.gestureSwipeSwitches = "tabs"
                 settings.swipeTabs = true
                 settings.swipeClose = false
             }
@@ -262,7 +303,7 @@ private struct ShortcutSettings: View {
 
 private struct GeneralSettings: View {
     @Bindable var settings: AppSettings
-    @State private var loginError: String?
+    @ViewState private var loginError: String?
 
     var body: some View {
         Form {
@@ -361,7 +402,7 @@ private struct AppearanceSettings: View {
                 Toggle("Liquid Glass panel (macOS 26)", isOn: $settings.liquidGlass)
                 Toggle("Compact status indicator", isOn: $settings.compactIndicator)
             } header: { Text("Island") } footer: {
-                Text("Resize the island by dragging its left, right or bottom edge.").font(.caption).foregroundStyle(.secondary)
+                Text("Resize the island by dragging its left, right or bottom edge. Double-click the edge for full size; again to go back.").font(.caption).foregroundStyle(.secondary)
             }
             Section("Animations") {
                 // One style for opening and closing: closing plays it backwards.
@@ -378,6 +419,10 @@ private struct AppearanceSettings: View {
                 Button("Preview") { NotificationCenter.default.post(name: .previewIslandAnimation, object: nil) }
             }
             Section("Where it shows") {
+                Toggle(isOn: $settings.notchProgressBars) {
+                    Text("Progress bars for answers")
+                    Text("In the closed notch: a bar per chat at work, filling as the answer goes.")
+                }
                 Toggle("Over full-screen apps", isOn: $settings.showInFullscreen)
                 Toggle("In screenshots & screen recordings", isOn: $settings.showInScreenshots)
             }
@@ -396,8 +441,8 @@ private struct AppearanceSettings: View {
 }
 
 private struct PrivacySettings: View {
-    @State private var confirmSignOut = false
-    @State private var done = false
+    @ViewState private var confirmSignOut = false
+    @ViewState private var done = false
 
     var body: some View {
         Form {
@@ -441,9 +486,9 @@ private struct PrivacySettings: View {
 /// Rarely needed, so it stays folded.
 /// Claude Code's hooks as the status source: asks first, says exactly what goes into settings.json.
 private struct ClaudeHooksRow: View {
-    @State private var on = ClaudeHooks.isInstalled
-    @State private var asking = false
-    @State private var error: String?
+    @ViewState private var on = ClaudeHooks.isInstalled
+    @ViewState private var asking = false
+    @ViewState private var error: String?
 
     var body: some View {
         Toggle(isOn: Binding(get: { on }, set: { want in want ? (asking = true) : change(false) })) {
@@ -479,8 +524,8 @@ private struct ClaudeHooksRow: View {
 }
 
 private struct SessionImportRow: View {
-    @State private var site = SessionImport.Service.claude.host
-    @State private var other = ""
+    @ViewState private var site = SessionImport.Service.claude.host
+    @ViewState private var other = ""
     private static let otherTag = "other"
 
     private var service: SessionImport.Service? {
@@ -536,8 +581,8 @@ private struct ShortcutRow: View {
 /// Click, then press the new shortcut (must include ⌘, ⌥ or ⌃).
 struct HotKeyRecorder: View {
     @Binding var spec: HotKeySpec
-    @State private var recording = false
-    @State private var monitor: Any?
+    @ViewState private var recording = false
+    @ViewState private var monitor: Any?
 
     var body: some View {
         Button(recording ? "Press shortcut…" : spec.displayString) {

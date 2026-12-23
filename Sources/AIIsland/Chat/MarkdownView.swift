@@ -94,19 +94,48 @@ private nonisolated struct ChatLiveKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+/// What ⌘F looks for in a chat; `current`: this message has the match being shown.
+nonisolated struct ChatSearch: Equatable {
+    var query: String
+    var current: Bool
+}
+
+extension EnvironmentValues {
+    var chatSearch: ChatSearch? {
+        get { self[ChatSearchKey.self] }
+        set { self[ChatSearchKey.self] = newValue }
+    }
+}
+
+private nonisolated struct ChatSearchKey: EnvironmentKey {
+    static let defaultValue: ChatSearch? = nil
+}
+
 /// Opens a link from a reply: web pages in the browser, files on this Mac in their app.
 enum LinkOpener {
     static func open(_ url: URL, folder: String) -> OpenURLAction.Result {
-        if ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") { return .systemAction }
+        if ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") { leave(for: url); return .handled }
         guard let file = file(for: url, folder: folder) else { NSSound.beep(); return .handled }
+        if file == ProjectNotes.file(in: folder) {
+            NotificationCenter.default.post(name: .aiislandOpenProjectNotes, object: url.fragment(percentEncoded: false) ?? "")
+            return .handled
+        }
         // A link only shows files; it never launches a program or script.
         let type = (try? file.resourceValues(forKeys: [.contentTypeKey]))?.contentType
         let runs = type.map { $0.conforms(to: .application) || $0.conforms(to: .executable) || $0.conforms(to: .shellScript) || $0.conforms(to: .script) } ?? false
             || ["command", "tool", "terminal", "workflow", "scpt", "pkg", "dmg"].contains(file.pathExtension.lowercased())
             || (!file.hasDirectoryPath && FileManager.default.isExecutableFile(atPath: file.path))
-        if runs { NSWorkspace.shared.activateFileViewerSelecting([file]) } else { NSWorkspace.shared.open(file) }
+        if runs { NSWorkspace.shared.activateFileViewerSelecting([file]); hideIsland() } else { leave(for: file) }
         return .handled
     }
+
+    /// Opens something in another app, and the island gets out of its way (pinned or not).
+    static func leave(for url: URL) {
+        NSWorkspace.shared.open(url)
+        hideIsland()
+    }
+
+    private static func hideIsland() { NotificationCenter.default.post(name: .aiislandOpenedInApp, object: nil) }
 
     /// "/a/b.lua", "file:///a/b.lua", "docs/x.md#part", "b.lua:12" → the existing file.
     static func file(for url: URL, folder: String) -> URL? {
@@ -144,7 +173,7 @@ private final class LinkSpots {
 struct InlineText: View {
     let text: String
     init(_ text: String) { self.text = text }
-    @State private var links = LinkSpots()
+    @ViewState private var links = LinkSpots()
 
     var body: some View {
         let parsed = MiniMarkdown.parsed(text)
@@ -163,11 +192,9 @@ struct InlineText: View {
                 switch phase {
                 case .active(let point):
                     let over = links.rects.contains { $0.insetBy(dx: -1, dy: -2).contains(point) }
-                    if over { NSCursor.pointingHand.set() } else if links.hand { NSCursor.arrow.set() }
-                    links.hand = over
+                    if over != links.hand { links.hand = over; Pointer.shared.claimHand(over, by: links) }
                 case .ended:
-                    if links.hand { NSCursor.arrow.set() }
-                    links.hand = false
+                    if links.hand { links.hand = false; Pointer.shared.claimHand(false, by: links) }
                 }
             }
         } else {
@@ -327,7 +354,7 @@ private struct MarkdownTable: View {
 
     var body: some View {
         let columns = rows.map(\.count).max() ?? 0
-        ScrollView(.horizontal, showsIndicators: false) {
+        SideScroll {
             Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
                     GridRow {
@@ -353,8 +380,8 @@ private struct MarkdownTable: View {
 private struct AnswerPicture: View {
     let path: String
     @Environment(\.chatFolder) private var folder
-    @State private var image: NSImage?
-    @State private var failed = false
+    @ViewState private var image: NSImage?
+    @ViewState private var failed = false
 
     private var url: URL? {
         if let web = URL(string: path), let scheme = web.scheme, ["http", "https"].contains(scheme) { return web }
@@ -418,6 +445,7 @@ private struct SelectableMarkdown: NSViewRepresentable, Equatable {
     @Environment(\.chatFolder) private var folder
     @Environment(\.colorScheme) private var scheme
     @Environment(\.chatLive) private var live
+    @Environment(\.chatSearch) private var search
 
     nonisolated static func == (a: Self, b: Self) -> Bool { a.blocks == b.blocks && a.fill == b.fill }
 
@@ -457,7 +485,9 @@ private struct SelectableMarkdown: NSViewRepresentable, Equatable {
             // Written while the chat is open: what's new fades in, as the answer streams.
             if live { view.fadeIn(after: old) }
             view.invalidateIntrinsicContentSize()
+            view.search = nil // marks again below
         }
+        if view.search != search { view.search = search }
     }
 
     private static let built: NSCache<NSString, NSAttributedString> = {
@@ -468,21 +498,12 @@ private struct SelectableMarkdown: NSViewRepresentable, Equatable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: MarkdownTextView, context: Context) -> CGSize? {
         let width = max(40, proposal.width ?? 600)
-        guard let container = view.textContainer, let layout = view.layoutManager else { return nil }
-        container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
-        // Measuring is most of what showing a chat costs. The same text at the same width measures the same,
-        // so only the measuring is skipped; wrapping and frame are set as always.
+        // Measuring is most of what showing a chat costs. The same text at the same width measures the same.
         let key = view.measureKey(width: width, fill: fill)
-        let size: CGSize
-        if let key, let known = Self.sizes.object(forKey: key) {
-            size = known.sizeValue
-        } else {
-            layout.ensureLayout(for: container)
-            let used = layout.usedRect(for: container)
-            size = CGSize(width: fill ? width : min(width, ceil(used.width)), height: ceil(used.height))
-            if let key { Self.sizes.setObject(NSValue(size: size), forKey: key) }
-        }
-        if view.frame.size != size { view.setFrameSize(size) }
+        if let key, let known = Self.sizes.object(forKey: key) { return known.sizeValue }
+        let used = view.measure(at: width)
+        let size = CGSize(width: fill ? width : min(width, ceil(used.width)), height: ceil(used.height))
+        if let key { Self.sizes.setObject(NSValue(size: size), forKey: key) }
         return size
     }
 
@@ -497,9 +518,7 @@ private struct SelectableMarkdown: NSViewRepresentable, Equatable {
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
             let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
             guard let url else { return false }
-            // Web links open in the browser; links to files go through the same checks as elsewhere.
-            if ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") { NSWorkspace.shared.open(url) }
-            else { _ = LinkOpener.open(url, folder: folder) }
+            _ = LinkOpener.open(url, folder: folder)
             return true
         }
     }
@@ -517,6 +536,58 @@ final class MarkdownTextView: NSTextView {
     }
     override var acceptsFirstResponder: Bool { true }
 
+    /// Lines always wrap at the width the text is shown at.
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        if size.width > 0 { wrap(at: size.width) }
+    }
+
+    private func wrap(at width: CGFloat) {
+        guard let textContainer, textContainer.containerSize.width != width else { return }
+        textContainer.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+        needsDisplay = true
+    }
+
+    /// The room the text takes at a width. SwiftUI also asks about widths it won't use: those are measured on a copy.
+    /// Measured on the text on screen, it stayed wrapped at the width tried (more lines than it had room for, running
+    /// into the buttons below), and could give the height of the width before.
+    func measure(at width: CGFloat) -> NSSize {
+        guard let textContainer, let layoutManager, let textStorage else { return .zero }
+        if textContainer.containerSize.width == width {
+            layoutManager.ensureLayout(for: textContainer)
+            return layoutManager.usedRect(for: textContainer).size
+        }
+        let copy = NSTextStorage(attributedString: textStorage), layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        copy.addLayoutManager(layout)
+        layout.ensureLayout(for: container)
+        return layout.usedRect(for: container).size
+    }
+
+    // MARK: ⌘F
+
+    /// Matches are marked (the message being shown in a stronger colour); not part of the text, so copying is unchanged.
+    var search: ChatSearch? = nil {
+        didSet {
+            guard let layout = layoutManager, let storage = textStorage else { return }
+            let all = NSRange(location: 0, length: storage.length)
+            layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: all)
+            guard let search, search.query.trimmingCharacters(in: .whitespaces).count >= 2 else { return }
+            let text = storage.string as NSString
+            let color = search.current ? NSColor.systemYellow.withAlphaComponent(0.55) : NSColor.systemYellow.withAlphaComponent(0.22)
+            var from = 0
+            while from < text.length {
+                let r = text.range(of: search.query.trimmingCharacters(in: .whitespaces), options: [.caseInsensitive, .diacriticInsensitive],
+                                   range: NSRange(location: from, length: text.length - from))
+                guard r.location != NSNotFound, r.length > 0 else { break }
+                layout.addTemporaryAttribute(.backgroundColor, value: color, forCharacterRange: r)
+                from = NSMaxRange(r)
+            }
+        }
+    }
+
     // MARK: Fading in new text
 
     private struct Fade { var range: NSRange; let start: CFTimeInterval }
@@ -528,6 +599,8 @@ final class MarkdownTextView: NSTextView {
     /// it's drawn, so nothing new shows at full strength first.
     func fadeIn(after old: String) {
         guard let storage = textStorage, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        // Behind another tab or chat nobody sees it. (Not laid out yet: it may be about to show.)
+        if window != nil, !bounds.isEmpty, isHiddenOrHasHiddenAncestor || visibleRect.isEmpty { applyFades(); return }
         let new = storage.string as NSString
         let oldNS = old as NSString
         var common = 0
@@ -573,7 +646,10 @@ final class MarkdownTextView: NSTextView {
 
     /// Right-click on a link to a file: what the Claude app offers (attach, copy, open in, show in Finder).
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard let file = fileLink(at: convert(event.locationInWindow, from: nil)) else { return super.menu(for: event) }
+        let point = convert(event.locationInWindow, from: nil)
+        guard let file = fileLink(at: point) else {
+            return super.menu(for: event)
+        }
         let menu = NSMenu()
         menu.addItem(action("Attach to message") { NotificationCenter.default.post(name: .aiislandAttachPicture, object: [file]) })
         let copy = NSMenuItem(title: "Copy", action: nil, keyEquivalent: "")
@@ -735,7 +811,13 @@ enum MarkdownText {
                 piece = "\u{2009}" + piece + "\u{2009}"
             }
             if intent.contains(.strikethrough) { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
-            if let link = run.link { attrs[.link] = link }
+            if let link = run.link {
+                // A Markdown link to a file in the chat's folder ("[a.blend](models/a.blend)"): the file itself,
+                // so it opens and right-clicks like one (Show in Finder, Open in…), not as a web address.
+                // The project's notes stay as written, with the heading they name.
+                let file = LinkOpener.file(for: link, folder: folder)
+                attrs[.link] = file == nil || file == ProjectNotes.file(in: folder) ? link : file
+            }
             attrs[.font] = f
             out.append(NSAttributedString(string: piece, attributes: attrs))
         }
@@ -756,4 +838,9 @@ private final class MenuAction: NSObject {
     let run: () -> Void
     init(_ run: @escaping () -> Void) { self.run = run }
     @objc func fire() { run() }
+}
+
+extension Notification.Name {
+    /// A link to the project's notes was clicked; the object is the heading ("" for the top).
+    static let aiislandOpenProjectNotes = Notification.Name("aiisland.openProjectNotes")
 }

@@ -59,7 +59,9 @@ final class IslandPanel: NSPanel {
             case (14, false): field.wrap("`"); return true            // E
             case (26, true): field.toggleList(numbered: true); return true  // ⇧7
             case (28, true): field.toggleList(numbered: false); return true // ⇧8
+            case (40, false) where field is NotesTextView: (field as? NotesTextView)?.addLink(); return true // K
             case (7, true) where field is NotesTextView: field.toggleStrikethroughMarkdown(nil); return true // ⇧X
+            case (37, true) where field is NotesTextView: (field as? NotesTextView)?.toggleCheckmark(nil); return true // ⇧L
             case (36, false) where field is ComposerTextView:                                                  // ↩
                 (field as? ComposerTextView)?.coordinator?.parent.onQueue(); return true
             default: break
@@ -107,4 +109,6 @@ final class IslandContainerView: NSView {
 
 extension Notification.Name {
     static let aiislandNewChat = Notification.Name("aiislandNewChat")
+    /// A chat was handed to its own app (Claude, ChatGPT): the island gets out of its way.
+    static let aiislandOpenedInApp = Notification.Name("aiislandOpenedInApp")
 }

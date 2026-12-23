@@ -29,10 +29,11 @@ and when it closes your keystrokes go straight back to where you were.
   closes with <kbd>Esc</kbd>, a click outside or when the cursor leaves.
 - **One click between AIs** — native **Claude Code** and **Codex** tabs (or the claude.ai web app, if you
   prefer), and any site you add with **+** (e.g. Discord); each stays signed in and keeps its page while you switch.
+  Links to other sites open in small tabs beside the page they came from.
 - **Claude Code on this Mac** — the same chat screen as Codex, running the Claude Code that comes with the
   Claude app, signed in with its account: your Claude Code chats grouped by project, streaming replies,
   approvals for commands and edits, Claude's questions, Ask / Accept edits / Plan / Full access modes,
-  model and effort pickers, queue, stop and fork, 5-hour and weekly limits, context usage. Chats stay Claude
+  model and effort pickers, queue, stop, forks from any message, 5-hour and weekly limits, context usage. Chats stay Claude
   Code's own, so they also show up in the Claude app and `claude --resume`.
 - **Codex on this Mac** — chats grouped by project folder, running Codex locally in your project with your
   ChatGPT account (via the official `codex app-server`): diffs of every edited file, model / reasoning /
@@ -58,9 +59,10 @@ and when it closes your keystrokes go straight back to where you were.
   notch. Optional macOS notifications.
 - **Update check** — once a day AI Island asks GitHub for the latest release and offers its page (can be turned
   off in Settings; nothing is downloaded or sent).
-- **Notes beside the chat** — a notebook panel with checklists, strikethrough for done tasks (right-click or
-  <kbd>⇧</kbd><kbd>⌘</kbd><kbd>X</kbd>) and pictures (click one to see it over the whole island), saved as plain
-  Markdown in Documents.
+- **Notes beside the chat** — a notebook panel with checklists, headings, links, lists and pictures (right-click for
+  all of them), saved as plain Markdown in Documents. Drag a picture, link or file from it into a chat.
+- **Project notes** — a project can have its own short notes, `ISLAND.md` in its folder, shown under *This project*.
+  The AI working there can write your tasks and deadlines into it and link to them (can be turned off).
 - **Engine and MCP status** — a Roblox Studio or Unity icon appears while the engine is open; hover it for every
   MCP server your AI apps use and who it's running for, plus Rojo.
 - **Your way to switch** — keyboard shortcuts, mouse buttons, two-finger swipes over the island; every one can

@@ -51,7 +51,9 @@ final class ClaudeBackend: ChatBackend {
     private var sessions: [String: Session] = [:]
     private var folders: [String: String] = [:]
     /// Forks not yet saved by Claude Code: new chat → the chat it continues.
-    private var forkedFrom: [String: String] = [:]
+    private var forkedFrom: [String: ForkPoint] = [:]
+    /// Where a fork continues from: a chat, and the record in it the fork ends with (nil: all of it).
+    private struct ForkPoint { var thread: String; var record: String? }
     /// Permission prompts: approval id → (chat, tool input, suggested rules).
     private var prompts: [String: (thread: String, input: [String: Any], suggestions: Any?)] = [:]
     private var models: [ChatModel] = []
@@ -74,14 +76,32 @@ final class ClaudeBackend: ChatBackend {
         let folder = Self.idleFolder
         defer { p.stop() }
         let reply = try await p.start(in: folder, arguments: [])
-        models = (reply["models"] as? [[String: Any]] ?? []).compactMap { m in
-            guard let id = m["value"] as? String else { return nil }
-            return ChatModel(id: id, name: m["displayName"] as? String ?? id, efforts: m["supportedEffortLevels"] as? [String] ?? [],
-                             defaultEffort: nil, isDefault: id == "default")
-        }
+        models = Self.models(reply["models"] as? [[String: Any]] ?? [])
         accountInfo = reply["account"] as? [String: Any]
         if let usage = try? await p.control(["subtype": "get_usage"]) { applyUsage(usage) }
         checked = Date()
+    }
+
+    /// As the Claude app shows them: the newest of each family (Opus, Fable, Sonnet, Haiku), and earlier ones under
+    /// "More models". "Default" isn't one of its own: it's the model it stands for.
+    static func models(_ list: [[String: Any]]) -> [ChatModel] {
+        let standard = list.first { $0["value"] as? String == "default" }?["resolvedModel"] as? String
+        var families = Set<String>(), out: [ChatModel] = []
+        for m in list {
+            guard let id = m["value"] as? String, id != "default" || standard == nil else { continue }
+            let name = m["displayName"] as? String ?? id, resolved = m["resolvedModel"] as? String
+            let first = families.insert(name.components(separatedBy: " ")[0]).inserted
+            out.append(ChatModel(id: id, name: name, efforts: m["supportedEffortLevels"] as? [String] ?? [], defaultEffort: nil,
+                                 isDefault: id == "default" || (resolved != nil && resolved == standard && !out.contains { $0.isDefault }),
+                                 resolved: resolved, older: m["overflow"] as? Bool == true || !first))
+        }
+        return out
+    }
+
+    /// The model a chat's last reply came from ("claude-opus-5-5"): that very version if it's offered, not just its family.
+    static func match(_ model: String, in models: [ChatModel]) -> ChatModel? {
+        models.first { $0.resolved == model } ?? models.first { $0.resolved.map(model.hasPrefix) == true && !$0.older }
+            ?? models.first { $0.id != "default" && !$0.id.contains("-") && model.contains($0.id) }
     }
 
     /// Where account checks run: an empty folder of AI Island's own.
@@ -211,10 +231,10 @@ final class ClaudeBackend: ChatBackend {
     }
 
     func loadHistory(_ id: String) async -> Bool {
-        let source = forkedFrom[id] ?? id
+        let source = forkedFrom[id]?.thread ?? id, through = forkedFrom[id]?.record
         let found: (url: URL, loaded: ClaudeHistory.Loaded)? = await Task.detached {
             guard let url = ClaudeHistory.file(for: id) ?? ClaudeHistory.file(for: source) else { return nil }
-            return (url, ClaudeHistory.load(url))
+            return (url, ClaudeHistory.load(url, through: through))
         }.value
         guard let store else { return false }
         store.showHistory(id, found?.loaded.mapper.entries ?? [])
@@ -223,7 +243,7 @@ final class ClaudeBackend: ChatBackend {
         guard let found else { return true }
         // New messages go on in this chat's model and mode (as in the Claude app).
         if let model = found.loaded.model,
-           let match = store.models.first(where: { $0.id != "default" && model.contains($0.id) }) { store.modelID = match.id }
+           let match = Self.match(model, in: store.models) { store.setChatModel(id, match.id) }
         if let mode = found.loaded.mode, info.permissions.contains(where: { $0.id == mode }) { store.permissionID = mode }
         if found.url.deletingPathExtension().lastPathComponent == id { follow(id, found.url, found.loaded) }
         return true
@@ -344,7 +364,10 @@ final class ClaudeBackend: ChatBackend {
     }
 
     private func answerRemote(_ approval: ChatApproval, _ answer: ChatAnswer, values: [String: String]) {
-        guard answer != .decline else { hiddenQuestions.insert(approval.requestID); return }
+        // Hidden while it's being sent too: the page takes a few seconds, and meanwhile the chat's history still shows
+        // the question open, which put the card right back (it looked as if the click did nothing, Dec 2026).
+        hiddenQuestions.insert(approval.requestID)
+        guard answer != .decline else { return }
         let thread = approval.threadID
         let answers: [[String: Any]] = approval.fields.map { f in
             let v = (values[f.id] ?? f.initial).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -358,10 +381,15 @@ final class ClaudeBackend: ChatBackend {
             if bridge == nil { bridge = await Task.detached { ClaudeAppChats.record(for: thread) }.value?.bridge }
             guard let bridge else {
                 store.appendError(thread, "Not sent: turn on Remote Control for this chat in the Claude app to answer from here.")
+                self.hiddenQuestions.remove(approval.requestID)
+                if let url = ClaudeHistory.file(for: thread) { await self.showRemoteQuestion(thread, url) }
                 return
             }
-            do { try await RemoteControlSender.shared.answer(answers, bridge: bridge) }
-            catch {
+            do {
+                try await RemoteControlSender.shared.answer(answers, bridge: bridge)
+                Logger(subsystem: "local.aiisland.app", category: "claude").notice("Remote question answered")
+            } catch {
+                Logger(subsystem: "local.aiisland.app", category: "claude").error("Remote question not answered: \(error.localizedDescription, privacy: .public)")
                 store.appendError(thread, "Not sent: \(error.localizedDescription) Answer it in the Claude app.")
                 self.hiddenQuestions.remove(approval.requestID)
                 if let url = ClaudeHistory.file(for: thread) { await self.showRemoteQuestion(thread, url) } // back, to try again
@@ -375,11 +403,20 @@ final class ClaudeBackend: ChatBackend {
         return ChatThread(id: id, title: "New chat", cwd: folder.path, updatedAt: Date())
     }
 
-    func fork(_ thread: String) async -> ChatThread? {
+    func fork(_ thread: String, through entry: String?) async -> ChatThread? {
         guard let cwd = folders[thread] else { return nil }
+        // A fork of a fork nothing was sent to yet: from the same chat.
+        var point = forkedFrom[thread] ?? ForkPoint(thread: thread)
+        if let entry {
+            let source = point.thread
+            guard let record = await Task.detached(operation: {
+                ClaudeHistory.file(for: source).flatMap { ClaudeHistory.record(of: entry, in: $0) }
+            }).value else { return nil }
+            point.record = record
+        }
         let id = UUID().uuidString.lowercased()
         folders[id] = cwd
-        forkedFrom[id] = thread
+        forkedFrom[id] = point
         let title = store?.threads.first { $0.id == thread }?.title ?? "New chat"
         return ChatThread(id: id, title: title, cwd: cwd, updatedAt: Date())
     }
@@ -402,11 +439,13 @@ final class ClaudeBackend: ChatBackend {
         if let effort = message.effort { args += ["--effort", effort] }
         args += ["--permission-mode", message.permission]
         if AppSettings.shared.claudeSuggestions { args.append("--prompt-suggestions") } // what you'll likely write next
+        if let notes = ProjectNotes.instructions(cwd) { args += ["--append-system-prompt", notes] }
         let saved = await Task.detached { ClaudeHistory.file(for: thread) != nil }.value
         if saved {
             args += ["--resume", thread]
         } else if let source = forkedFrom[thread] {
-            args += ["--resume", source, "--fork-session", "--session-id", thread]
+            args += ["--resume", source.thread, "--fork-session", "--session-id", thread]
+            if let record = source.record { args += ["--resume-session-at", record] }
         } else {
             args += ["--session-id", thread]
         }

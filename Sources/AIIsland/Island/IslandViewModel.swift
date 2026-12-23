@@ -17,6 +17,8 @@ final class IslandViewModel {
     /// What the wings show. Keeps the last non-empty indicator so it can fade out before the wings
     /// retract (instead of being removed instantly).
     var shownIndicator = IslandIndicator()
+    /// The chats at work (and finished unseen), as upright bars beside the notch.
+    var notchBars: [NotchBar] = []
     /// Fades the wing content in after the wings grow and out before they retract.
     var wingContentVisible = false
     var transitionStyle: IslandAnimation = .island
@@ -26,6 +28,8 @@ final class IslandViewModel {
     var liveTabs: Set<String> = []
     /// A notebook picture shown over the whole island.
     var viewedImage: URL?
+    /// The pictures around it (the chat's or the notebook's), for ← → in the viewer.
+    var viewedGallery: [URL] = []
     /// The "done" feedback of the closed notch: scale from the top (x and y, for the liquid wobble),
     /// a shift, the coloured light (0…1), and the running dot's place on the outline (0…1).
     var finishScale = CGSize(width: 1, height: 1)

@@ -12,6 +12,10 @@ struct ComposerField: NSViewRepresentable {
     var placeholder: String
     /// Settings → Text size (read by the parent, so a change redraws the field).
     var scale: CGFloat = ChatTheme.scale
+    /// The box grows with the text up to this, then scrolls.
+    var maxHeight: CGFloat = ComposerGrip.standard
+    /// The text's own height, reported up to the standard limit (more makes no difference).
+    var onMeasure: (CGFloat) -> Void = { _ in }
     /// Bump to put the cursor in the field.
     var focusToken: Int
     var onSubmit: () -> Void
@@ -72,6 +76,10 @@ struct ComposerField: NSViewRepresentable {
             DraftStyle.apply(to: tv)
             DispatchQueue.main.async { context.coordinator.recalcHeight(tv) }
         }
+        if context.coordinator.lastMaxHeight != maxHeight {
+            context.coordinator.lastMaxHeight = maxHeight
+            DispatchQueue.main.async { context.coordinator.limitChanged(tv) }
+        }
         if tv.string != text {
             context.coordinator.undo.removeAllActions() // its steps would point at text that's gone
             tv.string = text
@@ -95,6 +103,7 @@ struct ComposerField: NSViewRepresentable {
         var parent: ComposerField
         var lastFocusToken = 0
         var lastScale = ChatTheme.scale
+        var lastMaxHeight = ComposerGrip.standard
         /// The field's own undo history. Shared with the window's, a web page's ⌘Z could replay these
         /// steps against text that has since changed — which crashed the app.
         let undo = UndoManager()
@@ -155,7 +164,8 @@ struct ComposerField: NSViewRepresentable {
             lm.ensureLayout(for: tc)
             guard tc.size.width > 20 else { return } // not laid out yet: no width to measure against
             let h = ceil(lm.usedRect(for: tc).height + tv.textContainerInset.height * 2)
-            var clamped = min(max(h, 22), 160)
+            parent.onMeasure(min(h, ComposerGrip.standard))
+            var clamped = min(max(h, 22), max(22, parent.maxHeight))
             guard abs(parent.height - clamped) > 0.5 else { return }
             // Swinging back to the height of a moment ago (anything whose width depends on the height, like a
             // scroller, can make it flip every frame): stay at the taller one.
@@ -166,6 +176,12 @@ struct ComposerField: NSViewRepresentable {
             } else { flips = 0 }
             previousHeight = (parent.height, now)
             if abs(parent.height - clamped) > 0.5 { parent.height = clamped }
+        }
+        /// Dragged taller or shorter: going back and forth is meant here, not the flip guarded against above.
+        func limitChanged(_ tv: NSTextView) {
+            previousHeight = nil
+            flips = 0
+            recalcHeight(tv)
         }
         private var previousHeight: (CGFloat, Date)?
         private var flips = 0
@@ -179,7 +195,7 @@ struct ComposerField: NSViewRepresentable {
 /// The field's frame as SwiftUI lays it out. Owns the cursor: an I-beam over the whole field.
 /// Tracking areas don't fire reliably inside the island's masked, non-activating panel, so the
 /// pointer is followed with event monitors instead (BackgroundCursor lets an inactive app set it).
-final class ComposerScrollView: NSScrollView {
+final class ComposerScrollView: NSScrollView, PointerCursorOwner {
     private var measuredWidth: CGFloat = 0
 
     /// Always the thin overlay scroller: a classic one takes width from the text, the text wraps onto
@@ -212,37 +228,21 @@ final class ComposerScrollView: NSScrollView {
         }
     }
 
-    private var monitors: [Any] = []
-    private var showingIBeam = false
-
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        monitors.forEach(NSEvent.removeMonitor)
-        monitors = []
         guard window != nil else { return }
         remeasure()
-        let types: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp]
-        if let local = NSEvent.addLocalMonitorForEvents(matching: types, handler: { [weak self] event in
-            self?.updateCursor()
-            return event
-        }) { monitors.append(local) }
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: types, handler: { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateCursor() }
-        }) { monitors.append(global) }
+        Pointer.shared.register(self)
     }
 
-    private func updateCursor() {
-        guard let window, window.isVisible, !isHiddenOrHasHiddenAncestor else { return }
-        let inside = window.convertToScreen(convert(bounds, to: nil)).contains(NSEvent.mouseLocation)
-            && NSEvent.pressedMouseButtons == 0
-        if inside {
-            // Over a picture in the notebook: it opens on click.
-            ((documentView as? NotesTextView)?.cursor(atScreen: NSEvent.mouseLocation) ?? .iBeam).set()
-            showingIBeam = true
-        } else if showingIBeam {
-            NSCursor.arrow.set()
-            showingIBeam = false
+    /// The I-beam over the field (the hand over a notebook picture or checkbox).
+    func pointerCursor(atScreen point: NSPoint) -> NSCursor? {
+        guard let window, window.isVisible, !isHiddenOrHasHiddenAncestor,
+              window.convertToScreen(convert(bounds, to: nil)).contains(point) else {
+            (documentView as? NotesTextView)?.pointerLeft()
+            return nil
         }
+        return (documentView as? NotesTextView)?.cursor(atScreen: point) ?? .iBeam
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

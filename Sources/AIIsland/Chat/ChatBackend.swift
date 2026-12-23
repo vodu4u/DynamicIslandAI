@@ -65,8 +65,8 @@ protocol ChatBackend: AnyObject {
     /// Starts a turn, or adds to the running one. Throws if it wasn't sent.
     func send(_ message: ChatMessage, to thread: String) async throws
     func interrupt(_ thread: String) async
-    /// A new chat with this one's history.
-    func fork(_ thread: String) async -> ChatThread?
+    /// A new chat with this one's history: all of it, or up to and including the answer `through`.
+    func fork(_ thread: String, through entry: String?) async -> ChatThread?
     func answer(_ approval: ChatApproval, _ answer: ChatAnswer, values: [String: String])
     func rename(_ thread: String, to name: String) async
     func delete(_ thread: String) async
@@ -80,6 +80,8 @@ protocol ChatBackend: AnyObject {
     var canMoveFolder: Bool { get }
     /// Moves a chat to another folder: its next steps run there. `trusted`: you agreed to let the AI work in it.
     func moveFolder(_ thread: String, to folder: URL, trusted: Bool) async -> FolderMove
+    /// Compacts the chat's context (a summary of it so far replaces the history). False if the engine can't here.
+    func compact(_ thread: String) async -> Bool
 }
 
 /// What moving a chat to another folder did.
@@ -92,6 +94,7 @@ enum FolderMove {
 
 extension ChatBackend {
     var canMoveFolder: Bool { false }
+    func compact(_ thread: String) async -> Bool { false }
     /// The chat's saved text on disk, if the engine keeps one (to find its folder again by the files it names).
     func transcript(_ thread: String) -> URL? { nil }
     func moveFolder(_ thread: String, to folder: URL, trusted: Bool) async -> FolderMove {
