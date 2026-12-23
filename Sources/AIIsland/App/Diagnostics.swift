@@ -539,6 +539,18 @@ enum Diagnostics {
             Task { await webFiles(); exit(0) }
             return true
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--diag-history") {
+            // How much of each chat shows (no text printed): the given sessions, or every chat file.
+            let picked = Array(CommandLine.arguments[(i + 1)...])
+            let files = picked.isEmpty ? ClaudeHistory.threads(limit: 60).map(\.id) : picked
+            for id in files {
+                guard let url = ClaudeHistory.file(for: id) else { continue }
+                let start = Date(), e = ClaudeHistory.load(url).mapper.entries
+                print(id.prefix(8), "entries", e.count, "yours", e.filter { $0.kind == .user }.count, "from", e.first?.date?.formatted(.iso8601) ?? "-",
+                      String(format: "%.2f s", Date().timeIntervalSince(start)))
+            }
+            exit(0)
+        }
         if CommandLine.arguments.contains("--diag-tab-click") {
             setvbuf(stdout, nil, _IOLBF, 0)
             Task { await tabClick(); exit(0) }

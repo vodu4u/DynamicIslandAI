@@ -105,9 +105,13 @@ nonisolated enum ClaudeHistory {
         // Messages form a tree (edits and rewinds branch it): follow the latest leaf back.
         var byID: [String: [String: Any]] = [:]
         var leaf: String?
+        // A compaction starts a new tree and names the message before it, but that one isn't always in the file
+        // (then everything before the compaction was missing): the last message written before it stands in.
+        var before: [String: String] = [:]
         for r in all {
             guard let id = r["uuid"] as? String else { continue }
             byID[id] = r
+            if r["subtype"] as? String == "compact_boundary", let leaf { before[id] = leaf }
             let type = r["type"] as? String
             if (type == "user" || type == "assistant"), r["isSidechain"] as? Bool != true { leaf = id }
         }
@@ -118,6 +122,7 @@ nonisolated enum ClaudeHistory {
         while let id = next, let r = byID[id], seen.insert(id).inserted {
             chain.append(r)
             next = r["parentUuid"] as? String ?? r["logicalParentUuid"] as? String // past a compaction too
+            if let earlier = before[id], next.map({ byID[$0] == nil }) ?? true { next = earlier }
         }
         for r in chain.reversed() { loaded.mapper.add(record: r) }
         loaded.mapper.touched.removeAll()
